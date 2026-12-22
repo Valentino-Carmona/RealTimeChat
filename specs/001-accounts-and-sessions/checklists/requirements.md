@@ -49,9 +49,9 @@
   - 11 mathematical/business invariants (`INV-1`–`INV-11`) all referenced by functional requirements.
   - 33 functional requirements (`FR-001`–`FR-033`) each carrying explicit `*(Covers ...)*` traceability.
   - 10 measurable, technology-agnostic success criteria (`SC-001`–`SC-010`).
-  - 12 numbered assumptions (`A-001`–`A-012`), including `A-001` documenting the owner-approved password policy refinement (`INV-4`) without modifying upstream files.
+  - 14 numbered assumptions (`A-001`–`A-014`), including `A-001` documenting the owner-approved password policy refinement (`INV-4`) without modifying upstream files, and `A-013`–`A-014` added alongside the 8 decisions integrated during the 2026-12-22 clarification session.
   - Explicit `Out of Scope` section placed immediately after `Assumptions`.
-- All 16 checklist items **PASSED** (16/16). Specification is ready for `/speckit-clarify` or `/speckit-plan`.
+- All 16 checklist items **PASSED** (16/16). Specification is ready for `/speckit-plan` / implementation.
 
 ### Extension Hooks Evaluation
 

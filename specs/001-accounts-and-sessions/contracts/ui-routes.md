@@ -41,7 +41,8 @@
 4. **Browser Back button / `bfcache` (`AC-3.2`, `FR-017`)**:
    - On `window` `pageshow` event where `event.persisted === true`, re-verify auth status immediately; if `unauthenticated`, clear state and redirect to `/login` (`replace: true`).
 5. **Password reset token URL hygiene (`R-06`, `FR-033`)**:
-   - `/reset-password` reads `?token=` into React component state on mount, immediately executes `window.history.replaceState(null, "", "/reset-password")` to strip the secret from the address bar and history, and validates it via `POST /api/v1/auth/password-recovery/validate` (JSON body).
+   - `/reset-password` MUST capture `?token=` synchronously on initial render (e.g., via a `useState` lazy initializer or `useRef` guard) **before** calling `window.history.replaceState(null, "", "/reset-password")` inside an effect, so React 19 `StrictMode` double-mount in development cannot wipe the token and trigger a false invalid/expired link screen. It then validates the captured token via `POST /api/v1/auth/password-recovery/validate` (JSON body).
+   - A manual full-page reload after `?token=` has been stripped clears the in-memory token and requires re-clicking the recovery link from the email.
    - If the token is missing, malformed, expired, used, or superseded, displays the clear invalid/expired state with a prominent link/button back to `/forgot-password` (`"Request a new recovery link"`).
 
 ---

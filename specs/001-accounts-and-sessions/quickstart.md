@@ -21,7 +21,7 @@
 ## 1. Environment Setup
 
 1. Create local env files from committed placeholder templates:
-   - Copy `backend/.env.example` → `backend/.env` (fill local `DATABASE_URL`, `JWT_SECRET_KEY`, `CORS_ALLOWED_ORIGINS=http://localhost:5173`, `FRONTEND_BASE_URL=http://localhost:5173`, `SESSION_INACTIVITY_DAYS=30`, `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`).
+   - Copy `backend/.env.example` → `backend/.env` (fill local `APP_ENV=development`, `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `JWT_SECRET_KEY`, `CORS_ALLOWED_ORIGINS=http://localhost:5173`, `FRONTEND_BASE_URL=http://localhost:5173`, `SESSION_INACTIVITY_DAYS=30`, `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`, `TRUST_PROXY_HEADERS=false`).
    - Copy `frontend/.env.example` → `frontend/.env` (`VITE_API_BASE_URL=http://localhost:8000`).
 2. Start local PostgreSQL:
    ```powershell

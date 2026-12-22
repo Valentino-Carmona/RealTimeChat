@@ -146,10 +146,10 @@ Throttled responses return HTTP `429 Too Many Requests`, header `Retry-After: <s
 - **Response `201 Created`**: `AuthSessionResponse`.
 - **Error Responses**:
   - `422 Unprocessable Entity` (`validation_error`): field-specific messages in `field_errors` (`display_name`, `username`, `email`, `password`), including reserved username (`"This username is reserved and cannot be used."`).
-  - `409 Conflict` (`username_taken` or `email_taken`):
-    - Username duplicate: `field_errors.username = ["This username is already taken."]`
-    - Email duplicate: `field_errors.email = ["This email address is already registered."]`
-    - Note: if both username and email collide sequentially against DB checks before insert, return both in `field_errors`; under concurrent race caught via `IntegrityError`, return the colliding constraint's field error.
+  - `409 Conflict` (`username_taken`, `email_taken`, or `account_conflict`):
+    - Username duplicate: `code = "username_taken"`, `field_errors.username = ["This username is already taken."]`
+    - Email duplicate: `code = "email_taken"`, `field_errors.email = ["This email address is already registered."]`
+    - Dual collision (when both username and email collide sequentially against DB checks before insert): `code = "account_conflict"` with both `field_errors.username` and `field_errors.email` populated. Under concurrent race caught via `IntegrityError`, return the colliding constraint's single-field error code and message.
   - `429 Too Many Requests` (`rate_limited`): neutral message + `Retry-After`.
 
 ---
@@ -173,11 +173,11 @@ Throttled responses return HTTP `429 Too Many Requests`, header `Retry-After: <s
   - Inserts new `device_sessions` row (`expires_at = now_utc + 30 days`).
   - Schedules non-blocking `sign_in_alert` email via `BackgroundTasks`.
 - **Side Effects (on invalid credentials)**:
-  - Increments `IP + lower(identifier)` failed-attempt counter.
+  - Increments `IP + lower(identifier)` failed-attempt counter (only on invalid credentials; `422` blank-field responses do NOT increment this counter).
   - If identifier was unknown, still runs dummy Argon2id verify to prevent timing side-channel (`INV-5`).
 - **Response `200 OK`**: `AuthSessionResponse`.
 - **Error Responses**:
-  - `422 Unprocessable Entity` (`validation_error`): blank `identifier` or blank `password` (`FR-015`). Message prompts user to complete both fields.
+  - `422 Unprocessable Entity` (`validation_error`): blank `identifier` (after outer trim) or empty `password` (`len(password) == 0`, never trimmed per `INV-4` — a whitespace-only password such as `"   "` is NOT treated as blank and proceeds to credential verification returning `401 invalid_credentials` while incrementing the failure counter). Message prompts user to complete both fields.
   - `401 Unauthorized` (`invalid_credentials`): **exact identical** message for unknown identifier and wrong password: `"Invalid username, email, or password."` (`INV-5`).
   - `429 Too Many Requests` (`rate_limited`): neutral message + `Retry-After`.
 
@@ -219,8 +219,12 @@ Throttled responses return HTTP `429 Too Many Requests`, header `Retry-After: <s
     "refresh_token": "<opaque-256-bit-token>"
   }
   ```
+- **Precedence & Safety Rules**:
+  - If a valid active Bearer JWT is present, revoke its `sid` (if a `refresh_token` body is also present and points to a different session, ignore the body token and revoke **only** the Bearer JWT's `sid` so a stale body can never cross-revoke another device's session).
+  - If the Bearer JWT is missing, expired, or invalid, never fail with `401`; fall back to revoking the session matching `refresh_token`.
+  - If neither credential resolves to a session (or the matched session is already revoked/expired), return `204 No Content` idempotently.
 - **Side Effects**:
-  - Sets `revoked_at = now_utc`, `revocation_reason = 'logout'` strictly on the matched single `device_sessions` row (idempotent if already revoked/expired). Other devices remain `active`.
+  - Sets `revoked_at = now_utc`, `revocation_reason = 'logout'` strictly on the single resolved `device_sessions` row. Other devices remain `active`.
 - **Response `204 No Content`** (always succeeds cleanly when token is valid or already revoked/expired so client sign-out never deadlocks).
 
 ---
