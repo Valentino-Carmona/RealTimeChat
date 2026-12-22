@@ -1,0 +1,2 @@
+# Local agent secrets (contains personal access tokens)
+.agents/mcp_config.json
