@@ -23,6 +23,7 @@
 ---
 
 ## Phase 1: Setup (Shared Infrastructure & Monorepo Bootstrap)
+**GitHub Issue**: [#1](https://github.com/Valentino-Carmona/RealTimeChat/issues/1)
 
 **Purpose**: Initialize the greenfield monorepo (`docker-compose.yml`, `backend/`, `frontend/`, styling baseline, and accessible UI primitives) with zero speculative future-sprint module folders.
 
@@ -39,6 +40,7 @@
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
+**GitHub Issue**: [#2](https://github.com/Valentino-Carmona/RealTimeChat/issues/2)
 
 **Purpose**: Core configuration, logging, database pooling & Alembic migration, domain entities/ports/validators, security helpers, Brevo + stub email adapters, rate limiting, FastAPI bootstrap, pytest fixtures, and frontend auth client/validation parity.
 
@@ -85,6 +87,7 @@
 ---
 
 ## Phase 3: User Story 1 — Register a new personal account (Source: `US-01`, Priority: P1, 3 SP) 🎯 MVP Core
+**GitHub Issue**: [#3](https://github.com/Valentino-Carmona/RealTimeChat/issues/3)
 
 **Goal**: Enable unauthenticated visitors to register a permanent personal account, land signed in immediately on the minimal authenticated main view (`INV-10`), and dispatch only the non-blocking `welcome` email; reject duplicates (including concurrent races), reserved usernames, and invalid fields with clear inline errors.
 
@@ -100,6 +103,7 @@
 ---
 
 ## Phase 4: User Story 2 — Sign in to an existing account (Source: `US-02`, Priority: P1, 2 SP)
+**GitHub Issue**: [#4](https://github.com/Valentino-Carmona/RealTimeChat/issues/4)
 
 **Goal**: Enable registered users to sign in with case-insensitive username or email and untrimmed password, persist sessions across reloads/revisits via 30-day sliding inactivity tokens with rotation and concurrency race safety, receive non-blocking `sign_in_alert`, and enforce anti-enumeration neutrality and throttling.
 
@@ -115,6 +119,7 @@
 ---
 
 ## Phase 5: User Story 3 — Sign out of an account (Source: `US-03`, Priority: P1, 1 SP)
+**GitHub Issue**: [#5](https://github.com/Valentino-Carmona/RealTimeChat/issues/5)
 
 **Goal**: Terminate strictly the current device session on sign-out, prevent Back-button / direct-URL / stale-tab access to protected views with zero private data leakage, preserve other active devices, and keep saved account data completely intact.
 
@@ -130,6 +135,7 @@
 ---
 
 ## Phase 6: User Story 4 — Recover a forgotten password via email (Source: `US-05`, Priority: P2, 5 SP)
+**GitHub Issue**: [#6](https://github.com/Valentino-Carmona/RealTimeChat/issues/6)
 
 **Goal**: Provide email-based password recovery with neutral anti-enumeration responses, 30-minute single-use superseding links, log-safe `POST` validation and URL token stripping, current-password reuse allowed, global revocation of all device sessions on completion, non-blocking `password_changed` email, and full access to `/forgot-password` and `/reset-password` even while signed in.
 
@@ -145,6 +151,7 @@
 ---
 
 ## Phase 7: User Story 5 — Edit display name (Source: `US-04`, Priority: P3, 2 SP)
+**GitHub Issue**: [#7](https://github.com/Valentino-Carmona/RealTimeChat/issues/7)
 
 **Goal**: Enable signed-in users to view read-only username and email (preserving original registration casing) and update their trimmed Unicode display name (1–50 code points, internal spaces preserved) as the single authoritative visible identity across the app.
 
@@ -160,6 +167,7 @@
 ---
 
 ## Phase 8: Polish, E2E Verification, CI & Cross-Cutting Concerns
+**GitHub Issue**: [#8](https://github.com/Valentino-Carmona/RealTimeChat/issues/8)
 
 **Purpose**: Verify full end-to-end journeys against live backend + real PostgreSQL + test outbox seam, enforce WCAG 2.2 AA accessibility and English copy, wire blocking GitHub Actions CI gates, and execute `quickstart.md` validation.
 
