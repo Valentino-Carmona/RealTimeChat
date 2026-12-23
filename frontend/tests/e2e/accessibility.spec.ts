@@ -324,9 +324,15 @@ test.describe("WCAG 2.2 AA accessibility and English copy audit across all 7 vie
 
     // View 7: /reset-password?token=... (valid token form view)
     const resetPath = await requestFreshResetPath(request, account.email);
+    const view7Refresh = page.waitForResponse(
+      (res) => res.url().includes("/api/v1/auth/refresh") && res.request().method() === "POST",
+    );
     await page.goto(resetPath);
+    await view7Refresh;
     await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
     await assertCommonA11yInvariants(page, "/reset-password (valid)");
+    await page.getByLabel("New password", { exact: true }).fill("weak");
+    await page.getByLabel("Confirm new password").fill("different");
     await page.getByRole("button", { name: "Update password" }).click();
     await assertDescribedByErrors(
       page,
@@ -338,7 +344,11 @@ test.describe("WCAG 2.2 AA accessibility and English copy audit across all 7 vie
     await page.setViewportSize({ width: 390, height: 844 });
 
     const mobileResetPath = await requestFreshResetPath(request, account.email);
+    const mobileResetRefresh = page.waitForResponse(
+      (res) => res.url().includes("/api/v1/auth/refresh") && res.request().method() === "POST",
+    );
     await page.goto(mobileResetPath);
+    await mobileResetRefresh;
     await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
     await assertMobileTouchTargets(page, "/reset-password (valid, mobile)");
 
