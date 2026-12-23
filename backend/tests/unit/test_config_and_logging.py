@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from io import StringIO
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -11,8 +12,8 @@ from app.core.config import Settings
 from app.core.logging import JsonFormatter, configure_logging, redact_sensitive_data
 
 
-def _valid_prod_env(**overrides: object) -> dict[str, object]:
-    base: dict[str, object] = {
+def _valid_prod_env(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
         "APP_ENV": "production",
         "DATABASE_URL": "postgresql+asyncpg://user:pass@localhost:5432/app",
         "DATABASE_MIGRATION_URL": "postgresql+asyncpg://user:pass@localhost:5432/app",
