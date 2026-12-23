@@ -17,7 +17,10 @@ export interface AuthBootstrapProps {
 
 export function AuthBootstrap({ children, onSignedOut }: AuthBootstrapProps) {
   const onSignedOutRef = React.useRef(onSignedOut);
-  onSignedOutRef.current = onSignedOut;
+
+  React.useEffect(() => {
+    onSignedOutRef.current = onSignedOut;
+  }, [onSignedOut]);
 
   React.useEffect(() => {
     let active = true;
@@ -38,14 +41,21 @@ export function AuthBootstrap({ children, onSignedOut }: AuthBootstrapProps) {
     }
 
     useAuthStore.getState().setStatus("loading");
-    void refreshSessionSingleFlight().then((succeeded) => {
-      if (!active) {
-        return;
-      }
-      if (!succeeded) {
+    void refreshSessionSingleFlight()
+      .then((succeeded) => {
+        if (!active) {
+          return;
+        }
+        if (!succeeded) {
+          useAuthStore.getState().setStatus("unauthenticated");
+        }
+      })
+      .catch(() => {
+        if (!active) {
+          return;
+        }
         useAuthStore.getState().setStatus("unauthenticated");
-      }
-    });
+      });
 
     return () => {
       active = false;

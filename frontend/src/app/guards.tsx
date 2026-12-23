@@ -1,7 +1,7 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuthStore } from "@/lib/auth-store";
 
-function AuthLoadingScreen() {
+export function AuthLoadingScreen() {
   return (
     <main
       role="status"

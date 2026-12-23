@@ -1,5 +1,5 @@
 import { Navigate, Route, Routes } from "react-router-dom";
-import { AuthGuard, GuestOnlyGuard } from "@/app/guards";
+import { AuthGuard, AuthLoadingScreen, GuestOnlyGuard } from "@/app/guards";
 import { HomePage } from "@/features/accounts/pages/HomePage";
 import { LoginPage } from "@/features/accounts/pages/LoginPage";
 import { RegisterPage } from "@/features/accounts/pages/RegisterPage";
@@ -8,7 +8,7 @@ import { useAuthStore } from "@/lib/auth-store";
 function FallbackRedirect() {
   const status = useAuthStore((state) => state.status);
   if (status === "loading") {
-    return null;
+    return <AuthLoadingScreen />;
   }
   return <Navigate to={status === "authenticated" ? "/" : "/login"} replace />;
 }

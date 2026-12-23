@@ -294,4 +294,25 @@ describe("AuthBootstrap", () => {
     expect(useAuthStore.getState().accessToken).toBeNull();
     expect(useAuthStore.getState().user).toBeNull();
   });
+
+  it("fails closed to unauthenticated on network error without wiping stored refresh token", async () => {
+    localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, "persisted-refresh-token");
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+    useAuthStore.getState().reset();
+
+    render(
+      <AuthBootstrap>
+        <p>App ready</p>
+      </AuthBootstrap>,
+    );
+
+    await waitFor(() => {
+      expect(useAuthStore.getState().status).toBe("unauthenticated");
+    });
+
+    expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe("persisted-refresh-token");
+    expect(useAuthStore.getState().accessToken).toBeNull();
+    expect(useAuthStore.getState().user).toBeNull();
+  });
 });
