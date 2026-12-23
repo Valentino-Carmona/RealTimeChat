@@ -2,9 +2,9 @@ name: CI
 
 on:
   pull_request:
-    branches: ["main", "001-accounts-and-sessions"]
+    branches: ["main"]
   push:
-    branches: ["main", "001-accounts-and-sessions"]
+    branches: ["main"]
 
 permissions:
   contents: read
