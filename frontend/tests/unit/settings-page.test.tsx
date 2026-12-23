@@ -148,7 +148,9 @@ describe("SettingsPage", () => {
     await waitFor(() => {
       expect(screen.getByTestId("current-path")).toHaveTextContent("/");
     });
-    expect(screen.getByText("Alex  Rivera")).toBeInTheDocument();
+    expect(
+      screen.getByText("Alex  Rivera", { normalizer: (text) => text }),
+    ).toBeInTheDocument();
   });
 
   it("rejects empty, whitespace-only, and over-50-char display names inline without calling API or mutating persisted user", async () => {
