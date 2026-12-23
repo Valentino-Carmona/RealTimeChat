@@ -3,6 +3,9 @@ import { useNavigate } from "react-router-dom";
 import type {
   AuthSessionResponse,
   LoginPayload,
+  MessageResponse,
+  PasswordRecoveryConfirmPayload,
+  RecoveryTokenValidResponse,
   RegisterPayload,
 } from "@/features/accounts/types";
 import { apiRequest } from "@/lib/api-client";
@@ -68,5 +71,41 @@ export function useLogout() {
       queryClient.clear();
       navigate("/login", { replace: true });
     },
+  });
+}
+
+export function useRequestPasswordRecovery() {
+  return useMutation({
+    mutationFn: (email: string) =>
+      apiRequest<MessageResponse>("/api/v1/auth/password-recovery/request", {
+        method: "POST",
+        body: { email },
+        skipAuth: true,
+        skipRefresh: true,
+      }),
+  });
+}
+
+export function useValidatePasswordRecoveryToken() {
+  return useMutation({
+    mutationFn: (token: string) =>
+      apiRequest<RecoveryTokenValidResponse>("/api/v1/auth/password-recovery/validate", {
+        method: "POST",
+        body: { token },
+        skipAuth: true,
+        skipRefresh: true,
+      }),
+  });
+}
+
+export function useConfirmPasswordRecovery() {
+  return useMutation({
+    mutationFn: (payload: PasswordRecoveryConfirmPayload) =>
+      apiRequest<MessageResponse>("/api/v1/auth/password-recovery/confirm", {
+        method: "POST",
+        body: payload,
+        skipAuth: true,
+        skipRefresh: true,
+      }),
   });
 }
