@@ -82,8 +82,7 @@ class InvalidOrExpiredResetTokenError(AppError):
             status_code=400,
             code="invalid_or_expired_token",
             message=(
-                "This password recovery link is invalid or has expired. "
-                "Please request a new link."
+                "This password recovery link is invalid or has expired. Please request a new link."
             ),
         )
 

@@ -321,9 +321,7 @@ class AccountsRepository:
         await self._session.flush()
         return _to_reset_token_entity(model)
 
-    async def get_password_reset_token_by_hash(
-        self, token_hash: str
-    ) -> PasswordResetToken | None:
+    async def get_password_reset_token_by_hash(self, token_hash: str) -> PasswordResetToken | None:
         stmt = select(PasswordResetTokenModel).where(
             PasswordResetTokenModel.token_hash == token_hash
         )

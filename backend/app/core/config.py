@@ -43,17 +43,11 @@ class Settings(BaseSettings):
     def validate_runtime_security(self) -> Settings:
         if self.app_env != "test":
             if self.email_provider != "brevo":
-                raise ValueError(
-                    "EMAIL_PROVIDER must be 'brevo' when APP_ENV is not 'test'."
-                )
+                raise ValueError("EMAIL_PROVIDER must be 'brevo' when APP_ENV is not 'test'.")
             if not self.brevo_api_key.strip():
-                raise ValueError(
-                    "BREVO_API_KEY must be set when APP_ENV is not 'test'."
-                )
+                raise ValueError("BREVO_API_KEY must be set when APP_ENV is not 'test'.")
             if not self.email_from_address.strip():
-                raise ValueError(
-                    "EMAIL_FROM_ADDRESS must be set when APP_ENV is not 'test'."
-                )
+                raise ValueError("EMAIL_FROM_ADDRESS must be set when APP_ENV is not 'test'.")
             if len(self.jwt_secret_key) < 32:
                 raise ValueError(
                     "JWT_SECRET_KEY must be at least 32 characters when APP_ENV is not 'test'."

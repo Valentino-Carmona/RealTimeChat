@@ -84,9 +84,7 @@ def test_settings_accepts_valid_non_test_configuration() -> None:
 def test_settings_parses_multiple_cors_origins() -> None:
     settings = Settings(
         _env_file=None,
-        **_valid_prod_env(
-            CORS_ALLOWED_ORIGINS="https://a.example.com, https://b.example.com/ , "
-        ),
+        **_valid_prod_env(CORS_ALLOWED_ORIGINS="https://a.example.com, https://b.example.com/ , "),
     )
     assert settings.cors_origins_list == ["https://a.example.com", "https://b.example.com"]
 

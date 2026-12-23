@@ -107,9 +107,7 @@ class DeviceSessionModel(Base):
     )
     refresh_token_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
     previous_refresh_token_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
-    last_rotated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
