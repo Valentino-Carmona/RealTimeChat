@@ -224,6 +224,7 @@ async def test_validate_is_read_only_and_rejects_invalid_states_identically(
     app: FastAPI,
     client: httpx.AsyncClient,
     fake_email_sender: FakeEmailSender,
+    rate_limiter: InMemoryRateLimiter,
 ) -> None:
     await _register_user(client, fake_email_sender)
     await client.post("/api/v1/auth/password-recovery/request", json={"email": "alex@example.com"})
@@ -307,10 +308,17 @@ async def test_validate_is_read_only_and_rejects_invalid_states_identically(
     assert used_val_resp.content == unknown_resp.content
 
     # Superseded token -> identical 400.
+    rate_limiter.reset_all()
     fake_email_sender.clear()
-    await client.post("/api/v1/auth/password-recovery/request", json={"email": "alex@example.com"})
+    req_a = await client.post(
+        "/api/v1/auth/password-recovery/request", json={"email": "alex@example.com"}
+    )
+    assert req_a.status_code == 202
     superseded_token = _extract_reset_token(fake_email_sender.outbox[0].text_content)
-    await client.post("/api/v1/auth/password-recovery/request", json={"email": "alex@example.com"})
+    req_b = await client.post(
+        "/api/v1/auth/password-recovery/request", json={"email": "alex@example.com"}
+    )
+    assert req_b.status_code == 202
     superseded_val_resp = await client.post(
         "/api/v1/auth/password-recovery/validate",
         json={"token": superseded_token},
@@ -360,7 +368,9 @@ async def test_confirm_rejects_invalid_or_mismatched_password_without_consuming_
         "confirm_password": ["Passwords do not match."]
     }
 
-    still_valid = await client.post("/api/v1/auth/password-recovery/validate", json={"token": token})
+    still_valid = await client.post(
+        "/api/v1/auth/password-recovery/validate", json={"token": token}
+    )
     assert still_valid.status_code == 200
     assert fake_email_sender.outbox == []
 
@@ -419,12 +429,16 @@ async def test_confirm_updates_password_revokes_all_sessions_and_sends_non_block
 
     async with app.state.session_factory() as session:
         rows = (
-            await session.execute(
-                select(DeviceSessionModel).where(
-                    DeviceSessionModel.id.in_([claims_a.session_id, claims_b.session_id])
+            (
+                await session.execute(
+                    select(DeviceSessionModel).where(
+                        DeviceSessionModel.id.in_([claims_a.session_id, claims_b.session_id])
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(rows) == 2
         for row in rows:
             assert row.revoked_at is not None
