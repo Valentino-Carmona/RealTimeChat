@@ -53,7 +53,7 @@
 - [X] T010 Implement SQLAlchemy 2.0 async engine/session factory with Neon PgBouncer-compatible pooling (`pool_pre_ping=True`, `pool_size=5`, `max_overflow=5`, `pool_recycle=300`, `statement_cache_size=0`, `prepared_statement_cache_size=0`) in `backend/app/core/database.py` (depends on T009)
 - [X] T011 [P] Implement uniform error envelope exception handlers in `backend/app/core/errors.py` and domain entities, error types, and `EmailSender` protocol in `backend/app/modules/accounts/domain/entities.py`, `backend/app/modules/accounts/domain/errors.py`, and `backend/app/modules/accounts/domain/ports.py` (depends on T002)
 - [X] T012 Implement SQLAlchemy ORM models (`users`, `device_sessions`, `password_reset_tokens`) with all unique, check, and partial indexes from `data-model.md` in `backend/app/modules/accounts/infrastructure/models.py` (depends on T010)
-- [ ] T013 Configure async Alembic migration runner (`DATABASE_MIGRATION_URL` fallback to `DATABASE_URL`) in `backend/alembic.ini` and `backend/alembic/env.py`, and create versioned migration `backend/alembic/versions/0001_accounts_and_sessions.py` (depends on T012; covers INV-1, INV-2, INV-3, INV-6, INV-7)
+- [X] T013 Configure async Alembic migration runner (`DATABASE_MIGRATION_URL` fallback to `DATABASE_URL`) in `backend/alembic.ini` and `backend/alembic/env.py`, and create versioned migration `backend/alembic/versions/0001_accounts_and_sessions.py` (depends on T012; covers INV-1, INV-2, INV-3, INV-6, INV-7)
 
 ### Rate Limiting, Domain Validators, Security & Email Infrastructure
 
