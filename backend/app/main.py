@@ -15,6 +15,7 @@ from app.core.database import build_async_engine, build_session_factory
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.rate_limit import InMemoryRateLimiter, RateLimiter
+from app.modules.accounts.api.router import accounts_router
 from app.modules.accounts.api.test_router import test_outbox_router
 from app.modules.accounts.domain.ports import EmailSender
 from app.modules.accounts.infrastructure.brevo_email import BrevoEmailSender
@@ -111,6 +112,8 @@ def create_app(
                 content={"status": "unavailable"},
             )
         return JSONResponse(status_code=status.HTTP_200_OK, content={"status": "ok"})
+
+    app.include_router(accounts_router)
 
     if resolved_settings.app_env == "test" and resolved_settings.email_provider == "stub":
         app.include_router(test_outbox_router)
