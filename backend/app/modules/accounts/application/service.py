@@ -9,6 +9,10 @@ from app.core.config import Settings
 from app.core.rate_limit import (
     LOGIN_FAIL_KEY_RULE,
     LOGIN_IP_RULE,
+    RECOVERY_CONFIRM_IP_RULE,
+    RECOVERY_REQUEST_EMAIL_RULE,
+    RECOVERY_REQUEST_IP_RULE,
+    RECOVERY_VALIDATE_IP_RULE,
     REFRESH_IP_RULE,
     REGISTER_IP_RULE,
     RateLimiter,
@@ -16,6 +20,11 @@ from app.core.rate_limit import (
 from app.modules.accounts.api.schemas import (
     AuthSessionResponse,
     LoginRequest,
+    MessageResponse,
+    PasswordRecoveryConfirmPayload,
+    PasswordRecoveryRequestPayload,
+    PasswordRecoveryValidatePayload,
+    RecoveryTokenValidResponse,
     RefreshRequest,
     RegisterRequest,
     UserProfile,
@@ -26,6 +35,7 @@ from app.modules.accounts.domain.errors import (
     AccountValidationError,
     EmailTakenError,
     InvalidCredentialsError,
+    InvalidOrExpiredResetTokenError,
     RateLimitedError,
     RefreshInProgressError,
     SessionInvalidError,
@@ -38,6 +48,8 @@ from app.modules.accounts.domain.validators import (
     validate_username,
 )
 from app.modules.accounts.infrastructure.email_templates import (
+    build_password_changed_email,
+    build_password_recovery_email,
     build_sign_in_alert_email,
     build_welcome_email,
 )
@@ -54,6 +66,14 @@ from app.modules.accounts.infrastructure.security import (
 )
 
 REFRESH_ROTATION_GRACE_WINDOW = timedelta(seconds=15)
+PASSWORD_RECOVERY_TOKEN_TTL = timedelta(minutes=30)
+NEUTRAL_RECOVERY_REQUEST_MESSAGE = (
+    "If an account exists for that email address, we have sent a password recovery link. "
+    "Please check your inbox."
+)
+PASSWORD_RESET_SUCCESS_MESSAGE = (
+    "Your password has been updated. Please sign in with your new password."
+)
 
 
 def _extract_pg_error_info(exc: IntegrityError) -> tuple[str | None, str, str]:
@@ -375,3 +395,141 @@ class AccountsService:
             expires_in=ACCESS_TOKEN_TTL_SECONDS,
             user=UserProfile.from_entity(user),
         )
+
+    async def request_password_recovery(
+        self,
+        payload: PasswordRecoveryRequestPayload,
+        *,
+        client_ip: str,
+    ) -> tuple[MessageResponse, EmailMessage | None]:
+        ip_decision = self._rate_limiter.check(
+            f"recovery:request:ip:{client_ip}",
+            RECOVERY_REQUEST_IP_RULE,
+        )
+        if not ip_decision.allowed:
+            raise RateLimitedError(ip_decision.retry_after_seconds)
+
+        email, email_errors = validate_email(payload.email)
+        if email_errors:
+            raise AccountValidationError({"email": email_errors})
+
+        email_normalized = email.lower()
+        email_decision = self._rate_limiter.check(
+            f"recovery:request:email:{email_normalized}",
+            RECOVERY_REQUEST_EMAIL_RULE,
+        )
+        if not email_decision.allowed:
+            raise RateLimitedError(email_decision.retry_after_seconds)
+
+        user = await self._repo.get_user_by_email_normalized_for_update(email_normalized)
+        response = MessageResponse(message=NEUTRAL_RECOVERY_REQUEST_MESSAGE)
+        if user is None:
+            return response, None
+
+        now_utc = datetime.now(UTC)
+        expires_at = now_utc + PASSWORD_RECOVERY_TOKEN_TTL
+        raw_token = generate_opaque_token()
+        token_hash = hash_token(raw_token)
+
+        await self._repo.issue_password_reset_token(
+            user_id=user.id,
+            token_hash=token_hash,
+            issued_at=now_utc,
+            expires_at=expires_at,
+        )
+        await self._session.commit()
+
+        recovery_email = build_password_recovery_email(
+            to_email=user.email,
+            display_name=user.display_name,
+            raw_token=raw_token,
+            frontend_base_url=self._settings.frontend_base_url,
+        )
+        return response, recovery_email
+
+    async def validate_password_recovery(
+        self,
+        payload: PasswordRecoveryValidatePayload,
+        *,
+        client_ip: str,
+    ) -> RecoveryTokenValidResponse:
+        ip_decision = self._rate_limiter.check(
+            f"recovery:validate:ip:{client_ip}",
+            RECOVERY_VALIDATE_IP_RULE,
+        )
+        if not ip_decision.allowed:
+            raise RateLimitedError(ip_decision.retry_after_seconds)
+
+        if not payload.token.strip():
+            raise AccountValidationError({"token": ["Recovery token is required."]})
+
+        token_hash = hash_token(payload.token)
+        token_record = await self._repo.get_password_reset_token_by_hash(token_hash)
+        if token_record is None or token_record.status_at(datetime.now(UTC)) != "active":
+            raise InvalidOrExpiredResetTokenError()
+
+        return RecoveryTokenValidResponse(valid=True)
+
+    async def confirm_password_recovery(
+        self,
+        payload: PasswordRecoveryConfirmPayload,
+        *,
+        client_ip: str,
+    ) -> tuple[MessageResponse, EmailMessage]:
+        ip_decision = self._rate_limiter.check(
+            f"recovery:confirm:ip:{client_ip}",
+            RECOVERY_CONFIRM_IP_RULE,
+        )
+        if not ip_decision.allowed:
+            raise RateLimitedError(ip_decision.retry_after_seconds)
+
+        field_errors: dict[str, list[str]] = {}
+        if not payload.token.strip():
+            field_errors["token"] = ["Recovery token is required."]
+
+        password_errors = validate_password(payload.new_password)
+        if password_errors:
+            field_errors["new_password"] = password_errors
+
+        if payload.confirm_password != payload.new_password:
+            field_errors["confirm_password"] = ["Passwords do not match."]
+
+        if field_errors:
+            raise AccountValidationError(field_errors)
+
+        # Compute Argon2id outside the write lock so DB contention stays minimal.
+        new_password_hash = await hash_password(payload.new_password)
+        now_utc = datetime.now(UTC)
+        token_hash = hash_token(payload.token)
+
+        user_id = await self._repo.consume_password_reset_token_atomic(
+            token_hash=token_hash,
+            now_utc=now_utc,
+        )
+        if user_id is None:
+            await self._session.rollback()
+            raise InvalidOrExpiredResetTokenError()
+
+        user = await self._repo.update_password_hash(
+            user_id=user_id,
+            password_hash=new_password_hash,
+            now_utc=now_utc,
+        )
+        if user is None:
+            await self._session.rollback()
+            raise InvalidOrExpiredResetTokenError()
+
+        await self._repo.revoke_all_user_sessions(
+            user_id=user_id,
+            reason="password_reset",
+            now_utc=now_utc,
+        )
+        await self._session.commit()
+
+        changed_email = build_password_changed_email(
+            to_email=user.email,
+            display_name=user.display_name,
+            changed_at=now_utc,
+            frontend_base_url=self._settings.frontend_base_url,
+        )
+        return MessageResponse(message=PASSWORD_RESET_SUCCESS_MESSAGE), changed_email
