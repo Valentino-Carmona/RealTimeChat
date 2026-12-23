@@ -105,11 +105,12 @@ describe("auth-store", () => {
     expect(useAuthStore.getState().user).toBeNull();
     expect(useAuthStore.getState().status).toBe("unauthenticated");
     expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBeNull();
+    expect(onSignedOut).toHaveBeenCalledTimes(1);
 
-    // Simulate another tab receiving the broadcast
+    // Simulate another tab posting signed_out over BroadcastChannel
     const peerChannel = new MockBroadcastChannel("rtc_auth");
     peerChannel.postMessage({ type: "signed_out" });
-    expect(onSignedOut).toHaveBeenCalledTimes(1);
+    expect(onSignedOut).toHaveBeenCalledTimes(2);
 
     cleanup();
     peerChannel.close();
