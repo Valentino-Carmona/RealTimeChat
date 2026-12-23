@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
 from typing import Annotated, cast
 
 from fastapi import Depends, Request
@@ -12,6 +13,8 @@ from app.core.rate_limit import RateLimiter
 from app.modules.accounts.domain.entities import DeviceSession, UserAccount
 from app.modules.accounts.domain.errors import SessionInvalidError
 from app.modules.accounts.domain.ports import EmailSender
+from app.modules.accounts.infrastructure.repository import AccountsRepository
+from app.modules.accounts.infrastructure.security import decode_access_token
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -42,14 +45,41 @@ async def get_db_session(request: Request) -> AsyncGenerator[AsyncSession]:
 
 
 async def get_current_session(
-    _credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> DeviceSession:
-    """Fail-closed auth dependency seam; active-session DB check lands in T041."""
-    raise SessionInvalidError()
+    if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
+        raise SessionInvalidError()
+
+    now_utc = datetime.now(UTC)
+    try:
+        claims = decode_access_token(
+            credentials.credentials,
+            secret_key=settings.jwt_secret_key,
+            now_utc=now_utc,
+        )
+    except ValueError as exc:
+        raise SessionInvalidError() from exc
+
+    repo = AccountsRepository(session)
+    device_session = await repo.get_device_session_by_id(claims.session_id)
+    if (
+        device_session is None
+        or device_session.user_id != claims.user_id
+        or device_session.status_at(now_utc) != "active"
+    ):
+        raise SessionInvalidError()
+
+    return device_session
 
 
 async def get_current_user(
-    _session: Annotated[DeviceSession, Depends(get_current_session)],
+    current_session: Annotated[DeviceSession, Depends(get_current_session)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> UserAccount:
-    """Fail-closed user dependency seam; active-session lookup lands in T041."""
-    raise SessionInvalidError()
+    repo = AccountsRepository(session)
+    user = await repo.get_user_by_id(current_session.user_id)
+    if user is None:
+        raise SessionInvalidError()
+    return user
