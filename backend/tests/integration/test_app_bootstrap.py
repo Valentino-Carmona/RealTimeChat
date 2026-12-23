@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings
+from app.core.rate_limit import REGISTER_IP_RULE
 from app.main import create_app
 
 
@@ -78,6 +79,17 @@ async def test_test_outbox_mounted_only_when_test_env_and_stub_provider(
     clear_resp = await client.delete("/api/v1/__test__/outbox")
     assert clear_resp.status_code == 204
 
+    rate_limiter = app.state.rate_limiter
+    rate_limiter.record_hit("register:ip:127.0.0.1", REGISTER_IP_RULE)
+    assert rate_limiter.peek("register:ip:127.0.0.1", REGISTER_IP_RULE).allowed is True
+    for _ in range(REGISTER_IP_RULE.max_attempts):
+        rate_limiter.record_hit("register:ip:127.0.0.1", REGISTER_IP_RULE)
+    assert rate_limiter.peek("register:ip:127.0.0.1", REGISTER_IP_RULE).allowed is False
+
+    reset_resp = await client.delete("/api/v1/__test__/rate-limits")
+    assert reset_resp.status_code == 204
+    assert rate_limiter.peek("register:ip:127.0.0.1", REGISTER_IP_RULE).allowed is True
+
 
 async def test_test_outbox_returns_404_when_email_provider_is_brevo(
     migrated_database_url: str,
@@ -97,10 +109,12 @@ async def test_test_outbox_returns_404_when_email_provider_is_brevo(
         transport = httpx.ASGITransport(app=other_app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
             response = await c.get("/api/v1/__test__/outbox")
+            rate_reset_response = await c.delete("/api/v1/__test__/rate-limits")
     finally:
         await engine.dispose()
 
     assert response.status_code == 404
+    assert rate_reset_response.status_code == 404
 
 
 async def test_test_outbox_returns_404_outside_test_env(migrated_database_url: str) -> None:
@@ -121,7 +135,9 @@ async def test_test_outbox_returns_404_outside_test_env(migrated_database_url: s
         transport = httpx.ASGITransport(app=prod_app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
             response = await c.get("/api/v1/__test__/outbox")
+            rate_reset_response = await c.delete("/api/v1/__test__/rate-limits")
     finally:
         await engine.dispose()
 
     assert response.status_code == 404
+    assert rate_reset_response.status_code == 404
