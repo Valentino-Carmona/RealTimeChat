@@ -219,6 +219,9 @@ test.describe("Accounts and sessions end-to-end journeys (V-01..V-07)", () => {
     });
     expect(apiBoundary.status()).toBe(422);
 
+    // Reset rate limit before concurrent race so all 2 race requests hit the DB constraint.
+    await resetTestSeams(request);
+
     // Concurrent identical-normalized registration yields strictly one 201 and one 409.
     const raceId = uniqueSuffix();
     const [race1, race2] = await Promise.all([
@@ -328,17 +331,19 @@ test.describe("Accounts and sessions end-to-end journeys (V-01..V-07)", () => {
     const tabB = await contextB.newPage();
 
     await signInViaUi(tabA1, username, password);
+    await tabA1.getByRole("link", { name: "Account settings" }).click();
+    await expect(tabA1).toHaveURL(/\/settings$/);
     await tabA2.goto("/");
     await expect(tabA2.getByText("Alex Rivera")).toBeVisible();
 
     await signInViaUi(tabB, email, password);
 
-    // Sign out on Tab 1 of Device A.
+    // Sign out on Tab 1 of Device A from /settings (replaces /settings with /login, leaving / in history).
     await tabA1.getByRole("button", { name: "Sign out" }).click();
     await expect(tabA1).toHaveURL(/\/login$/);
     await expect(tabA1.getByText("Alex Rivera")).toHaveCount(0);
 
-    // Back button and direct protected URLs show zero private data.
+    // Back button (to /) and direct protected URLs show zero private data.
     await tabA1.goBack();
     await expect(tabA1).toHaveURL(/\/login$/);
     await tabA1.goto("/settings");
@@ -485,13 +490,21 @@ test.describe("Accounts and sessions end-to-end journeys (V-01..V-07)", () => {
     const link2Path = extractResetPath(secondEmails[1]!.text_content);
 
     // Superseded link 1 is rejected.
+    const link1Refresh = pageA.waitForResponse(
+      (res) => res.url().includes("/api/v1/auth/refresh") && res.request().method() === "POST",
+    );
     await pageA.goto(link1Path);
+    await link1Refresh;
     await expect(pageA).toHaveURL(/\/reset-password$/);
     await expect(pageA.getByRole("heading", { name: "Recovery link unavailable" })).toBeVisible();
     await expect(pageA.getByRole("link", { name: "Request a new recovery link" })).toBeVisible();
 
     // Active link 2 opens while signed in, strips ?token= immediately.
+    const link2Refresh = pageA.waitForResponse(
+      (res) => res.url().includes("/api/v1/auth/refresh") && res.request().method() === "POST",
+    );
     await pageA.goto(link2Path);
+    await link2Refresh;
     await expect(pageA).toHaveURL(/\/reset-password$/);
     await expect(pageA.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
 
