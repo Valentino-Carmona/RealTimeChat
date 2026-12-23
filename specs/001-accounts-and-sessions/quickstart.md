@@ -50,7 +50,7 @@ Start both services in separate terminals:
 - **Backend (FastAPI / Uvicorn single worker)**:
   ```powershell
   cd backend
-  uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+  uv run uvicorn app.main:create_app --factory --reload --host 127.0.0.1 --port 8000
   ```
   Verify `GET http://127.0.0.1:8000/health` returns `200 OK` (`{"status":"ok"}`).
 - **Frontend (Vite dev server)**:
@@ -113,6 +113,6 @@ npm run test:e2e
 
 ## 5. Production Deployment Readiness Checklist (Render & Neon)
 
-- **Backend (Render Web Service)**: single Uvicorn worker (`uvicorn app.main:app --host 0.0.0.0 --port $PORT`), `APP_ENV=production`, `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`, `JWT_SECRET_KEY` (256-bit random), `DATABASE_URL` (Neon pooled URL), `DATABASE_MIGRATION_URL` (Neon direct URL for Alembic), `CORS_ALLOWED_ORIGINS` (exact Render Static Site URL), `FRONTEND_BASE_URL` (exact Render Static Site URL), `TRUST_PROXY_HEADERS=true`, `SESSION_INACTIVITY_DAYS=30`.
+- **Backend (Render Web Service)**: single Uvicorn worker (`uvicorn app.main:create_app --factory --host 0.0.0.0 --port $PORT`), `APP_ENV=production`, `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME`, `JWT_SECRET_KEY` (256-bit random), `DATABASE_URL` (Neon pooled URL), `DATABASE_MIGRATION_URL` (Neon direct URL for Alembic), `CORS_ALLOWED_ORIGINS` (exact Render Static Site URL), `FRONTEND_BASE_URL` (exact Render Static Site URL), `TRUST_PROXY_HEADERS=true`, `SESSION_INACTIVITY_DAYS=30`.
 - **Frontend (Render Static Site)**: build `npm run build`, publish `dist/`, SPA rewrite `/* -> /index.html`, headers `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, strict `Content-Security-Policy`, env var `VITE_API_BASE_URL`.
 - **Verify fail-fast guard**: `/api/v1/__test__/outbox` returns `404 Not Found` in production; booting with `EMAIL_PROVIDER=stub` when `APP_ENV != "test"` aborts startup.
