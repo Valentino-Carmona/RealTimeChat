@@ -62,7 +62,7 @@ EXPECTED_RESERVED = {
 
 def test_reserved_usernames_matches_authoritative_list() -> None:
     assert len(EXPECTED_RESERVED) == 45
-    assert RESERVED_USERNAMES == frozenset(EXPECTED_RESERVED)
+    assert frozenset(EXPECTED_RESERVED) == RESERVED_USERNAMES
 
 
 # --- INV-1: Display name ---
