@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel
 
+from app.core.rate_limit import RateLimiter
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 
 test_outbox_router = APIRouter(prefix="/api/v1/__test__", tags=["test-only"])
@@ -44,4 +45,11 @@ async def get_outbox(request: Request) -> list[CapturedEmailResponse]:
 async def clear_outbox(request: Request) -> Response:
     sender = _get_fake_sender(request)
     sender.clear()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@test_outbox_router.delete("/rate-limits", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_rate_limits(request: Request) -> Response:
+    limiter: RateLimiter = request.app.state.rate_limiter
+    limiter.reset_all()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
