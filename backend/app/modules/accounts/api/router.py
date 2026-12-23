@@ -25,6 +25,7 @@ from app.modules.accounts.api.schemas import (
     RecoveryTokenValidResponse,
     RefreshRequest,
     RegisterRequest,
+    UpdateDisplayNameRequest,
     UserProfile,
 )
 from app.modules.accounts.application.email_dispatch import dispatch_email_safely
@@ -141,6 +142,26 @@ async def get_me(
     current_user: Annotated[UserAccount, Depends(get_current_user)],
 ) -> UserProfile:
     return UserProfile.from_entity(current_user)
+
+
+@accounts_router.patch(
+    "/users/me",
+    response_model=UserProfile,
+    status_code=status.HTTP_200_OK,
+)
+async def update_me(
+    payload: UpdateDisplayNameRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+) -> UserProfile:
+    service = AccountsService(
+        session=session,
+        settings=settings,
+        rate_limiter=rate_limiter,
+    )
+    return await service.update_display_name(user_id=current_user.id, payload=payload)
 
 
 @accounts_router.post(

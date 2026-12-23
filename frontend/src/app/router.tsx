@@ -5,6 +5,7 @@ import { HomePage } from "@/features/accounts/pages/HomePage";
 import { LoginPage } from "@/features/accounts/pages/LoginPage";
 import { RegisterPage } from "@/features/accounts/pages/RegisterPage";
 import { ResetPasswordPage } from "@/features/accounts/pages/ResetPasswordPage";
+import { SettingsPage } from "@/features/accounts/pages/SettingsPage";
 import { useAuthStore } from "@/lib/auth-store";
 
 function FallbackRedirect() {
@@ -26,6 +27,7 @@ export function AppRouter() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<AuthGuard />}>
         <Route path="/" element={<HomePage />} />
+        <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<FallbackRedirect />} />
     </Routes>

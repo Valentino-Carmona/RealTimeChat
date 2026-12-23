@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,7 @@ from app.modules.accounts.api.schemas import (
     RecoveryTokenValidResponse,
     RefreshRequest,
     RegisterRequest,
+    UpdateDisplayNameRequest,
     UserProfile,
 )
 from app.modules.accounts.domain.entities import EmailMessage
@@ -533,3 +535,25 @@ class AccountsService:
             frontend_base_url=self._settings.frontend_base_url,
         )
         return MessageResponse(message=PASSWORD_RESET_SUCCESS_MESSAGE), changed_email
+
+    async def update_display_name(
+        self,
+        *,
+        user_id: UUID,
+        payload: UpdateDisplayNameRequest,
+    ) -> UserProfile:
+        trimmed, errors = validate_display_name(payload.display_name)
+        if errors:
+            raise AccountValidationError({"display_name": errors})
+
+        updated = await self._repo.update_display_name(
+            user_id=user_id,
+            display_name=trimmed,
+            now_utc=datetime.now(UTC),
+        )
+        if updated is None:
+            await self._session.rollback()
+            raise SessionInvalidError()
+
+        await self._session.commit()
+        return UserProfile.from_entity(updated)

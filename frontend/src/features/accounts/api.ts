@@ -7,6 +7,8 @@ import type {
   PasswordRecoveryConfirmPayload,
   RecoveryTokenValidResponse,
   RegisterPayload,
+  UpdateDisplayNamePayload,
+  UserProfile,
 } from "@/features/accounts/types";
 import { apiRequest } from "@/lib/api-client";
 import {
@@ -107,5 +109,21 @@ export function useConfirmPasswordRecovery() {
         skipAuth: true,
         skipRefresh: true,
       }),
+  });
+}
+
+export function useUpdateDisplayName() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: UpdateDisplayNamePayload) =>
+      apiRequest<UserProfile>("/api/v1/users/me", {
+        method: "PATCH",
+        body: payload,
+      }),
+    onSuccess: (updatedUser) => {
+      useAuthStore.getState().setUser(updatedUser);
+      queryClient.setQueryData(CURRENT_USER_QUERY_KEY, updatedUser);
+    },
   });
 }
