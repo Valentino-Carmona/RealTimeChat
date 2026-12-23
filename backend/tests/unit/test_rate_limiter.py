@@ -90,7 +90,7 @@ def test_rate_limiter_evicts_lru_keys_above_max_keys() -> None:
     # Adding k4 must evict k2 while retaining k1 and k3
     clock.advance(1)
     assert limiter.check("k4", rule).allowed is True
-    assert len(limiter._entries) == 3  # noqa: SLF001
+    assert len(limiter._entries) == 3
     assert limiter.check("k2", rule).allowed is True
 
 
