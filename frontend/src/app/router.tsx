@@ -1,0 +1,35 @@
+import { Navigate, Route, Routes } from "react-router-dom";
+import { AuthGuard, AuthLoadingScreen, GuestOnlyGuard } from "@/app/guards";
+import { ForgotPasswordPage } from "@/features/accounts/pages/ForgotPasswordPage";
+import { HomePage } from "@/features/accounts/pages/HomePage";
+import { LoginPage } from "@/features/accounts/pages/LoginPage";
+import { RegisterPage } from "@/features/accounts/pages/RegisterPage";
+import { ResetPasswordPage } from "@/features/accounts/pages/ResetPasswordPage";
+import { SettingsPage } from "@/features/accounts/pages/SettingsPage";
+import { useAuthStore } from "@/lib/auth-store";
+
+function FallbackRedirect() {
+  const status = useAuthStore((state) => state.status);
+  if (status === "loading") {
+    return <AuthLoadingScreen />;
+  }
+  return <Navigate to={status === "authenticated" ? "/" : "/login"} replace />;
+}
+
+export function AppRouter() {
+  return (
+    <Routes>
+      <Route element={<GuestOnlyGuard />}>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+      </Route>
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route element={<AuthGuard />}>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+      </Route>
+      <Route path="*" element={<FallbackRedirect />} />
+    </Routes>
+  );
+}
