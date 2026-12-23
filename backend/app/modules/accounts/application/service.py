@@ -6,14 +6,29 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.rate_limit import REGISTER_IP_RULE, RateLimiter
-from app.modules.accounts.api.schemas import AuthSessionResponse, RegisterRequest, UserProfile
+from app.core.rate_limit import (
+    LOGIN_FAIL_KEY_RULE,
+    LOGIN_IP_RULE,
+    REFRESH_IP_RULE,
+    REGISTER_IP_RULE,
+    RateLimiter,
+)
+from app.modules.accounts.api.schemas import (
+    AuthSessionResponse,
+    LoginRequest,
+    RefreshRequest,
+    RegisterRequest,
+    UserProfile,
+)
 from app.modules.accounts.domain.entities import EmailMessage
 from app.modules.accounts.domain.errors import (
     AccountConflictError,
     AccountValidationError,
     EmailTakenError,
+    InvalidCredentialsError,
     RateLimitedError,
+    RefreshInProgressError,
+    SessionInvalidError,
     UsernameTakenError,
 )
 from app.modules.accounts.domain.validators import (
@@ -22,7 +37,10 @@ from app.modules.accounts.domain.validators import (
     validate_password,
     validate_username,
 )
-from app.modules.accounts.infrastructure.email_templates import build_welcome_email
+from app.modules.accounts.infrastructure.email_templates import (
+    build_sign_in_alert_email,
+    build_welcome_email,
+)
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.accounts.infrastructure.security import (
     ACCESS_TOKEN_TTL_SECONDS,
@@ -30,7 +48,11 @@ from app.modules.accounts.infrastructure.security import (
     generate_opaque_token,
     hash_password,
     hash_token,
+    verify_dummy_password,
+    verify_password,
 )
+
+REFRESH_ROTATION_GRACE_WINDOW = timedelta(seconds=15)
 
 
 def _extract_pg_error_info(exc: IntegrityError) -> tuple[str | None, str, str]:
@@ -162,3 +184,149 @@ class AccountsService:
             user=UserProfile.from_entity(user),
         )
         return response, welcome_email
+
+    async def login(
+        self,
+        payload: LoginRequest,
+        *,
+        client_ip: str,
+    ) -> tuple[AuthSessionResponse, EmailMessage]:
+        ip_decision = self._rate_limiter.check(f"login:ip:{client_ip}", LOGIN_IP_RULE)
+        if not ip_decision.allowed:
+            raise RateLimitedError(ip_decision.retry_after_seconds)
+
+        field_errors: dict[str, list[str]] = {}
+        identifier = payload.identifier.strip()
+        if not identifier:
+            field_errors["identifier"] = ["Please enter your username or email address."]
+        if len(payload.password) == 0:
+            field_errors["password"] = ["Please enter your password."]
+        if field_errors:
+            raise AccountValidationError(
+                field_errors,
+                message="Please enter both your username or email address and your password.",
+            )
+
+        identifier_normalized = identifier.lower()
+        fail_key = f"login:fail:{client_ip}:{identifier_normalized}"
+        fail_decision = self._rate_limiter.peek(fail_key, LOGIN_FAIL_KEY_RULE)
+        if not fail_decision.allowed:
+            raise RateLimitedError(fail_decision.retry_after_seconds)
+
+        user = await self._repo.get_user_by_identifier_normalized(identifier_normalized)
+        if user is None:
+            await verify_dummy_password(payload.password)
+            self._rate_limiter.record_hit(fail_key, LOGIN_FAIL_KEY_RULE)
+            raise InvalidCredentialsError()
+
+        password_valid = await verify_password(payload.password, user.password_hash)
+        if not password_valid:
+            self._rate_limiter.record_hit(fail_key, LOGIN_FAIL_KEY_RULE)
+            raise InvalidCredentialsError()
+
+        self._rate_limiter.reset(fail_key)
+        now_utc = datetime.now(UTC)
+        expires_at = now_utc + timedelta(days=self._settings.session_inactivity_days)
+        raw_refresh_token = generate_opaque_token()
+        refresh_token_hash = hash_token(raw_refresh_token)
+
+        device_session = await self._repo.create_device_session(
+            user_id=user.id,
+            refresh_token_hash=refresh_token_hash,
+            now_utc=now_utc,
+            expires_at=expires_at,
+        )
+        await self._session.commit()
+
+        access_token = create_access_token(
+            user_id=user.id,
+            session_id=device_session.id,
+            secret_key=self._settings.jwt_secret_key,
+            ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
+            now_utc=now_utc,
+        )
+        sign_in_alert_email = build_sign_in_alert_email(
+            to_email=user.email,
+            display_name=user.display_name,
+            signed_in_at=now_utc,
+            frontend_base_url=self._settings.frontend_base_url,
+        )
+        response = AuthSessionResponse(
+            access_token=access_token,
+            refresh_token=raw_refresh_token,
+            token_type="bearer",
+            expires_in=ACCESS_TOKEN_TTL_SECONDS,
+            user=UserProfile.from_entity(user),
+        )
+        return response, sign_in_alert_email
+
+    async def refresh(
+        self,
+        payload: RefreshRequest,
+        *,
+        client_ip: str,
+    ) -> AuthSessionResponse:
+        ip_decision = self._rate_limiter.check(f"refresh:ip:{client_ip}", REFRESH_IP_RULE)
+        if not ip_decision.allowed:
+            raise RateLimitedError(ip_decision.retry_after_seconds)
+
+        if not payload.refresh_token.strip():
+            raise AccountValidationError(
+                {"refresh_token": ["Refresh token is required."]},
+            )
+
+        token_hash = hash_token(payload.refresh_token)
+        device_session = await self._repo.get_device_session_by_token_hash_for_update(token_hash)
+        if device_session is None:
+            raise SessionInvalidError()
+
+        now_utc = datetime.now(UTC)
+        if device_session.status_at(now_utc) != "active":
+            raise SessionInvalidError()
+
+        if token_hash == device_session.previous_refresh_token_hash:
+            if (
+                device_session.last_rotated_at is not None
+                and (now_utc - device_session.last_rotated_at) <= REFRESH_ROTATION_GRACE_WINDOW
+            ):
+                raise RefreshInProgressError()
+            await self._repo.revoke_device_session(
+                session_id=device_session.id,
+                reason="token_reuse",
+                now_utc=now_utc,
+            )
+            await self._session.commit()
+            raise SessionInvalidError()
+
+        raw_refresh_token = generate_opaque_token()
+        new_refresh_token_hash = hash_token(raw_refresh_token)
+        new_expires_at = now_utc + timedelta(days=self._settings.session_inactivity_days)
+
+        rotated = await self._repo.rotate_device_session(
+            session_id=device_session.id,
+            previous_token_hash=token_hash,
+            new_token_hash=new_refresh_token_hash,
+            now_utc=now_utc,
+            new_expires_at=new_expires_at,
+        )
+        user = await self._repo.get_user_by_id(device_session.user_id)
+        if rotated is None or user is None:
+            await self._session.rollback()
+            raise SessionInvalidError()
+
+        await self._session.commit()
+
+        access_token = create_access_token(
+            user_id=user.id,
+            session_id=rotated.id,
+            secret_key=self._settings.jwt_secret_key,
+            ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
+            now_utc=now_utc,
+        )
+        return AuthSessionResponse(
+            access_token=access_token,
+            refresh_token=raw_refresh_token,
+            token_type="bearer",
+            expires_in=ACCESS_TOKEN_TTL_SECONDS,
+            user=UserProfile.from_entity(user),
+        )

@@ -36,7 +36,7 @@ async def _register_user(
     return resp.json()  # type: ignore[no-any-return]
 
 
-async def test_login_with_mixed_case_username_and_email_preserves_untrimmed_password_and_sends_alert(
+async def test_login_mixed_case_identifier_preserves_password_and_sends_alert(
     app: FastAPI,
     client: httpx.AsyncClient,
     fake_email_sender: FakeEmailSender,
@@ -208,12 +208,9 @@ async def test_login_wrong_password_and_unknown_identifier_are_byte_identical(
     }
 
 
-async def test_login_symmetric_rate_limit_resets_on_success(
+async def test_login_symmetric_rate_limit_for_unknown_identifier(
     client: httpx.AsyncClient,
-    fake_email_sender: FakeEmailSender,
 ) -> None:
-    await _register_user(client, fake_email_sender)
-
     for _ in range(5):
         unknown_fail = await client.post(
             "/api/v1/auth/login",
@@ -226,6 +223,20 @@ async def test_login_symmetric_rate_limit_resets_on_success(
         json={"identifier": "GHOST_USER", "password": "Wrong!Password1"},
     )
     assert unknown_throttled.status_code == 429
+    assert unknown_throttled.json() == {
+        "error": {
+            "code": "rate_limited",
+            "message": "Too many attempts. Please wait a moment and try again.",
+            "field_errors": {},
+        }
+    }
+
+
+async def test_login_fail_counter_resets_on_success(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    await _register_user(client, fake_email_sender)
 
     for _ in range(4):
         known_fail = await client.post(
@@ -388,7 +399,9 @@ async def test_refresh_previous_token_outside_15s_revokes_session_with_token_reu
         assert row.revoked_at is not None
         assert row.revocation_reason == "token_reuse"
 
-    after_revocation = await client.post("/api/v1/auth/refresh", json={"refresh_token": new_refresh})
+    after_revocation = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": new_refresh}
+    )
     assert after_revocation.status_code == 401
     assert after_revocation.json()["error"]["code"] == "session_invalid"
 
