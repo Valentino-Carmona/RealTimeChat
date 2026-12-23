@@ -1,0 +1,187 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+
+  --background: #f5f7f6;
+  --foreground: #111a17;
+
+  --card: #ffffff;
+  --card-foreground: #111a17;
+
+  --muted: #e8eeec;
+  --muted-foreground: #43524d;
+
+  --primary: #0f6858;
+  --primary-hover: #0b5245;
+  --primary-foreground: #ffffff;
+
+  --secondary: #e2ece9;
+  --secondary-foreground: #0e3f36;
+
+  --accent: #ddebe7;
+  --accent-foreground: #0c473c;
+
+  --destructive: #b42318;
+  --destructive-hover: #912018;
+  --destructive-foreground: #ffffff;
+  --destructive-surface: #fef3f2;
+  --destructive-border: #d92d20;
+  --destructive-text: #8a1c13;
+
+  --success: #067647;
+  --success-foreground: #ffffff;
+  --success-surface: #ecfdf3;
+  --success-border: #079455;
+  --success-text: #065c37;
+
+  --info-surface: #eff6ff;
+  --info-border: #2563eb;
+  --info-text: #1e40af;
+
+  --border: #c5d1cd;
+  --input: #63736e;
+  --ring: #0f6858;
+
+  --radius: 0.625rem;
+  --shadow-card: 0 1px 2px rgb(17 26 23 / 0.05), 0 8px 24px -12px rgb(17 26 23 / 0.12);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: #0d1412;
+  --foreground: #eef3f1;
+
+  --card: #151e1b;
+  --card-foreground: #eef3f1;
+
+  --muted: #1e2a26;
+  --muted-foreground: #a7b8b3;
+
+  --primary: #2bb599;
+  --primary-hover: #42c9ad;
+  --primary-foreground: #061814;
+
+  --secondary: #1e2c28;
+  --secondary-foreground: #dce7e3;
+
+  --accent: #1d332d;
+  --accent-foreground: #cbe7df;
+
+  --destructive: #f97066;
+  --destructive-hover: #fda29b;
+  --destructive-foreground: #1b0706;
+  --destructive-surface: #2d1412;
+  --destructive-border: #f04438;
+  --destructive-text: #fecdc9;
+
+  --success: #47cd89;
+  --success-foreground: #052113;
+  --success-surface: #0f291c;
+  --success-border: #17b26a;
+  --success-text: #abefc6;
+
+  --info-surface: #132238;
+  --info-border: #60a5fa;
+  --info-text: #bfdbfe;
+
+  --border: #33433e;
+  --input: #7c8f89;
+  --ring: #3dc9ac;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 12px 28px -12px rgb(0 0 0 / 0.5);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-surface: var(--destructive-surface);
+  --color-destructive-border: var(--destructive-border);
+  --color-destructive-text: var(--destructive-text);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-surface: var(--success-surface);
+  --color-success-border: var(--success-border);
+  --color-success-text: var(--success-text);
+  --color-info-surface: var(--info-surface);
+  --color-info-border: var(--info-border);
+  --color-info-text: var(--info-text);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 0.25rem);
+  --radius-md: calc(var(--radius) - 0.125rem);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 0.25rem);
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-color: var(--border);
+  }
+
+  html {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: var(--background);
+    color: var(--foreground);
+    margin: 0;
+    line-height: 1.5;
+  }
+
+  ::selection {
+    background-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--primary);
+  }
+
+  a {
+    text-underline-offset: 0.2em;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--input) transparent;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+.shadow-card {
+  box-shadow: var(--shadow-card);
+}
