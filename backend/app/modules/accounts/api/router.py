@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.rate_limit import RateLimiter, extract_client_ip
 from app.modules.accounts.api.dependencies import (
     get_app_settings,
+    get_current_user,
     get_db_session,
     get_email_sender,
     get_rate_limiter,
@@ -16,11 +17,14 @@ from app.modules.accounts.api.dependencies import (
 from app.modules.accounts.api.schemas import (
     AuthSessionResponse,
     LoginRequest,
+    LogoutRequest,
     RefreshRequest,
     RegisterRequest,
+    UserProfile,
 )
 from app.modules.accounts.application.email_dispatch import dispatch_email_safely
 from app.modules.accounts.application.service import AccountsService
+from app.modules.accounts.domain.entities import UserAccount
 from app.modules.accounts.domain.ports import EmailSender
 
 accounts_router = APIRouter(prefix="/api/v1", tags=["accounts"])
@@ -86,6 +90,52 @@ async def login(
     )
     background_tasks.add_task(dispatch_email_safely, email_sender, sign_in_alert_email)
     return response
+
+
+def _extract_optional_bearer_token(request: Request) -> str | None:
+    auth_header = request.headers.get("authorization")
+    if not auth_header:
+        return None
+    parts = auth_header.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    token = parts[1].strip()
+    return token or None
+
+
+@accounts_router.post(
+    "/auth/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def logout(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    payload: LogoutRequest | None = None,
+) -> Response:
+    service = AccountsService(
+        session=session,
+        settings=settings,
+        rate_limiter=rate_limiter,
+    )
+    await service.logout(
+        bearer_token=_extract_optional_bearer_token(request),
+        refresh_token=payload.refresh_token if payload is not None else None,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@accounts_router.get(
+    "/users/me",
+    response_model=UserProfile,
+    status_code=status.HTTP_200_OK,
+)
+async def get_me(
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+) -> UserProfile:
+    return UserProfile.from_entity(current_user)
 
 
 @accounts_router.post(

@@ -1,11 +1,16 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import type {
   AuthSessionResponse,
   LoginPayload,
   RegisterPayload,
 } from "@/features/accounts/types";
 import { apiRequest } from "@/lib/api-client";
-import { useAuthStore } from "@/lib/auth-store";
+import {
+  clearAuthSession,
+  getStoredRefreshToken,
+  useAuthStore,
+} from "@/lib/auth-store";
 
 export const CURRENT_USER_QUERY_KEY = ["currentUser"] as const;
 
@@ -41,6 +46,27 @@ export function useLogin() {
     onSuccess: (session) => {
       useAuthStore.getState().setSession(session);
       queryClient.setQueryData(CURRENT_USER_QUERY_KEY, session.user);
+    },
+  });
+}
+
+export function useLogout() {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+
+  return useMutation({
+    mutationFn: () => {
+      const refreshToken = getStoredRefreshToken();
+      return apiRequest<void>("/api/v1/auth/logout", {
+        method: "POST",
+        body: refreshToken ? { refresh_token: refreshToken } : {},
+        skipRefresh: true,
+      });
+    },
+    onSettled: () => {
+      clearAuthSession({ broadcast: true });
+      queryClient.clear();
+      navigate("/login", { replace: true });
     },
   });
 }

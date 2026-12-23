@@ -1,6 +1,7 @@
 import { LogOut, MessageSquare, Settings } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { useLogout } from "@/features/accounts/api";
 import { useAuthStore } from "@/lib/auth-store";
 
 export interface HomePageProps {
@@ -10,6 +11,10 @@ export interface HomePageProps {
 
 export function HomePage({ onSignOut, isSigningOut = false }: HomePageProps) {
   const user = useAuthStore((state) => state.user);
+  const logout = useLogout();
+
+  const handleSignOut = onSignOut ?? (() => logout.mutate());
+  const signingOut = isSigningOut || logout.isPending;
 
   if (!user) {
     return null;
@@ -47,11 +52,11 @@ export function HomePage({ onSignOut, isSigningOut = false }: HomePageProps) {
               variant="ghost"
               size="sm"
               type="button"
-              disabled={isSigningOut}
-              onClick={onSignOut}
+              disabled={signingOut}
+              onClick={handleSignOut}
             >
               <LogOut aria-hidden="true" className="h-4 w-4" />
-              <span>{isSigningOut ? "Signing out..." : "Sign out"}</span>
+              <span>{signingOut ? "Signing out..." : "Sign out"}</span>
             </Button>
           </nav>
         </div>

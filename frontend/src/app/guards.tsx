@@ -1,5 +1,11 @@
-import { Navigate, Outlet } from "react-router-dom";
-import { useAuthStore } from "@/lib/auth-store";
+import { useQueryClient } from "@tanstack/react-query";
+import * as React from "react";
+import { Navigate, Outlet, useNavigate } from "react-router-dom";
+import {
+  clearAuthSession,
+  getStoredRefreshToken,
+  useAuthStore,
+} from "@/lib/auth-store";
 
 export function AuthLoadingScreen() {
   return (
@@ -21,6 +27,28 @@ export function AuthLoadingScreen() {
 
 export function AuthGuard() {
   const status = useAuthStore((state) => state.status);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+
+  React.useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent): void => {
+      if (!event.persisted) {
+        return;
+      }
+      const currentStatus = useAuthStore.getState().status;
+      const refreshToken = getStoredRefreshToken();
+      if (currentStatus !== "authenticated" || !refreshToken) {
+        clearAuthSession({ broadcast: false });
+        queryClient.clear();
+        navigate("/login", { replace: true });
+      }
+    };
+
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, [navigate, queryClient]);
 
   if (status === "loading") {
     return <AuthLoadingScreen />;

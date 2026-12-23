@@ -45,6 +45,7 @@ from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.accounts.infrastructure.security import (
     ACCESS_TOKEN_TTL_SECONDS,
     create_access_token,
+    decode_access_token,
     generate_opaque_token,
     hash_password,
     hash_token,
@@ -259,6 +260,50 @@ class AccountsService:
             user=UserProfile.from_entity(user),
         )
         return response, sign_in_alert_email
+
+    async def logout(
+        self,
+        *,
+        bearer_token: str | None,
+        refresh_token: str | None,
+    ) -> None:
+        now_utc = datetime.now(UTC)
+        if bearer_token:
+            try:
+                claims = decode_access_token(
+                    bearer_token,
+                    secret_key=self._settings.jwt_secret_key,
+                    now_utc=now_utc,
+                )
+            except ValueError:
+                claims = None
+
+            if claims is not None:
+                device_session = await self._repo.get_device_session_by_id(claims.session_id)
+                if device_session is not None and device_session.user_id == claims.user_id:
+                    if device_session.status_at(now_utc) == "active":
+                        await self._repo.revoke_device_session(
+                            session_id=device_session.id,
+                            reason="logout",
+                            now_utc=now_utc,
+                        )
+                        await self._session.commit()
+                    # Do not fall back to the body refresh token when a valid Bearer JWT
+                    # already resolved to a session, preventing accidental cross-device revocation.
+                    return
+
+        if refresh_token and refresh_token.strip():
+            token_hash = hash_token(refresh_token)
+            device_session = await self._repo.get_device_session_by_token_hash_for_update(
+                token_hash
+            )
+            if device_session is not None and device_session.status_at(now_utc) == "active":
+                await self._repo.revoke_device_session(
+                    session_id=device_session.id,
+                    reason="logout",
+                    now_utc=now_utc,
+                )
+                await self._session.commit()
 
     async def refresh(
         self,
