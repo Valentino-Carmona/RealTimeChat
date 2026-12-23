@@ -18,6 +18,11 @@ from app.modules.accounts.api.schemas import (
     AuthSessionResponse,
     LoginRequest,
     LogoutRequest,
+    MessageResponse,
+    PasswordRecoveryConfirmPayload,
+    PasswordRecoveryRequestPayload,
+    PasswordRecoveryValidatePayload,
+    RecoveryTokenValidResponse,
     RefreshRequest,
     RegisterRequest,
     UserProfile,
@@ -159,3 +164,81 @@ async def refresh(
         payload,
         client_ip=_get_client_ip(request, settings),
     )
+
+
+@accounts_router.post(
+    "/auth/password-recovery/request",
+    response_model=MessageResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def request_password_recovery(
+    payload: PasswordRecoveryRequestPayload,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    email_sender: Annotated[EmailSender, Depends(get_email_sender)],
+) -> MessageResponse:
+    service = AccountsService(
+        session=session,
+        settings=settings,
+        rate_limiter=rate_limiter,
+    )
+    response, recovery_email = await service.request_password_recovery(
+        payload,
+        client_ip=_get_client_ip(request, settings),
+    )
+    if recovery_email is not None:
+        background_tasks.add_task(dispatch_email_safely, email_sender, recovery_email)
+    return response
+
+
+@accounts_router.post(
+    "/auth/password-recovery/validate",
+    response_model=RecoveryTokenValidResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def validate_password_recovery(
+    payload: PasswordRecoveryValidatePayload,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+) -> RecoveryTokenValidResponse:
+    service = AccountsService(
+        session=session,
+        settings=settings,
+        rate_limiter=rate_limiter,
+    )
+    return await service.validate_password_recovery(
+        payload,
+        client_ip=_get_client_ip(request, settings),
+    )
+
+
+@accounts_router.post(
+    "/auth/password-recovery/confirm",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def confirm_password_recovery(
+    payload: PasswordRecoveryConfirmPayload,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    email_sender: Annotated[EmailSender, Depends(get_email_sender)],
+) -> MessageResponse:
+    service = AccountsService(
+        session=session,
+        settings=settings,
+        rate_limiter=rate_limiter,
+    )
+    response, changed_email = await service.confirm_password_recovery(
+        payload,
+        client_ip=_get_client_ip(request, settings),
+    )
+    background_tasks.add_task(dispatch_email_safely, email_sender, changed_email)
+    return response
