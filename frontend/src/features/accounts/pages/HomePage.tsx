@@ -27,7 +27,7 @@ export function HomePage({ onSignOut, isSigningOut = false }: HomePageProps) {
               <MessageSquare aria-hidden="true" className="h-4 w-4" />
             </span>
             <div className="min-w-0">
-              <p className="truncate whitespace-pre-wrap text-sm font-semibold leading-snug text-foreground">
+              <p className="truncate whitespace-pre text-sm font-semibold leading-snug text-foreground">
                 {user.display_name}
               </p>
               <p className="truncate text-xs leading-snug text-muted-foreground">
