@@ -85,6 +85,18 @@ def create_app(
     ) -> Response:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = (
+            "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
+            "magnetometer=(), microphone=(), payment=(), usb=()"
+        )
+        if request.url.path.startswith("/api/"):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; frame-ancestors 'none'"
+            )
+        if resolved_settings.app_env in {"staging", "production"}:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         if _needs_no_store(request.url.path):
             response.headers["Cache-Control"] = "no-store"
             response.headers["Pragma"] = "no-cache"

@@ -25,7 +25,12 @@ class Settings(BaseSettings):
     )
     database_migration_url: str | None = Field(default=None, alias="DATABASE_MIGRATION_URL")
     jwt_secret_key: str = Field(default="", alias="JWT_SECRET_KEY")
-    jwt_access_token_ttl_seconds: int = 900
+    jwt_access_token_ttl_seconds: int = Field(
+        default=900,
+        ge=60,
+        le=3600,
+        alias="JWT_ACCESS_TOKEN_TTL_SECONDS",
+    )
     cors_allowed_origins: str = Field(
         default="http://localhost:5173",
         alias="CORS_ALLOWED_ORIGINS",
@@ -37,6 +42,7 @@ class Settings(BaseSettings):
     email_from_address: str = Field(default="", alias="EMAIL_FROM_ADDRESS")
     email_from_name: str = Field(default="RealTimeChat", alias="EMAIL_FROM_NAME")
     trust_proxy_headers: bool = Field(default=False, alias="TRUST_PROXY_HEADERS")
+    trusted_proxy_count: int = Field(default=1, ge=1, alias="TRUSTED_PROXY_COUNT")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
     @model_validator(mode="after")
@@ -52,6 +58,28 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "JWT_SECRET_KEY must be at least 32 characters when APP_ENV is not 'test'."
                 )
+            if self.jwt_secret_key.strip().lower().startswith("replace-with-"):
+                raise ValueError("JWT_SECRET_KEY must not use an example placeholder value.")
+            if "*" in self.cors_origins_list:
+                raise ValueError("CORS_ALLOWED_ORIGINS must not contain wildcard '*'.")
+            if self.app_env in {"staging", "production"}:
+                if not self.normalized_frontend_base_url.startswith("https://"):
+                    raise ValueError(
+                        "FRONTEND_BASE_URL must use https:// in staging and production."
+                    )
+                if any(not origin.startswith("https://") for origin in self.cors_origins_list):
+                    raise ValueError(
+                        "CORS_ALLOWED_ORIGINS must use https:// in staging and production."
+                    )
+                lowered_db = self.database_url.lower()
+                if (
+                    "realtimechat:realtimechat@localhost" in lowered_db
+                    or "realtimechat:realtimechat@127.0.0.1" in lowered_db
+                ):
+                    raise ValueError(
+                        "DATABASE_URL must not use default local dev credentials "
+                        "in staging and production."
+                    )
         elif not self.jwt_secret_key:
             raise ValueError("JWT_SECRET_KEY must be set.")
         return self

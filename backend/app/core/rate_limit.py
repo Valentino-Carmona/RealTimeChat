@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import math
 import time
 from collections import OrderedDict, deque
@@ -48,11 +49,17 @@ def extract_client_ip(
     client_host: str | None,
     x_forwarded_for: str | None,
     trust_proxy_headers: bool,
+    trusted_proxy_count: int = 1,
 ) -> str:
     if trust_proxy_headers and x_forwarded_for:
-        leftmost = x_forwarded_for.split(",")[0].strip()
-        if leftmost:
-            return leftmost
+        parts = [part.strip() for part in x_forwarded_for.split(",") if part.strip()]
+        if parts:
+            hop_index = max(0, len(parts) - max(1, trusted_proxy_count))
+            candidate = parts[hop_index]
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                pass
     if client_host and client_host.strip():
         return client_host.strip()
     return "unknown"
