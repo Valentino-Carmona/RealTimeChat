@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -18,16 +19,24 @@ from app.main import create_app
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_TEST_DB_URL = "postgresql+asyncpg://realtimechat:realtimechat@localhost:5432/realtimechat"
+DEFAULT_TEST_DB_URL = (
+    "postgresql+asyncpg://realtimechat:realtimechat@localhost:5432/realtimechat_test"
+)
 
 
 def get_test_database_url() -> str:
-    return os.getenv("TEST_DATABASE_URL", os.getenv("DATABASE_URL", DEFAULT_TEST_DB_URL))
+    return os.getenv("TEST_DATABASE_URL", DEFAULT_TEST_DB_URL)
 
 
 @pytest.fixture(scope="session")
 def migrated_database_url() -> str:
     db_url = get_test_database_url()
+    db_name = urlparse(db_url).path.lstrip("/")
+    if os.getenv("CI", "").lower() != "true" and "test" not in db_name.lower():
+        raise RuntimeError(
+            f"Refusing to run destructive integration tests against database '{db_name}'. "
+            "Set TEST_DATABASE_URL to a dedicated database whose name contains 'test'."
+        )
     env = os.environ.copy()
     env["DATABASE_URL"] = db_url
     env["DATABASE_MIGRATION_URL"] = db_url
