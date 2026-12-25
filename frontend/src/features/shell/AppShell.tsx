@@ -5,6 +5,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useLogout } from "@/features/accounts/api";
 import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
+import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
 import { ShellSidebar } from "@/features/shell/components/ShellSidebar";
 import { useConversations } from "@/features/shell/conversation-data";
 import { useViewportMode } from "@/features/shell/use-viewport-mode";
@@ -277,11 +278,9 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
               className="flex h-full min-w-0 flex-1 flex-col bg-background text-foreground"
             >
               {unavailableNotice}
-              <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-                <h1 className="max-w-lg text-2xl font-semibold tracking-tight text-foreground">
-                  {conversations.length === 0 ? "Start a conversation" : "Select a conversation"}
-                </h1>
-              </div>
+              <EmptyStatePanel
+                variant={conversations.length === 0 ? "desktop-zero" : "desktop-unselected"}
+              />
             </main>
           )}
         </>

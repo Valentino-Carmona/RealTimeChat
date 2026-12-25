@@ -3,6 +3,7 @@ import type { ReactNode, Ref } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { UserProfile } from "@/features/accounts/types";
+import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
 import type { ConversationSummary } from "@/features/shell/conversation-data";
 import type { ViewportMode } from "@/features/shell/use-viewport-mode";
 import { cn } from "@/lib/utils";
@@ -94,17 +95,15 @@ export function ShellSidebar({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {conversations.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-            {isDesktop ? (
-              <h2 className="text-base font-semibold tracking-tight text-foreground">
+          isDesktop ? (
+            <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
+              <h2 className="text-sm font-medium text-muted-foreground">
                 No conversations yet
               </h2>
-            ) : (
-              <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                No conversations yet
-              </h1>
-            )}
-          </div>
+            </div>
+          ) : (
+            <EmptyStatePanel variant="mobile-zero" />
+          )
         ) : (
           <>
             {!isDesktop && (
