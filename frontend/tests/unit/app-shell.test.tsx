@@ -102,6 +102,7 @@ function renderShell(options?: {
   conversations?: readonly ConversationSummary[];
   user?: UserProfile;
   width?: number;
+  skipViewportSetup?: boolean;
   onSignOut?: () => void;
   isSigningOut?: boolean;
   onRouterUpdate?: (snapshot: RouterSnapshot) => void;
@@ -113,6 +114,7 @@ function renderShell(options?: {
     conversations = SAMPLE_CONVERSATIONS,
     user = BASE_USER,
     width = 1280,
+    skipViewportSetup = false,
     onSignOut,
     isSigningOut = false,
     onRouterUpdate,
@@ -120,7 +122,9 @@ function renderShell(options?: {
     extraChildren,
   } = options ?? {};
 
-  setViewportWidth(width);
+  if (!skipViewportSetup) {
+    setViewportWidth(width);
+  }
   useAuthStore.getState().setSession({ ...BASE_SESSION, user });
 
   const queryClient = new QueryClient({
@@ -749,5 +753,424 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
     );
 
     expect(screen.getByRole("button", { name: "Signing out..." })).toBeDisabled();
+  });
+});
+
+describe("AppShell mobile single-pane view duality (T016)", () => {
+  it("mounts strictly the conversation list main on mobile when unselected and hides any active conversation panel", () => {
+    renderShell({
+      initialEntry: "/",
+      conversations: SAMPLE_CONVERSATIONS,
+      width: 390,
+    });
+
+    const listMain = screen.getByRole("main", { name: "Conversations" });
+    expect(listMain).toBeInTheDocument();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("main", { name: "Active conversation" })).not.toBeInTheDocument();
+
+    const header = within(listMain).getByRole("banner");
+    expect(header.querySelector("p")?.textContent).toBe("Alex  Rivera");
+    expect(within(header).getByText("@Alex_Rivera")).toBeInTheDocument();
+    expect(within(header).getByRole("link", { name: "Account settings" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+
+    expect(
+      within(listMain).getByRole("heading", { level: 1, name: "Conversations" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(within(listMain).getByRole("button", { name: "Maya Chen" })).toHaveClass("min-h-11");
+  });
+
+  it("unmounts the list and mounts strictly the active conversation main with 44x44px Back button before h1 without calling requestFullscreen", async () => {
+    const user = userEvent.setup();
+    const requestFullscreenSpy = vi.fn(() => Promise.resolve());
+    Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+      configurable: true,
+      writable: true,
+      value: requestFullscreenSpy,
+    });
+
+    try {
+      renderShell({
+        initialEntry: "/",
+        conversations: SAMPLE_CONVERSATIONS,
+        width: 390,
+      });
+
+      await user.click(screen.getByRole("button", { name: "Maya Chen" }));
+
+      expect(screen.queryByRole("main", { name: "Conversations" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: "Conversation list" })).not.toBeInTheDocument();
+
+      const activeMain = screen.getByRole("main", { name: "Active conversation" });
+      expect(activeMain).toBeInTheDocument();
+      expect(screen.getAllByRole("main")).toHaveLength(1);
+
+      const activeHeader = within(activeMain).getByRole("banner");
+      const backButton = within(activeHeader).getByRole("button", { name: "Back" });
+      const titleHeading = within(activeHeader).getByRole("heading", {
+        level: 1,
+        name: "Maya Chen",
+      });
+
+      expect(backButton).toHaveClass("min-h-11", "min-w-11", "shrink-0");
+      expect(titleHeading).toHaveAttribute("tabindex", "-1");
+      expect(titleHeading).toHaveClass("min-w-0", "flex-1", "truncate");
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+
+      const orderRelation = backButton.compareDocumentPosition(titleHeading);
+      expect(orderRelation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      expect(requestFullscreenSpy).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "requestFullscreen");
+    }
+  });
+
+  it("applies responsive overflow-prevention classes on narrow 320px mobile headers for both list and active conversation", () => {
+    const longEmojiName = `🚀${"A".repeat(48)}🎉`;
+    const { unmount } = renderShell({
+      initialEntry: "/",
+      conversations: SAMPLE_CONVERSATIONS,
+      user: { ...BASE_USER, display_name: longEmojiName },
+      width: 320,
+    });
+
+    const listMain = screen.getByRole("main", { name: "Conversations" });
+    const listHeader = within(listMain).getByRole("banner");
+    const nameEl = listHeader.querySelector("p");
+    expect(nameEl).toHaveClass("truncate", "whitespace-pre");
+    expect(nameEl?.parentElement).toHaveClass("min-w-0");
+    expect(within(listHeader).getByText("@Alex_Rivera")).toHaveClass("truncate");
+
+    const actionsNav = within(listHeader).getByRole("navigation", { name: "Account actions" });
+    expect(actionsNav).toHaveClass("flex-wrap");
+    expect(within(actionsNav).getByRole("link", { name: "Account settings" })).toHaveClass(
+      "min-h-11",
+      "shrink-0",
+    );
+    expect(within(actionsNav).getByRole("button", { name: "Sign out" })).toHaveClass(
+      "min-h-11",
+      "shrink-0",
+    );
+    unmount();
+
+    renderShell({
+      initialEntry: "/conversations/conv-2",
+      conversations: SAMPLE_CONVERSATIONS,
+      user: { ...BASE_USER, display_name: longEmojiName },
+      width: 320,
+    });
+
+    const activeMain = screen.getByRole("main", { name: "Active conversation" });
+    const activeHeader = within(activeMain).getByRole("banner");
+    expect(within(activeHeader).getByRole("button", { name: "Back" })).toHaveClass(
+      "min-h-11",
+      "min-w-11",
+      "shrink-0",
+    );
+    expect(
+      within(activeHeader).getByRole("heading", { level: 1, name: SAMPLE_CONVERSATIONS[1]!.title }),
+    ).toHaveClass("min-w-0", "flex-1", "truncate");
+  });
+});
+
+function createControllableViewport(initialWidth: number) {
+  let currentWidth = initialWidth;
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+
+  const applyWidth = (width: number) => {
+    currentWidth = width;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: width,
+    });
+  };
+
+  applyWidth(initialWidth);
+
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return query === "(min-width: 768px)" ? currentWidth >= 768 : false;
+    },
+    media: query,
+    onchange: null,
+    addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+      listeners.add(listener);
+    },
+    removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+      listeners.delete(listener);
+    },
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(() => true),
+  }));
+
+  return {
+    resizeTo(width: number) {
+      applyWidth(width);
+      const matches = width >= 768;
+      act(() => {
+        for (const listener of listeners) {
+          listener({ matches, media: "(min-width: 768px)" } as MediaQueryListEvent);
+        }
+      });
+    },
+  };
+}
+
+describe("AppShell mobile focus, cold direct-link Back, and resize preservation (T018)", () => {
+  it("moves focus to active conversation h1 when opening on mobile and restores focus to originating row on Back", async () => {
+    const user = userEvent.setup();
+    renderShell({
+      initialEntry: "/",
+      conversations: SAMPLE_CONVERSATIONS,
+      width: 390,
+    });
+
+    const firstRow = screen.getByRole("button", { name: "Maya Chen" });
+    await user.click(firstRow);
+
+    const activeHeading = await screen.findByRole("heading", { level: 1, name: "Maya Chen" });
+    await waitFor(() => {
+      expect(activeHeading).toHaveFocus();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+
+    const restoredRow = await screen.findByRole("button", { name: "Maya Chen" });
+    await waitFor(() => {
+      expect(restoredRow).toHaveFocus();
+    });
+  });
+
+  it("moves focus to active conversation h1 when resizing from desktop to mobile with a conversation open", async () => {
+    const viewport = createControllableViewport(1280);
+    renderShell({
+      initialEntry: "/conversations/conv-1",
+      conversations: SAMPLE_CONVERSATIONS,
+      skipViewportSetup: true,
+    });
+
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Maya Chen" })).not.toHaveFocus();
+
+    viewport.resizeTo(390);
+
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    const activeHeading = screen.getByRole("heading", { level: 1, name: "Maya Chen" });
+    await waitFor(() => {
+      expect(activeHeading).toHaveFocus();
+    });
+  });
+
+  it("falls back focus to the list container when the originating conversation row is no longer present on mobile Back", async () => {
+    const user = userEvent.setup();
+    const { rerenderConversations } = renderShell({
+      initialEntry: "/",
+      conversations: SAMPLE_CONVERSATIONS,
+      width: 390,
+    });
+
+    await user.click(screen.getByRole("button", { name: SAMPLE_CONVERSATIONS[1]!.title }));
+    const activeHeading = await screen.findByRole("heading", {
+      level: 1,
+      name: SAMPLE_CONVERSATIONS[1]!.title,
+    });
+    await waitFor(() => {
+      expect(activeHeading).toHaveFocus();
+    });
+
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+      rerenderConversations([SAMPLE_CONVERSATIONS[0]!]);
+    });
+
+    const listNav = await screen.findByRole("navigation", { name: "Conversation list" });
+    expect(listNav).toHaveAttribute("tabindex", "-1");
+    await waitFor(() => {
+      expect(listNav).toHaveFocus();
+    });
+  });
+
+  it("does not leave a stale focus-restore ID after desktop Escape when later resized to mobile", async () => {
+    const viewport = createControllableViewport(1280);
+    renderShell({
+      initialEntry: "/conversations/conv-1",
+      conversations: SAMPLE_CONVERSATIONS,
+      skipViewportSetup: true,
+    });
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Select a conversation" })).toBeInTheDocument();
+    });
+
+    viewport.resizeTo(390);
+
+    const firstRow = screen.getByRole("button", { name: "Maya Chen" });
+    expect(firstRow).not.toHaveFocus();
+  });
+
+  it("returns cold direct-link /conversations/conv-2 to / via replace on Back without exiting the app", async () => {
+    const user = userEvent.setup();
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+
+    renderShell({
+      initialEntry: "/conversations/conv-2",
+      conversations: SAMPLE_CONVERSATIONS,
+      width: 390,
+      onRouterUpdate: (snapshot) => {
+        latest = snapshot;
+      },
+    });
+
+    const activeHeading = screen.getByRole("heading", {
+      level: 1,
+      name: SAMPLE_CONVERSATIONS[1]!.title,
+    });
+    await waitFor(() => {
+      expect(activeHeading).toHaveFocus();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(latest.navigationType).toBe("REPLACE");
+    expect(screen.getByRole("main", { name: "Conversations" })).toBeInTheDocument();
+  });
+
+  it("returns straight to / in one step on mobile via on-screen Back and browser Back after switching A->B", async () => {
+    const user = userEvent.setup();
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+    const navigateRef: { current: NavigateFunction | null } = { current: null };
+
+    renderShell({
+      initialEntry: "/",
+      conversations: SAMPLE_CONVERSATIONS,
+      width: 390,
+      onRouterUpdate: (snapshot) => {
+        latest = snapshot;
+      },
+      navigateRef,
+    });
+
+    // Open A then switch to B via navigate (simulating switching A->B with replace semantics)
+    await user.click(screen.getByRole("button", { name: "Maya Chen" }));
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/conversations/conv-1");
+    });
+
+    act(() => {
+      navigateRef.current?.("/conversations/conv-2", {
+        replace: true,
+        state: { fromList: true },
+      });
+    });
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/conversations/conv-2");
+    });
+
+    // On-screen Back pops directly to / in one step
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(screen.getByRole("main", { name: "Conversations" })).toBeInTheDocument();
+
+    // Open A, switch to B, then browser Back pops directly to / in one step
+    await user.click(screen.getByRole("button", { name: "Maya Chen" }));
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/conversations/conv-1");
+    });
+    act(() => {
+      navigateRef.current?.("/conversations/conv-2", {
+        replace: true,
+        state: { fromList: true },
+      });
+    });
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/conversations/conv-2");
+    });
+
+    act(() => {
+      navigateRef.current?.(-1);
+    });
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(screen.getByRole("main", { name: "Conversations" })).toBeInTheDocument();
+  });
+
+  it("preserves both active and unselected states across dynamic desktop <-> mobile resizes", async () => {
+    const viewport = createControllableViewport(1280);
+    const { unmount } = renderShell({
+      initialEntry: "/conversations/conv-1",
+      conversations: SAMPLE_CONVERSATIONS,
+      skipViewportSetup: true,
+    });
+
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Active conversation" })).toBeInTheDocument();
+
+    viewport.resizeTo(390);
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Active conversation" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Maya Chen" })).toBeInTheDocument();
+
+    viewport.resizeTo(1280);
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+    expect(screen.getByRole("main", { name: "Active conversation" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Maya Chen" })).toBeInTheDocument();
+    unmount();
+
+    // Unselected state preserved across resize
+    const unselectedViewport = createControllableViewport(1280);
+    renderShell({
+      initialEntry: "/",
+      conversations: SAMPLE_CONVERSATIONS,
+      skipViewportSetup: true,
+    });
+    expect(screen.getByRole("heading", { level: 1, name: "Select a conversation" })).toBeInTheDocument();
+
+    unselectedViewport.resizeTo(390);
+    expect(screen.getByRole("main", { name: "Conversations" })).toBeInTheDocument();
+    expect(screen.queryByRole("main", { name: "Active conversation" })).not.toBeInTheDocument();
+
+    unselectedViewport.resizeTo(1280);
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Select a conversation" })).toBeInTheDocument();
+  });
+
+  it("displays the dismissible unavailable-conversation notice on mobile when redirected from an unknown conversation", async () => {
+    const user = userEvent.setup();
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+
+    renderShell({
+      initialEntry: "/conversations/does-not-exist",
+      conversations: SAMPLE_CONVERSATIONS,
+      width: 390,
+      onRouterUpdate: (snapshot) => {
+        latest = snapshot;
+      },
+    });
+
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(latest.state).toBeNull();
+
+    const listMain = screen.getByRole("main", { name: "Conversations" });
+    const alert = within(listMain).getByRole("status");
+    expect(alert).toHaveTextContent("That conversation is not available.");
+    expect(alert).not.toHaveTextContent("does-not-exist");
+
+    await user.click(within(alert).getByRole("button", { name: "Dismiss notice" }));
+    expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
   });
 });

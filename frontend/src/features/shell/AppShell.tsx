@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
@@ -65,6 +65,9 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   const [showUnavailableNotice, setShowUnavailableNotice] = useState(false);
   const handledNoticeKeyRef = useRef<string | null>(null);
   const pendingRestoreConversationIdRef = useRef<string | null>(null);
+  const titleHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const listContainerRef = useRef<HTMLElement | null>(null);
+  const itemRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
   const locationState = (location.state as ShellLocationState | null) ?? null;
   const fromList = locationState?.fromList === true;
@@ -73,6 +76,18 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   const activeConversation = conversationId
     ? (conversations.find((conversation) => conversation.id === conversationId) ?? null)
     : null;
+  const activeConversationId = activeConversation?.id ?? null;
+
+  const handleRegisterItemRef = useCallback(
+    (id: string, element: HTMLButtonElement | null) => {
+      if (element) {
+        itemRefs.current.set(id, element);
+      } else {
+        itemRefs.current.delete(id);
+      }
+    },
+    [],
+  );
 
   const handleSignOut = onSignOut ?? (() => logout.mutate());
   const signingOut = isSigningOut || logout.isPending;
@@ -119,10 +134,35 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   }, [activeConversation, fromList, navigate, viewportMode]);
 
   useEffect(() => {
-    if (viewportMode === "desktop" && activeConversation === null) {
+    if (viewportMode === "desktop" && activeConversationId === null) {
       pendingRestoreConversationIdRef.current = null;
     }
-  }, [activeConversation, viewportMode]);
+  }, [activeConversationId, viewportMode]);
+
+  useEffect(() => {
+    if (viewportMode === "mobile" && activeConversationId !== null) {
+      titleHeadingRef.current?.focus();
+    }
+  }, [activeConversationId, viewportMode]);
+
+  useEffect(() => {
+    if (viewportMode !== "mobile" || activeConversationId !== null) {
+      return;
+    }
+
+    const restoreId = pendingRestoreConversationIdRef.current;
+    if (!restoreId) {
+      return;
+    }
+
+    pendingRestoreConversationIdRef.current = null;
+    const targetButton = itemRefs.current.get(restoreId);
+    if (targetButton) {
+      targetButton.focus();
+    } else {
+      listContainerRef.current?.focus();
+    }
+  }, [activeConversationId, viewportMode]);
 
   useEffect(() => {
     if (!user || !conversationId || activeConversation !== null) {
@@ -179,7 +219,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   }
 
   const unavailableNotice = showUnavailableNotice ? (
-    <div className="shrink-0 px-4 pt-4">
+    <div className="shrink-0 px-3 pt-3 md:px-4 md:pt-4">
       <Alert
         variant="info"
         role="status"
@@ -201,34 +241,70 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
     </div>
   ) : null;
 
+  const isDesktop = viewportMode === "desktop";
+  const mobileBackButton = (
+    <Button
+      variant="ghost"
+      size="icon"
+      type="button"
+      aria-label="Back"
+      onClick={handleBackToList}
+      className="min-h-11 min-w-11 shrink-0 focus-visible:ring-offset-card"
+    >
+      <ArrowLeft aria-hidden="true" className="h-5 w-5" />
+    </Button>
+  );
+
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
-      <ShellSidebar
-        user={user}
-        conversations={conversations}
-        activeConversationId={activeConversation?.id ?? null}
-        viewportMode={viewportMode}
-        isSigningOut={signingOut}
-        onSelectConversation={handleSelectConversation}
-        onSignOut={handleSignOut}
-      />
+      {isDesktop ? (
+        <>
+          <ShellSidebar
+            user={user}
+            conversations={conversations}
+            activeConversationId={activeConversation?.id ?? null}
+            viewportMode={viewportMode}
+            isSigningOut={signingOut}
+            onSelectConversation={handleSelectConversation}
+            onSignOut={handleSignOut}
+          />
 
-      {viewportMode === "desktop" &&
-        (activeConversation ? (
-          <ConversationPanel conversation={activeConversation} />
-        ) : (
-          <main
-            aria-label="Conversation"
-            className="flex h-full min-w-0 flex-1 flex-col bg-background text-foreground"
-          >
-            {unavailableNotice}
-            <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-              <h1 className="max-w-lg text-2xl font-semibold tracking-tight text-foreground">
-                {conversations.length === 0 ? "Start a conversation" : "Select a conversation"}
-              </h1>
-            </div>
-          </main>
-        ))}
+          {activeConversation ? (
+            <ConversationPanel conversation={activeConversation} />
+          ) : (
+            <main
+              aria-label="Conversation"
+              className="flex h-full min-w-0 flex-1 flex-col bg-background text-foreground"
+            >
+              {unavailableNotice}
+              <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
+                <h1 className="max-w-lg text-2xl font-semibold tracking-tight text-foreground">
+                  {conversations.length === 0 ? "Start a conversation" : "Select a conversation"}
+                </h1>
+              </div>
+            </main>
+          )}
+        </>
+      ) : activeConversation ? (
+        <ConversationPanel
+          conversation={activeConversation}
+          titleHeadingRef={titleHeadingRef}
+          backButton={mobileBackButton}
+        />
+      ) : (
+        <ShellSidebar
+          user={user}
+          conversations={conversations}
+          activeConversationId={null}
+          viewportMode={viewportMode}
+          isSigningOut={signingOut}
+          onSelectConversation={handleSelectConversation}
+          onSignOut={handleSignOut}
+          onRegisterItemRef={handleRegisterItemRef}
+          listContainerRef={listContainerRef}
+          notice={unavailableNotice}
+        />
+      )}
 
       <Outlet />
     </div>

@@ -1,4 +1,5 @@
 import { LogOut, MessageSquare, Settings } from "lucide-react";
+import type { ReactNode, Ref } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { UserProfile } from "@/features/accounts/types";
@@ -15,6 +16,8 @@ export interface ShellSidebarProps {
   onSelectConversation: (conversationId: string) => void;
   onSignOut: () => void;
   onRegisterItemRef?: (conversationId: string, element: HTMLButtonElement | null) => void;
+  listContainerRef?: Ref<HTMLElement>;
+  notice?: ReactNode;
 }
 
 export function ShellSidebar({
@@ -26,6 +29,8 @@ export function ShellSidebar({
   onSelectConversation,
   onSignOut,
   onRegisterItemRef,
+  listContainerRef,
+  notice,
 }: ShellSidebarProps) {
   const isDesktop = viewportMode === "desktop";
   const Landmark = isDesktop ? "aside" : "main";
@@ -38,7 +43,7 @@ export function ShellSidebar({
         isDesktop ? "w-80 shrink-0 border-r border-border lg:w-[360px]" : "w-full flex-1",
       )}
     >
-      <header className="flex shrink-0 flex-col gap-2 border-b border-border px-4 py-3">
+      <header className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-3 md:px-4">
         <div className="flex min-w-0 items-center gap-3">
           <span
             aria-hidden="true"
@@ -60,7 +65,12 @@ export function ShellSidebar({
           aria-label="Account actions"
           className="flex flex-wrap items-center gap-2"
         >
-          <Button variant="outline" size="sm" className="shrink-0" asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0 focus-visible:ring-offset-card"
+            asChild
+          >
             <Link to="/settings">
               <Settings aria-hidden="true" className="h-4 w-4" />
               <span>Account settings</span>
@@ -70,7 +80,7 @@ export function ShellSidebar({
             variant="ghost"
             size="sm"
             type="button"
-            className="shrink-0"
+            className="shrink-0 focus-visible:ring-offset-card"
             disabled={isSigningOut}
             onClick={onSignOut}
           >
@@ -79,6 +89,8 @@ export function ShellSidebar({
           </Button>
         </nav>
       </header>
+
+      {notice}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {conversations.length === 0 ? (
@@ -101,8 +113,10 @@ export function ShellSidebar({
               </h1>
             )}
             <nav
+              ref={listContainerRef}
+              tabIndex={-1}
               aria-label="Conversation list"
-              className="flex flex-col gap-1 p-2"
+              className="flex flex-col gap-1 p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               {conversations.map((conversation) => {
                 const isActive = conversation.id === activeConversationId;
