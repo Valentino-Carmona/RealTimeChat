@@ -1174,3 +1174,162 @@ describe("AppShell mobile focus, cold direct-link Back, and resize preservation 
     expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
   });
 });
+
+function assertNoFakeOrProhibitedControls(container: HTMLElement) {
+  expect(within(container).queryByRole("searchbox")).not.toBeInTheDocument();
+  expect(within(container).queryByRole("textbox")).not.toBeInTheDocument();
+  expect(within(container).queryByRole("button", { name: /^all$/i })).not.toBeInTheDocument();
+  expect(
+    within(container).queryByRole("button", { name: /direct messages/i }),
+  ).not.toBeInTheDocument();
+  expect(within(container).queryByRole("button", { name: /^groups$/i })).not.toBeInTheDocument();
+  expect(within(container).queryByRole("button", { name: /^unread$/i })).not.toBeInTheDocument();
+  expect(within(container).queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
+  expect(within(container).queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
+  expect(
+    within(container).queryByRole("button", { name: /attach|upload|image|photo|file|voice|audio|call|video|sticker|gif|emoji/i }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(container).queryByRole("link", { name: /manage display name/i }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(container).queryByRole("button", { name: /manage display name/i }),
+  ).not.toBeInTheDocument();
+}
+
+describe("AppShell calm empty states (T020)", () => {
+  it("renders concise sidebar heading and calm right-panel guidance on desktop with zero conversations without duplication", () => {
+    renderShell({ initialEntry: "/", conversations: [], width: 1280 });
+
+    const sidebar = screen.getByRole("complementary", { name: "Conversations" });
+    const main = screen.getByRole("main", { name: "Conversation" });
+
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+
+    const sidebarHeading = within(sidebar).getByRole("heading", {
+      level: 2,
+      name: "No conversations yet",
+    });
+    expect(sidebarHeading).toBeInTheDocument();
+
+    // Sidebar empty body stays concise with no explanatory paragraph or duplicate controls.
+    const sidebarEmptyBody = sidebarHeading.parentElement;
+    expect(sidebarEmptyBody).not.toBeNull();
+    expect(sidebarEmptyBody?.querySelector("p")).toBeNull();
+    expect(within(sidebarEmptyBody!).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(sidebarEmptyBody!).queryByRole("button")).not.toBeInTheDocument();
+
+    // Right panel renders calm explanatory guidance once without repeating "No conversations yet".
+    const mainHeading = within(main).getByRole("heading", {
+      level: 1,
+      name: "Start a conversation",
+    });
+    expect(mainHeading).toBeInTheDocument();
+    const guidance = within(main).getByText(
+      "To start chatting, search the directory for a person or create a new group.",
+    );
+    expect(guidance).toBeInTheDocument();
+    expect(within(main).queryByText("No conversations yet")).not.toBeInTheDocument();
+    expect(
+      screen.getAllByText(
+        "To start chatting, search the directory for a person or create a new group.",
+      ),
+    ).toHaveLength(1);
+
+    // Zero duplicate Account settings or Manage display name shortcuts inside empty state.
+    const emptyStateContainer = mainHeading.parentElement;
+    expect(emptyStateContainer).not.toBeNull();
+    expect(
+      within(emptyStateContainer!).queryByRole("link", { name: /account settings/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(emptyStateContainer!).queryByRole("button", { name: /account settings/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(emptyStateContainer!).queryByRole("link", { name: /manage display name/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(emptyStateContainer!).queryByRole("button", { name: /manage display name/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Account settings" })).toHaveLength(1);
+
+    assertNoFakeOrProhibitedControls(document.body);
+    expect(screen.queryByRole("navigation", { name: "Conversation list" })).not.toBeInTheDocument();
+  });
+
+  it("renders single-pane heading and calm guidance on mobile with zero conversations and no duplicate shortcuts", () => {
+    renderShell({ initialEntry: "/", conversations: [], width: 390 });
+
+    const listMain = screen.getByRole("main", { name: "Conversations" });
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("main", { name: "Active conversation" })).not.toBeInTheDocument();
+
+    const header = within(listMain).getByRole("banner");
+    expect(within(header).getByRole("link", { name: "Account settings" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+
+    const heading = within(listMain).getByRole("heading", {
+      level: 1,
+      name: "No conversations yet",
+    });
+    expect(heading).toBeInTheDocument();
+    const guidance = within(listMain).getByText(
+      "To start chatting, search the directory for a person or create a new group.",
+    );
+    expect(guidance).toBeInTheDocument();
+
+    const emptyStateContainer = heading.parentElement;
+    expect(emptyStateContainer).not.toBeNull();
+    expect(
+      within(emptyStateContainer!).queryByRole("link", { name: /account settings/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(emptyStateContainer!).queryByRole("button", { name: /account settings/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(emptyStateContainer!).queryByRole("link", { name: /manage display name/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Account settings" })).toHaveLength(1);
+
+    assertNoFakeOrProhibitedControls(document.body);
+    expect(screen.queryByRole("navigation", { name: "Conversation list" })).not.toBeInTheDocument();
+  });
+
+  it("renders calm unselected guidance on desktop when conversations exist with none selected", () => {
+    renderShell({ initialEntry: "/", conversations: SAMPLE_CONVERSATIONS, width: 1280 });
+
+    const sidebar = screen.getByRole("complementary", { name: "Conversations" });
+    const main = screen.getByRole("main", { name: "Conversation" });
+
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+
+    const listNav = within(sidebar).getByRole("navigation", { name: "Conversation list" });
+    expect(within(listNav).getByRole("button", { name: "Maya Chen" })).toBeInTheDocument();
+    expect(
+      within(listNav).getByRole("button", { name: SAMPLE_CONVERSATIONS[1]!.title }),
+    ).toBeInTheDocument();
+
+    const heading = within(main).getByRole("heading", {
+      level: 1,
+      name: "Select a conversation",
+    });
+    expect(heading).toBeInTheDocument();
+    expect(
+      within(main).getByText(
+        "Select a conversation from the list, search the directory for a person, or create a new group.",
+      ),
+    ).toBeInTheDocument();
+
+    const emptyStateContainer = heading.parentElement;
+    expect(emptyStateContainer).not.toBeNull();
+    expect(within(emptyStateContainer!).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(emptyStateContainer!).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Account settings" })).toHaveLength(1);
+
+    assertNoFakeOrProhibitedControls(document.body);
+  });
+});
