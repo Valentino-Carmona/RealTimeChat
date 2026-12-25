@@ -180,7 +180,8 @@ describe("AppShell desktop split layout (T007)", () => {
       user: { ...BASE_USER, display_name: longEmojiName },
     });
 
-    const header = screen.getByRole("banner");
+    const sidebar = screen.getByRole("complementary", { name: "Conversations" });
+    const header = within(sidebar).getByRole("banner");
     const nameEl = header.querySelector("p");
     expect(nameEl?.textContent).toBe(longEmojiName);
     expect(nameEl).toHaveClass("truncate", "whitespace-pre");
