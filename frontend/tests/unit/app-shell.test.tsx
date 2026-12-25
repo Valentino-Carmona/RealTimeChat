@@ -1,7 +1,16 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+  type NavigateFunction,
+} from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "@/features/shell/AppShell";
 import {
@@ -52,13 +61,48 @@ function setViewportWidth(width: number) {
   }));
 }
 
+interface RouterSnapshot {
+  pathname: string;
+  key: string;
+  state: unknown;
+  navigationType: string;
+}
+
+function RouterProbe({
+  onUpdate,
+  onNavigateRef,
+}: {
+  onUpdate: (snapshot: RouterSnapshot) => void;
+  onNavigateRef?: { current: NavigateFunction | null };
+}) {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const navigate = useNavigate();
+
+  if (onNavigateRef) {
+    onNavigateRef.current = navigate;
+  }
+
+  onUpdate({
+    pathname: location.pathname,
+    key: location.key,
+    state: location.state,
+    navigationType,
+  });
+
+  return null;
+}
+
 function renderShell(options?: {
-  initialEntry?: string;
+  initialEntry?: string | { pathname: string; state?: unknown };
   conversations?: readonly ConversationSummary[];
   user?: UserProfile;
   width?: number;
   onSignOut?: () => void;
   isSigningOut?: boolean;
+  onRouterUpdate?: (snapshot: RouterSnapshot) => void;
+  navigateRef?: { current: NavigateFunction | null };
+  extraChildren?: React.ReactNode;
 }) {
   const {
     initialEntry = "/",
@@ -67,6 +111,9 @@ function renderShell(options?: {
     width = 1280,
     onSignOut,
     isSigningOut = false,
+    onRouterUpdate,
+    navigateRef,
+    extraChildren,
   } = options ?? {};
 
   setViewportWidth(width);
@@ -79,10 +126,14 @@ function renderShell(options?: {
     },
   });
 
-  return render(
+  const makeTree = (nextConversations: readonly ConversationSummary[]) => (
     <QueryClientProvider client={queryClient}>
-      <ConversationDataProvider value={conversations}>
+      <ConversationDataProvider value={nextConversations}>
         <MemoryRouter initialEntries={[initialEntry]}>
+          {onRouterUpdate && (
+            <RouterProbe onUpdate={onRouterUpdate} onNavigateRef={navigateRef} />
+          )}
+          {extraChildren}
           <Routes>
             <Route
               element={<AppShell onSignOut={onSignOut} isSigningOut={isSigningOut} />}
@@ -93,8 +144,15 @@ function renderShell(options?: {
           </Routes>
         </MemoryRouter>
       </ConversationDataProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+
+  const view = render(makeTree(conversations));
+  return {
+    ...view,
+    rerenderConversations: (nextConversations: readonly ConversationSummary[]) =>
+      view.rerender(makeTree(nextConversations)),
+  };
 }
 
 beforeEach(() => {
@@ -249,5 +307,160 @@ describe("AppShell desktop split layout (T007)", () => {
     expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /manage display name/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("AppShell history stack, Escape handling, and unavailable notice (T011)", () => {
+  it("pushes encoded URL with fromList on first select, replaces on switch A->B, and ignores re-select B->B", async () => {
+    const user = userEvent.setup();
+    const specialConversations: readonly ConversationSummary[] = [
+      { id: "conv 1?a=b", title: "Alpha Room" },
+      { id: "conv-2", title: "Beta Room" },
+    ];
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+    const navigateRef: { current: NavigateFunction | null } = { current: null };
+
+    renderShell({
+      initialEntry: "/",
+      conversations: specialConversations,
+      onRouterUpdate: (snapshot) => {
+        latest = snapshot;
+      },
+      navigateRef,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Alpha Room" }));
+    expect(latest.pathname).toBe(`/conversations/${encodeURIComponent("conv 1?a=b")}`);
+    expect(latest.navigationType).toBe("PUSH");
+    expect(latest.state).toEqual({ fromList: true });
+    expect(screen.getByRole("heading", { level: 1, name: "Alpha Room" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Beta Room" }));
+    expect(latest.pathname).toBe("/conversations/conv-2");
+    expect(latest.navigationType).toBe("REPLACE");
+    expect(latest.state).toEqual({ fromList: true });
+    expect(screen.getByRole("heading", { level: 1, name: "Beta Room" })).toBeInTheDocument();
+
+    const keyBeforeReselect = latest.key;
+    await user.click(screen.getByRole("button", { name: "Beta Room" }));
+    expect(latest.key).toBe(keyBeforeReselect);
+    expect(latest.pathname).toBe("/conversations/conv-2");
+
+    // One browser Back step returns straight to unselected root (no chat-to-chat stack).
+    navigateRef.current?.(-1);
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(screen.getByRole("heading", { level: 1, name: "Select a conversation" })).toBeInTheDocument();
+  });
+
+  it("deselects on Escape outside text inputs and ignores Escape inside inputs, textareas, selects, contentEditable, IME, or unselected state", async () => {
+    const user = userEvent.setup();
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+
+    renderShell({
+      initialEntry: "/",
+      conversations: SAMPLE_CONVERSATIONS,
+      onRouterUpdate: (snapshot) => {
+        latest = snapshot;
+      },
+      extraChildren: (
+        <div data-testid="test-inputs">
+          <input aria-label="Test input" />
+          <textarea aria-label="Test textarea" />
+          <select aria-label="Test select">
+            <option value="one">One</option>
+          </select>
+          <div role="textbox" aria-label="Test editable" contentEditable suppressContentEditableWarning />
+        </div>
+      ),
+    });
+
+    // Unselected Escape is a safe no-op.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(latest.pathname).toBe("/");
+
+    await user.click(screen.getByRole("button", { name: "Maya Chen" }));
+    expect(latest.pathname).toBe("/conversations/conv-1");
+
+    // Escape inside each text input type must NOT deselect.
+    fireEvent.keyDown(screen.getByLabelText("Test input"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByLabelText("Test textarea"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByLabelText("Test select"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByLabelText("Test editable"), { key: "Escape" });
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true });
+    expect(latest.pathname).toBe("/conversations/conv-1");
+
+    // Escape outside inputs deselects cleanly back to /.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(screen.getByRole("heading", { level: 1, name: "Select a conversation" })).toBeInTheDocument();
+  });
+
+  it("redirects unknown conversation ID to / with dismissible neutral alert, clears router state, and re-shows notice on a second unavailable redirect", async () => {
+    const user = userEvent.setup();
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+    const navigateRef: { current: NavigateFunction | null } = { current: null };
+
+    renderShell({
+      initialEntry: "/conversations/does-not-exist",
+      conversations: SAMPLE_CONVERSATIONS,
+      onRouterUpdate: (snapshot) => {
+        latest = snapshot;
+      },
+      navigateRef,
+    });
+
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(latest.state).toBeNull();
+
+    const alert = screen.getByRole("status");
+    expect(alert).toHaveTextContent("That conversation is not available.");
+    expect(alert).not.toHaveTextContent("does-not-exist");
+
+    const dismissButton = within(alert).getByRole("button", { name: "Dismiss notice" });
+    expect(dismissButton).toHaveClass("min-h-11", "min-w-11");
+
+    await user.click(dismissButton);
+    expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
+
+    // Second unavailable redirect after dismissing must show the notice again.
+    navigateRef.current?.("/conversations/also-missing");
+    await waitFor(() => {
+      expect(screen.getByText("That conversation is not available.")).toBeInTheDocument();
+    });
+    expect(latest.pathname).toBe("/");
+    expect(latest.state).toBeNull();
+
+    // Selecting a valid conversation clears the notice immediately.
+    await user.click(screen.getByRole("button", { name: "Maya Chen" }));
+    expect(latest.pathname).toBe("/conversations/conv-1");
+    expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
+  });
+
+  it("redirects cleanly with neutral notice when the active conversation is removed dynamically", async () => {
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+
+    const { rerenderConversations } = renderShell({
+      initialEntry: "/conversations/conv-1",
+      conversations: SAMPLE_CONVERSATIONS,
+      onRouterUpdate: (snapshot) => {
+        latest = snapshot;
+      },
+    });
+
+    expect(screen.getByRole("heading", { level: 1, name: "Maya Chen" })).toBeInTheDocument();
+
+    rerenderConversations([SAMPLE_CONVERSATIONS[1]!]);
+
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(screen.getByText("That conversation is not available.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1, name: "Maya Chen" })).not.toBeInTheDocument();
   });
 });
