@@ -1,4 +1,5 @@
 import { LogOut, MessageSquare, Settings } from "lucide-react";
+import type { Ref } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { UserProfile } from "@/features/accounts/types";
@@ -15,6 +16,7 @@ export interface ShellSidebarProps {
   onSelectConversation: (conversationId: string) => void;
   onSignOut: () => void;
   onRegisterItemRef?: (conversationId: string, element: HTMLButtonElement | null) => void;
+  listContainerRef?: Ref<HTMLElement>;
 }
 
 export function ShellSidebar({
@@ -26,6 +28,7 @@ export function ShellSidebar({
   onSelectConversation,
   onSignOut,
   onRegisterItemRef,
+  listContainerRef,
 }: ShellSidebarProps) {
   const isDesktop = viewportMode === "desktop";
   const Landmark = isDesktop ? "aside" : "main";
@@ -101,8 +104,10 @@ export function ShellSidebar({
               </h1>
             )}
             <nav
+              ref={listContainerRef}
+              tabIndex={-1}
               aria-label="Conversation list"
-              className="flex flex-col gap-1 p-2"
+              className="flex flex-col gap-1 p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
             >
               {conversations.map((conversation) => {
                 const isActive = conversation.id === activeConversationId;

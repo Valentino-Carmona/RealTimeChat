@@ -65,6 +65,9 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   const [showUnavailableNotice, setShowUnavailableNotice] = useState(false);
   const handledNoticeKeyRef = useRef<string | null>(null);
   const pendingRestoreConversationIdRef = useRef<string | null>(null);
+  const titleHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const listContainerRef = useRef<HTMLElement | null>(null);
+  const itemRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
   const locationState = (location.state as ShellLocationState | null) ?? null;
   const fromList = locationState?.fromList === true;
@@ -73,6 +76,18 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   const activeConversation = conversationId
     ? (conversations.find((conversation) => conversation.id === conversationId) ?? null)
     : null;
+  const activeConversationId = activeConversation?.id ?? null;
+
+  const handleRegisterItemRef = useCallback(
+    (id: string, element: HTMLButtonElement | null) => {
+      if (element) {
+        itemRefs.current.set(id, element);
+      } else {
+        itemRefs.current.delete(id);
+      }
+    },
+    [],
+  );
 
   const handleSignOut = onSignOut ?? (() => logout.mutate());
   const signingOut = isSigningOut || logout.isPending;
@@ -119,10 +134,35 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   }, [activeConversation, fromList, navigate, viewportMode]);
 
   useEffect(() => {
-    if (viewportMode === "desktop" && activeConversation === null) {
+    if (viewportMode === "desktop" && activeConversationId === null) {
       pendingRestoreConversationIdRef.current = null;
     }
-  }, [activeConversation, viewportMode]);
+  }, [activeConversationId, viewportMode]);
+
+  useEffect(() => {
+    if (viewportMode === "mobile" && activeConversationId !== null) {
+      titleHeadingRef.current?.focus();
+    }
+  }, [activeConversationId, viewportMode]);
+
+  useEffect(() => {
+    if (viewportMode !== "mobile" || activeConversationId !== null) {
+      return;
+    }
+
+    const restoreId = pendingRestoreConversationIdRef.current;
+    if (!restoreId) {
+      return;
+    }
+
+    pendingRestoreConversationIdRef.current = null;
+    const targetButton = itemRefs.current.get(restoreId);
+    if (targetButton) {
+      targetButton.focus();
+    } else {
+      listContainerRef.current?.focus();
+    }
+  }, [activeConversationId, viewportMode]);
 
   useEffect(() => {
     if (!user || !conversationId || activeConversation !== null) {
@@ -248,6 +288,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
       ) : activeConversation ? (
         <ConversationPanel
           conversation={activeConversation}
+          titleHeadingRef={titleHeadingRef}
           backButton={mobileBackButton}
         />
       ) : (
@@ -259,6 +300,8 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
           isSigningOut={signingOut}
           onSelectConversation={handleSelectConversation}
           onSignOut={handleSignOut}
+          onRegisterItemRef={handleRegisterItemRef}
+          listContainerRef={listContainerRef}
         />
       )}
 
