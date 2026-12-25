@@ -12,6 +12,10 @@ import {
   type NavigateFunction,
 } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthBootstrap } from "@/app/App";
+import { AppRouter } from "@/app/router";
+import { CURRENT_USER_QUERY_KEY } from "@/features/accounts/api";
+import { HomePage, type HomePageProps } from "@/features/accounts/pages/HomePage";
 import { AppShell } from "@/features/shell/AppShell";
 import {
   ConversationDataProvider,
@@ -19,7 +23,7 @@ import {
 } from "@/features/shell/conversation-data";
 import { ShellSidebar } from "@/features/shell/components/ShellSidebar";
 import type { AuthSessionResponse, UserProfile } from "@/features/accounts/types";
-import { useAuthStore } from "@/lib/auth-store";
+import { AUTH_BROADCAST_CHANNEL_NAME, useAuthStore } from "@/lib/auth-store";
 
 const BASE_USER: UserProfile = {
   id: "550e8400-e29b-41d4-a716-446655440000",
@@ -462,5 +466,282 @@ describe("AppShell history stack, Escape handling, and unavailable notice (T011)
     });
     expect(screen.getByText("That conversation is not available.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1, name: "Maya Chen" })).not.toBeInTheDocument();
+  });
+});
+
+class MockBroadcastChannel {
+  static instances: MockBroadcastChannel[] = [];
+  readonly name: string;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  private listeners = new Set<(event: MessageEvent) => void>();
+
+  constructor(name: string) {
+    this.name = name;
+    MockBroadcastChannel.instances.push(this);
+  }
+
+  postMessage(data: unknown): void {
+    for (const instance of MockBroadcastChannel.instances) {
+      if (instance !== this && instance.name === this.name) {
+        const event = { data } as MessageEvent;
+        instance.onmessage?.(event);
+        for (const listener of instance.listeners) {
+          listener(event);
+        }
+      }
+    }
+  }
+
+  addEventListener(type: string, listener: (event: MessageEvent) => void): void {
+    if (type === "message") {
+      this.listeners.add(listener);
+    }
+  }
+
+  removeEventListener(type: string, listener: (event: MessageEvent) => void): void {
+    if (type === "message") {
+      this.listeners.delete(listener);
+    }
+  }
+
+  close(): void {
+    MockBroadcastChannel.instances = MockBroadcastChannel.instances.filter((i) => i !== this);
+  }
+}
+
+function renderAppRouter(options?: {
+  initialEntry?: string;
+  conversations?: readonly ConversationSummary[];
+  withBootstrap?: boolean;
+}) {
+  const {
+    initialEntry = "/",
+    conversations = SAMPLE_CONVERSATIONS,
+    withBootstrap = false,
+  } = options ?? {};
+
+  setViewportWidth(1280);
+
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  if (useAuthStore.getState().status === "authenticated") {
+    queryClient.setQueryData(CURRENT_USER_QUERY_KEY, useAuthStore.getState().user);
+  }
+
+  let latest: RouterSnapshot = { pathname: initialEntry, key: "", state: null, navigationType: "POP" };
+  const routerTree = (
+    <ConversationDataProvider value={conversations}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <RouterProbe
+          onUpdate={(snapshot) => {
+            latest = snapshot;
+          }}
+        />
+        <AppRouter />
+      </MemoryRouter>
+    </ConversationDataProvider>
+  );
+
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      {withBootstrap ? <AuthBootstrap>{routerTree}</AuthBootstrap> : routerTree}
+    </QueryClientProvider>,
+  );
+
+  return {
+    ...view,
+    queryClient,
+    getLatest: () => latest,
+  };
+}
+
+describe("AppRouter integration, guards, SettingsPage round trip, and HomePage wrapper (T013)", () => {
+  beforeEach(() => {
+    MockBroadcastChannel.instances = [];
+    vi.stubGlobal("BroadcastChannel", MockBroadcastChannel);
+  });
+
+  it("redirects unauthenticated access to / and /conversations/conv-1 to /login with zero shell data", () => {
+    useAuthStore.getState().setStatus("unauthenticated");
+
+    const { unmount } = renderAppRouter({ initialEntry: "/" });
+    expect(screen.getByRole("heading", { name: "Sign in to RealTimeChat" })).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Maya Chen")).not.toBeInTheDocument();
+    unmount();
+
+    renderAppRouter({ initialEntry: "/conversations/conv-1" });
+    expect(screen.getByRole("heading", { name: "Sign in to RealTimeChat" })).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Maya Chen")).not.toBeInTheDocument();
+  });
+
+  it("renders only Checking your session... while auth status is loading", () => {
+    useAuthStore.getState().reset();
+    renderAppRouter({ initialEntry: "/conversations/conv-1" });
+
+    expect(screen.getByRole("status")).toHaveTextContent("Checking your session...");
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Maya Chen")).not.toBeInTheDocument();
+    expect(screen.queryByText("Alex  Rivera")).not.toBeInTheDocument();
+  });
+
+  it("redirects /conversations cleanly to / without showing the unavailable notice", async () => {
+    useAuthStore.getState().setSession(BASE_SESSION);
+    const { getLatest } = renderAppRouter({ initialEntry: "/conversations" });
+
+    await waitFor(() => {
+      expect(getLatest().pathname).toBe("/");
+    });
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+    expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
+  });
+
+  it("redirects malformed nested route /conversations/a/b to / with dismissible unavailable notice", async () => {
+    useAuthStore.getState().setSession(BASE_SESSION);
+    const { getLatest } = renderAppRouter({ initialEntry: "/conversations/a/b" });
+
+    await waitFor(() => {
+      expect(getLatest().pathname).toBe("/");
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("That conversation is not available.");
+  });
+
+  it("clears active conversation and redirects to /login on header sign out and sibling-tab BroadcastChannel sign out", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/auth/refresh")) {
+        return Promise.resolve(
+          new Response(JSON.stringify(BASE_SESSION), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Header sign out while on /conversations/conv-1
+    useAuthStore.getState().setSession(BASE_SESSION);
+    const first = renderAppRouter({ initialEntry: "/conversations/conv-1" });
+    expect(screen.getByRole("heading", { level: 1, name: "Maya Chen" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Sign in to RealTimeChat" })).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Maya Chen")).not.toBeInTheDocument();
+    first.unmount();
+
+    // Sibling-tab BroadcastChannel sign out with AuthBootstrap mounted
+    useAuthStore.getState().setSession(BASE_SESSION);
+    renderAppRouter({ initialEntry: "/conversations/conv-1", withBootstrap: true });
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Maya Chen" })).toBeInTheDocument();
+    });
+
+    const peerChannel = new MockBroadcastChannel(AUTH_BROADCAST_CHANNEL_NAME);
+    peerChannel.postMessage({ type: "signed_out" });
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Sign in to RealTimeChat" })).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Maya Chen")).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    peerChannel.close();
+  });
+
+  it("navigates /conversations/conv-1 -> /settings -> updates display name -> Back to app lands unselected on / with updated name and unchanged @username", async () => {
+    const user = userEvent.setup();
+    const updatedUser: UserProfile = {
+      ...BASE_USER,
+      display_name: "Jordan  Lee",
+      updated_at: "2026-12-25T15:00:00Z",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(updatedUser), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    useAuthStore.getState().setSession(BASE_SESSION);
+    const { getLatest } = renderAppRouter({ initialEntry: "/conversations/conv-1" });
+
+    expect(screen.getByRole("heading", { level: 1, name: "Maya Chen" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "Account settings" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Account settings" })).toBeInTheDocument();
+    });
+
+    const displayNameInput = screen.getByLabelText("Display name");
+    await user.clear(displayNameInput);
+    await user.type(displayNameInput, "Jordan  Lee");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/saved|updated/i);
+    });
+
+    await user.click(screen.getByRole("link", { name: "Back to app" }));
+    await waitFor(() => {
+      expect(getLatest().pathname).toBe("/");
+    });
+
+    const sidebar = screen.getByRole("complementary", { name: "Conversations" });
+    const header = within(sidebar).getByRole("banner");
+    expect(header.querySelector("p")?.textContent).toBe("Jordan  Lee");
+    expect(within(header).getByText("@Alex_Rivera")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Select a conversation" })).toBeInTheDocument();
+  });
+
+  it("preserves HomePageProps compatibility by delegating HomePage to AppShell", async () => {
+    const user = userEvent.setup();
+    const onSignOut = vi.fn();
+    const props: HomePageProps = { onSignOut, isSigningOut: false };
+
+    setViewportWidth(1280);
+    useAuthStore.getState().setSession(BASE_SESSION);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <ConversationDataProvider value={SAMPLE_CONVERSATIONS}>
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route path="/" element={<HomePage {...props} />} />
+            </Routes>
+          </MemoryRouter>
+        </ConversationDataProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ConversationDataProvider value={SAMPLE_CONVERSATIONS}>
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route path="/" element={<HomePage onSignOut={onSignOut} isSigningOut />} />
+            </Routes>
+          </MemoryRouter>
+        </ConversationDataProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "Signing out..." })).toBeDisabled();
   });
 });
