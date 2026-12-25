@@ -74,7 +74,7 @@ PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 \
 | ID | Story / Criteria | Steps | Expected Outcome |
 | --- | --- | --- | --- |
 | **V-01** | `US3` (`AC-3.1`, `AC-3.2`), `SC-003`, `SC-006` | Register a brand-new user with zero seam data on desktop (`1280x720`) and mobile (`390x844`, `320x640`). | Desktop shows split view: sidebar `<h2>No conversations yet</h2>` (no duplicate paragraph) + right panel `<h1>Start a conversation</h1>` with calm guidance on directory search and group creation. Mobile shows single-pane `<h1>No conversations yet</h1>` + calm guidance. Zero duplicate `"Account settings"` / `"Manage display name"` shortcuts, zero demo chats, zero dead search/filter/group controls, zero horizontal overflow. |
-| **V-02** | `US1` (`AC-1.1`, `AC-1.2`), `US3` (`AC-3.3`), `SC-001`, `SC-003` | Inject sample conversations via the seam ([contracts/conversation-data-seam.md](contracts/conversation-data-seam.md)) on desktop (`1280x720`). Load `/`, select Conversation A, switch to B, re-select B, press browser Back, and test `Escape` outside vs inside a text input. | Unselected `/` shows sidebar list + right panel `<h1>Select a conversation</h1>`. Selecting A displays both panes simultaneously with no overlap, active `aria-current="page"`, and URL `/conversations/a`. Switching A → B replaces history entry; re-selecting B causes zero flicker/push; single browser Back returns straight to `/`. `Escape` outside a text input returns to `/`; `Escape` when unselected is a no-op. |
+| **V-02** | `US1` (`AC-1.1`, `AC-1.2`), `US3` (`AC-3.3`), `SC-001`, `SC-003` | Inject sample conversations via the seam ([contracts/conversation-data-seam.md](contracts/conversation-data-seam.md)) on desktop (`1280x720`). Load `/`, select Conversation A, switch to B, re-select B, press browser Back, and test `Escape` outside a text input (inside-text-input `Escape` is verified strictly in unit test `T011`, since `INV-5` forbids text inputs in the Sprint 1 shell). | Unselected `/` shows sidebar list + right panel `<h1>Select a conversation</h1>`. Selecting A displays both panes simultaneously with no overlap, active `aria-current="page"`, and URL `/conversations/a`. Switching A → B replaces history entry; re-selecting B causes zero flicker/push; single browser Back returns straight to `/`. `Escape` outside a text input returns to `/`; `Escape` when unselected is a no-op. |
 | **V-03** | `US2` (`AC-2.1`–`AC-2.3`), `SC-002`, `SC-006` | On mobile (`390x844` and `320x640`) with injected conversations, open `/`, tap A, switch/open, verify focus, tap on-screen `←` Back, reopen A, press browser Back. Then cold-load `/conversations/b` directly and tap `←` Back. | Initial `/` shows only single-pane list (`scrollWidth <= clientWidth`). Tapping A hides list (unmounted), shows minimal header with `←` Back (`>= 44x44px`) immediately preceding `<h1>` title, and focuses `<h1>` automatically (no browser fullscreen API). On-screen `←` Back returns to `/` in 1 step and restores focus to A's row. Browser Back returns to `/` in 1 step. Cold direct-link `←` Back returns to `/` inside RealTimeChat without exiting. |
 | **V-04** | Edge Cases, `SC-004` | Resize viewport dynamically desktop (`1280x720`) ↔ mobile (`390x844`) both with Conversation A selected and unselected. | Selection state (`activeConversation` or `null`) is preserved cleanly in both directions; zero horizontal overflow at every step. |
 | **V-05** | Edge Cases (`FR-011`), `SC-004` | Navigate directly to `/conversations/does-not-exist`, reload `/conversations/bad%20id`, navigate to `/conversations/a/b`, and trigger `rtc:test-conversations-change` removing a currently open conversation. | Every case redirects to `/` (`replace`) showing dismissible neutral `<Alert variant="info">` `"That conversation is not available."` with zero cryptic errors or existence leakage. Dismiss button (`>= 44x44px`) hides the notice; manual reload of `/` does not resurrect it. |
@@ -85,11 +85,17 @@ PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 \
 
 ## 4. Production Build Verification Note
 
-Confirm the production bundle (`npm run build` **without** `VITE_ENABLE_SHELL_TEST_SEAM`) does not reference `__RTC_SHELL_TEST_CONVERSATIONS__`:
+Confirm the production bundle (`npm run build` **without** `VITE_ENABLE_SHELL_TEST_SEAM`) does not reference `__RTC_SHELL_TEST_CONVERSATIONS__` (enforced automatically by the `frontend` job in `.github/workflows/ci.yml` on every pull request):
 
 ```bash
+# Bash / CI (Ubuntu 24.04)
 cd frontend
 grep -r "__RTC_SHELL_TEST_CONVERSATIONS__" dist/ || echo "OK: test seam stripped from production bundle"
+```
+
+```powershell
+# PowerShell (local Windows)
+if (Get-ChildItem -Path 'frontend\dist' -File -Recurse | Select-String -Pattern '__RTC_SHELL_TEST_CONVERSATIONS__' -Quiet) { throw 'Test seam leaked into dist/' } else { 'OK: test seam stripped from production bundle' }
 ```
 
 Expected: zero matches (`OK: test seam stripped from production bundle`). On Render Static Site, configure only `VITE_API_BASE_URL` (never set `VITE_ENABLE_SHELL_TEST_SEAM`).

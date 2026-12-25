@@ -17,7 +17,7 @@ The design is strictly **frontend-only** (zero backend endpoints, zero database 
 **Storage**: N/A for `002-responsive-app-shell` (frontend-only; zero PostgreSQL tables, zero Alembic migrations, zero new browser storage keys beyond `001`'s `rtc_refresh_token`)  
 **Testing**: `ESLint` 9 (`npm run lint`), `tsc --noEmit` (`npm run typecheck`), `Vitest` 3.0.5 + React Testing Library 16.2.0 + `jsdom` 26 (`npm run test`), and `Playwright` 1.50.1 (`npm run test:e2e`, Chromium)  
 **Target Platform**: Modern desktop and mobile web browsers (`320px` width up to wide desktop); deployed as static assets on **Render Static Site** (SPA fallback `/* -> /index.html`, `Referrer-Policy: no-referrer`)  
-**Project Type**: Frontend feature module inside existing full-stack monorepo (`backend/` untouched; `frontend/` updated; `.github/workflows/ci.yml` `e2e` job adds 1 env var)  
+**Project Type**: Frontend feature module inside existing full-stack monorepo (`backend/` untouched; `frontend/` updated; `.github/workflows/ci.yml` updates `e2e` job env and `frontend` post-build seam check)  
 **Performance Goals**: Instant client-side route transitions with zero sidebar remount/flicker (`AppShell` persistent layout route), zero layout shift or overflow (`scrollWidth <= clientWidth`) from `320px` to wide desktop, zero extra network requests on navigation  
 **Constraints**:
 - Strictly frontend-only: zero backend endpoints or database schema changes in Sprint 1
@@ -152,7 +152,7 @@ specs/002-responsive-app-shell/
 RealTimeChat/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                       # Add VITE_ENABLE_SHELL_TEST_SEAM: "true" in e2e job env only
+│       └── ci.yml                       # Add VITE_ENABLE_SHELL_TEST_SEAM: "true" in e2e job env + post-build seam-stripping check in frontend job
 └── frontend/
     ├── .env.example                     # Optional commented note documenting E2E-only flag (default unset)
     ├── src/
@@ -178,7 +178,7 @@ RealTimeChat/
             └── responsive-app-shell.spec.ts # V-01..V-07 Playwright flows (1280x720, 390x844, 320x640, resize, Back, a11y)
 ```
 
-**Structure Decision**: Extends the existing `frontend/src/features/` slice convention established by `001-accounts-and-sessions` (`features/accounts/` → add `features/shell/`). Leaves `backend/`, `docker-compose.yml`, `SettingsPage.tsx`, `AuthGuard`, `auth-store.ts`, and all `001` tests completely untouched. Only adds the `VITE_ENABLE_SHELL_TEST_SEAM: "true"` env var to `.github/workflows/ci.yml`'s `e2e` job so production bundle builds strip the verification seam cleanly.
+**Structure Decision**: Extends the existing `frontend/src/features/` slice convention established by `001-accounts-and-sessions` (`features/accounts/` → add `features/shell/`). Leaves `backend/`, `docker-compose.yml`, `SettingsPage.tsx`, `AuthGuard`, `auth-store.ts`, and all `001` tests completely untouched. In `.github/workflows/ci.yml`, adds `VITE_ENABLE_SHELL_TEST_SEAM: "true"` strictly to the `e2e` job and adds a post-build check in the `frontend` job confirming `__RTC_SHELL_TEST_CONVERSATIONS__` does not appear in `dist/`.
 
 ## Complexity Tracking
 

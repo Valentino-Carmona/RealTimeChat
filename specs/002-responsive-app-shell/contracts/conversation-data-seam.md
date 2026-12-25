@@ -34,6 +34,7 @@ export function useConversations(): readonly ConversationSummary[];
 ## 2. E2E-Only Runtime Seam (Build-Time Gated)
 
 - **Gate flag**: `import.meta.env.VITE_ENABLE_SHELL_TEST_SEAM === "true"`
+  - **Evaluation rule**: Read `import.meta.env.VITE_ENABLE_SHELL_TEST_SEAM === "true"` **inside the hook/helper** (never hoisted to a module-top-level constant) so Vitest `vi.stubEnv` toggles work cleanly without module resets while Vite still statically replaces the flag and dead-code-eliminates the test branch in production builds.
   - **Production Render Static Site**: MUST NOT set `VITE_ENABLE_SHELL_TEST_SEAM`. Vite statically replaces the flag so the runtime hook is tree-shaken out of the production bundle; `useConversations()` strictly returns `[]` even if someone modifies `window` in DevTools.
   - **CI E2E job (`.github/workflows/ci.yml`) & local Playwright runs**: set `VITE_ENABLE_SHELL_TEST_SEAM="true"` during `npm run build` / `vite preview`.
 - **Window property & event** (active ONLY when `VITE_ENABLE_SHELL_TEST_SEAM === "true"` and no `ConversationDataProvider` wraps the tree):

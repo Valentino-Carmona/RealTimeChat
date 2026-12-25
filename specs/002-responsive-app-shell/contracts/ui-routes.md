@@ -40,7 +40,7 @@
      - If `fromList === true`: `navigate(-1)` (returns to `/` in 1 step, keeping history clean).
      - If `fromList !== true` (cold direct link): `navigate("/", { replace: true })` (returns to unselected list inside RealTimeChat without exiting the app).
   5. Unknown, malformed, or removed `conversationId`: `navigate("/", { replace: true, state: { unavailableConversation: true } })` inside `useEffect`. Zero existence or private-data leakage.
-  6. Dismissible notice consumption on `/`: latch into local state once (guarded with `useRef` against React 19 `StrictMode` double-mount), then clear router state via `navigate("/", { replace: true, state: null })`. Dismissing or selecting any valid conversation clears the notice immediately.
+  6. Dismissible notice consumption on `/`: latch into local state keyed by `location.key` (`handledNoticeKeyRef`, safe under React 19 `StrictMode` double-mount and reset when `location.state?.unavailableConversation` clears so subsequent unavailable redirects after dismissal display the notice again), then clear router state via `navigate("/", { replace: true, state: null })`. Dismissing or selecting any valid conversation clears the notice immediately.
 
 ---
 

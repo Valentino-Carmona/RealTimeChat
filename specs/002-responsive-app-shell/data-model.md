@@ -65,7 +65,7 @@ Transient UI and URL-synchronized state governing split vs. single-pane renderin
 | `viewportMode` | `"desktop" \| "mobile"` | `useViewportMode()` (`>= 768px` → `"desktop"`, `< 768px` → `"mobile"`) | Controls simultaneous split view vs. single-pane WhatsApp-style view (`R-01`). |
 | `fromList` | `boolean` | `Boolean((location.state as ShellLocationState \| null)?.fromList)` | `true` iff current conversation entry originated from the in-app unselected list (`/`). Preserved when replacing `A -> B`. |
 | `showUnavailableNotice` | `boolean` | Local React state initialized/updated from `location.state?.unavailableConversation === true` | Drives dismissible neutral `<Alert variant="info">`: `"That conversation is not available."`. Cleared on dismiss or when a valid conversation is selected. |
-| `pendingRestoreConversationId` | `string \| null` | `useRef<string \| null>(null)` in `AppShell` | Tracks conversation ID to restore keyboard focus to upon returning to the mobile conversation list via on-screen `←` Back or `Escape`. |
+| `pendingRestoreConversationId` | `string \| null` | `useRef<string \| null>(null)` in `AppShell` | Tracks conversation ID to restore keyboard focus to upon returning to the mobile conversation list via on-screen `←` Back or `Escape` on mobile. Populated only when `viewportMode === "mobile"` and cleared when `viewportMode === "desktop"` with `activeConversation === null`. |
 
 - **Derived UI view state (deterministic)**:
 
@@ -95,7 +95,7 @@ Active (/conversations/A, fromList=F)
   -- sign out (any tab) --> AuthGuard redirects to /login (replace); shell unmounts & resets transient state
 ```
 
-- **Note on `location.state` clearing**: When `showUnavailableNotice` latches `true` from `location.state?.unavailableConversation`, `AppShell` immediately replaces the route state with `null` (`navigate("/", { replace: true, state: null })`, guarded once via `useRef` for React 19 `StrictMode`), preventing a later manual reload of `/` from re-displaying a dismissed notice.
+- **Note on `location.state` clearing**: When `showUnavailableNotice` latches `true` from `location.state?.unavailableConversation`, `AppShell` immediately replaces the route state with `null` (`navigate("/", { replace: true, state: null })`, guarded per occurrence via a `location.key`-keyed `useRef` for React 19 `StrictMode` and reset whenever `location.state?.unavailableConversation` clears so repeated unavailable redirects after dismissal re-display the notice), preventing a later manual reload of `/` from re-displaying a dismissed notice.
 - **Note on unavailability validation**: `requestedConversationId !== null && activeConversation === null` triggers the redirect inside `useEffect` (never synchronously during render) and renders zero conversation content or private details while redirecting.
 
 ---
