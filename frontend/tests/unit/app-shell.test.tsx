@@ -751,3 +751,125 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
     expect(screen.getByRole("button", { name: "Signing out..." })).toBeDisabled();
   });
 });
+
+describe("AppShell mobile single-pane view duality (T016)", () => {
+  it("mounts strictly the conversation list main on mobile when unselected and hides any active conversation panel", () => {
+    renderShell({
+      initialEntry: "/",
+      conversations: SAMPLE_CONVERSATIONS,
+      width: 390,
+    });
+
+    const listMain = screen.getByRole("main", { name: "Conversations" });
+    expect(listMain).toBeInTheDocument();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("main", { name: "Active conversation" })).not.toBeInTheDocument();
+
+    const header = within(listMain).getByRole("banner");
+    expect(header.querySelector("p")?.textContent).toBe("Alex  Rivera");
+    expect(within(header).getByText("@Alex_Rivera")).toBeInTheDocument();
+    expect(within(header).getByRole("link", { name: "Account settings" })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+
+    expect(
+      within(listMain).getByRole("heading", { level: 1, name: "Conversations" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(within(listMain).getByRole("button", { name: "Maya Chen" })).toHaveClass("min-h-11");
+  });
+
+  it("unmounts the list and mounts strictly the active conversation main with 44x44px Back button before h1 without calling requestFullscreen", async () => {
+    const user = userEvent.setup();
+    const requestFullscreenSpy = vi.fn(() => Promise.resolve());
+    Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+      configurable: true,
+      writable: true,
+      value: requestFullscreenSpy,
+    });
+
+    try {
+      renderShell({
+        initialEntry: "/",
+        conversations: SAMPLE_CONVERSATIONS,
+        width: 390,
+      });
+
+      await user.click(screen.getByRole("button", { name: "Maya Chen" }));
+
+      expect(screen.queryByRole("main", { name: "Conversations" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: "Conversation list" })).not.toBeInTheDocument();
+
+      const activeMain = screen.getByRole("main", { name: "Active conversation" });
+      expect(activeMain).toBeInTheDocument();
+      expect(screen.getAllByRole("main")).toHaveLength(1);
+
+      const activeHeader = within(activeMain).getByRole("banner");
+      const backButton = within(activeHeader).getByRole("button", { name: "Back" });
+      const titleHeading = within(activeHeader).getByRole("heading", {
+        level: 1,
+        name: "Maya Chen",
+      });
+
+      expect(backButton).toHaveClass("min-h-11", "min-w-11", "shrink-0");
+      expect(titleHeading).toHaveAttribute("tabindex", "-1");
+      expect(titleHeading).toHaveClass("min-w-0", "flex-1", "truncate");
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+
+      const orderRelation = backButton.compareDocumentPosition(titleHeading);
+      expect(orderRelation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      expect(requestFullscreenSpy).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, "requestFullscreen");
+    }
+  });
+
+  it("applies responsive overflow-prevention classes on narrow 320px mobile headers for both list and active conversation", () => {
+    const longEmojiName = `🚀${"A".repeat(48)}🎉`;
+    const { unmount } = renderShell({
+      initialEntry: "/",
+      conversations: SAMPLE_CONVERSATIONS,
+      user: { ...BASE_USER, display_name: longEmojiName },
+      width: 320,
+    });
+
+    const listMain = screen.getByRole("main", { name: "Conversations" });
+    const listHeader = within(listMain).getByRole("banner");
+    const nameEl = listHeader.querySelector("p");
+    expect(nameEl).toHaveClass("truncate", "whitespace-pre");
+    expect(nameEl?.parentElement).toHaveClass("min-w-0");
+    expect(within(listHeader).getByText("@Alex_Rivera")).toHaveClass("truncate");
+
+    const actionsNav = within(listHeader).getByRole("navigation", { name: "Account actions" });
+    expect(actionsNav).toHaveClass("flex-wrap");
+    expect(within(actionsNav).getByRole("link", { name: "Account settings" })).toHaveClass(
+      "min-h-11",
+      "shrink-0",
+    );
+    expect(within(actionsNav).getByRole("button", { name: "Sign out" })).toHaveClass(
+      "min-h-11",
+      "shrink-0",
+    );
+    unmount();
+
+    renderShell({
+      initialEntry: "/conversations/conv-2",
+      conversations: SAMPLE_CONVERSATIONS,
+      user: { ...BASE_USER, display_name: longEmojiName },
+      width: 320,
+    });
+
+    const activeMain = screen.getByRole("main", { name: "Active conversation" });
+    const activeHeader = within(activeMain).getByRole("banner");
+    expect(within(activeHeader).getByRole("button", { name: "Back" })).toHaveClass(
+      "min-h-11",
+      "min-w-11",
+      "shrink-0",
+    );
+    expect(
+      within(activeHeader).getByRole("heading", { level: 1, name: SAMPLE_CONVERSATIONS[1]!.title }),
+    ).toHaveClass("min-w-0", "flex-1", "truncate");
+  });
+});
