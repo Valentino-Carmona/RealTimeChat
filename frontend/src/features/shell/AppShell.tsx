@@ -219,7 +219,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   }
 
   const unavailableNotice = showUnavailableNotice ? (
-    <div className="shrink-0 px-4 pt-4">
+    <div className="shrink-0 px-3 pt-3 md:px-4 md:pt-4">
       <Alert
         variant="info"
         role="status"
@@ -249,7 +249,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
       type="button"
       aria-label="Back"
       onClick={handleBackToList}
-      className="min-h-11 min-w-11 shrink-0"
+      className="min-h-11 min-w-11 shrink-0 focus-visible:ring-offset-card"
     >
       <ArrowLeft aria-hidden="true" className="h-5 w-5" />
     </Button>

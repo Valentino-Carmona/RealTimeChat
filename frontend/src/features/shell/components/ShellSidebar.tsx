@@ -65,7 +65,12 @@ export function ShellSidebar({
           aria-label="Account actions"
           className="flex flex-wrap items-center gap-2"
         >
-          <Button variant="outline" size="sm" className="shrink-0" asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0 focus-visible:ring-offset-card"
+            asChild
+          >
             <Link to="/settings">
               <Settings aria-hidden="true" className="h-4 w-4" />
               <span>Account settings</span>
@@ -75,7 +80,7 @@ export function ShellSidebar({
             variant="ghost"
             size="sm"
             type="button"
-            className="shrink-0"
+            className="shrink-0 focus-visible:ring-offset-card"
             disabled={isSigningOut}
             onClick={onSignOut}
           >
@@ -111,7 +116,7 @@ export function ShellSidebar({
               ref={listContainerRef}
               tabIndex={-1}
               aria-label="Conversation list"
-              className="flex flex-col gap-1 p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+              className="flex flex-col gap-1 p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               {conversations.map((conversation) => {
                 const isActive = conversation.id === activeConversationId;
