@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
@@ -201,34 +201,66 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
     </div>
   ) : null;
 
+  const isDesktop = viewportMode === "desktop";
+  const mobileBackButton = (
+    <Button
+      variant="ghost"
+      size="icon"
+      type="button"
+      aria-label="Back"
+      onClick={handleBackToList}
+      className="min-h-11 min-w-11 shrink-0"
+    >
+      <ArrowLeft aria-hidden="true" className="h-5 w-5" />
+    </Button>
+  );
+
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
-      <ShellSidebar
-        user={user}
-        conversations={conversations}
-        activeConversationId={activeConversation?.id ?? null}
-        viewportMode={viewportMode}
-        isSigningOut={signingOut}
-        onSelectConversation={handleSelectConversation}
-        onSignOut={handleSignOut}
-      />
+      {isDesktop ? (
+        <>
+          <ShellSidebar
+            user={user}
+            conversations={conversations}
+            activeConversationId={activeConversation?.id ?? null}
+            viewportMode={viewportMode}
+            isSigningOut={signingOut}
+            onSelectConversation={handleSelectConversation}
+            onSignOut={handleSignOut}
+          />
 
-      {viewportMode === "desktop" &&
-        (activeConversation ? (
-          <ConversationPanel conversation={activeConversation} />
-        ) : (
-          <main
-            aria-label="Conversation"
-            className="flex h-full min-w-0 flex-1 flex-col bg-background text-foreground"
-          >
-            {unavailableNotice}
-            <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-              <h1 className="max-w-lg text-2xl font-semibold tracking-tight text-foreground">
-                {conversations.length === 0 ? "Start a conversation" : "Select a conversation"}
-              </h1>
-            </div>
-          </main>
-        ))}
+          {activeConversation ? (
+            <ConversationPanel conversation={activeConversation} />
+          ) : (
+            <main
+              aria-label="Conversation"
+              className="flex h-full min-w-0 flex-1 flex-col bg-background text-foreground"
+            >
+              {unavailableNotice}
+              <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
+                <h1 className="max-w-lg text-2xl font-semibold tracking-tight text-foreground">
+                  {conversations.length === 0 ? "Start a conversation" : "Select a conversation"}
+                </h1>
+              </div>
+            </main>
+          )}
+        </>
+      ) : activeConversation ? (
+        <ConversationPanel
+          conversation={activeConversation}
+          backButton={mobileBackButton}
+        />
+      ) : (
+        <ShellSidebar
+          user={user}
+          conversations={conversations}
+          activeConversationId={null}
+          viewportMode={viewportMode}
+          isSigningOut={signingOut}
+          onSelectConversation={handleSelectConversation}
+          onSignOut={handleSignOut}
+        />
+      )}
 
       <Outlet />
     </div>

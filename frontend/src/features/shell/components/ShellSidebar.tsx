@@ -38,7 +38,7 @@ export function ShellSidebar({
         isDesktop ? "w-80 shrink-0 border-r border-border lg:w-[360px]" : "w-full flex-1",
       )}
     >
-      <header className="flex shrink-0 flex-col gap-2 border-b border-border px-4 py-3">
+      <header className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-3 md:px-4">
         <div className="flex min-w-0 items-center gap-3">
           <span
             aria-hidden="true"

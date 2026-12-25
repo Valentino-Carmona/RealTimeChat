@@ -17,7 +17,7 @@ export function ConversationPanel({
       aria-label="Active conversation"
       className="flex h-full min-w-0 flex-1 flex-col bg-background text-foreground"
     >
-      <header className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-4 py-3">
+      <header className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2 md:px-4 md:py-3">
         {backButton}
         <h1
           ref={titleHeadingRef}
