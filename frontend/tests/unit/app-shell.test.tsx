@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   MemoryRouter,
@@ -351,7 +351,9 @@ describe("AppShell history stack, Escape handling, and unavailable notice (T011)
     expect(latest.pathname).toBe("/conversations/conv-2");
 
     // One browser Back step returns straight to unselected root (no chat-to-chat stack).
-    navigateRef.current?.(-1);
+    act(() => {
+      navigateRef.current?.(-1);
+    });
     await waitFor(() => {
       expect(latest.pathname).toBe("/");
     });
@@ -433,7 +435,9 @@ describe("AppShell history stack, Escape handling, and unavailable notice (T011)
     expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
 
     // Second unavailable redirect after dismissing must show the notice again.
-    navigateRef.current?.("/conversations/also-missing");
+    act(() => {
+      navigateRef.current?.("/conversations/also-missing");
+    });
     await waitFor(() => {
       expect(screen.getByText("That conversation is not available.")).toBeInTheDocument();
     });
@@ -647,7 +651,9 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
     });
 
     const peerChannel = new MockBroadcastChannel(AUTH_BROADCAST_CHANNEL_NAME);
-    peerChannel.postMessage({ type: "signed_out" });
+    act(() => {
+      peerChannel.postMessage({ type: "signed_out" });
+    });
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Sign in to RealTimeChat" })).toBeInTheDocument();
