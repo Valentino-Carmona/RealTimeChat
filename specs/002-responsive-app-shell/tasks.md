@@ -22,7 +22,7 @@
 **Purpose**: Document and wire the build-time-gated `VITE_ENABLE_SHELL_TEST_SEAM` flag solely for E2E verification while keeping production builds free of test hooks.
 
 - [X] T001 Document the optional E2E-only `VITE_ENABLE_SHELL_TEST_SEAM` variable (commented out / unset by default for production) in `frontend/.env.example` (covers FR-016, INV-5)
-- [ ] T002 [P] Add `VITE_ENABLE_SHELL_TEST_SEAM: "true"` exclusively to the `e2e` job `env:` block in `.github/workflows/ci.yml` and add a post-build step in the `frontend` job failing if `__RTC_SHELL_TEST_CONVERSATIONS__` appears anywhere in `dist/` (covers FR-016, INV-5, SC-003)
+- [X] T002 [P] Add `VITE_ENABLE_SHELL_TEST_SEAM: "true"` exclusively to the `e2e` job `env:` block in `.github/workflows/ci.yml` and add a post-build step in the `frontend` job failing if `__RTC_SHELL_TEST_CONVERSATIONS__` appears anywhere in `dist/` (covers FR-016, INV-5, SC-003)
 
 ---
 
