@@ -111,6 +111,21 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
+      - name: Verify shell test seam is stripped from production bundle
+        run: |
+          set +e
+          grep -rlF -- "__RTC_SHELL_TEST_CONVERSATIONS__" dist/
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "Error: shell test seam leaked into production dist/"
+            exit 1
+          elif [ "$status" -ne 1 ]; then
+            echo "Error: grep failed while scanning dist/ (exit $status)"
+            exit "$status"
+          fi
+          echo "OK: test seam stripped from production bundle"
+
   e2e:
     name: Playwright E2E verification
     runs-on: ubuntu-24.04
@@ -141,6 +156,7 @@ jobs:
       SESSION_INACTIVITY_DAYS: "30"
       TRUST_PROXY_HEADERS: "false"
       VITE_API_BASE_URL: http://127.0.0.1:8000
+      VITE_ENABLE_SHELL_TEST_SEAM: "true"
       PLAYWRIGHT_BASE_URL: http://127.0.0.1:5173
       PLAYWRIGHT_API_BASE_URL: http://127.0.0.1:8000
     steps:
