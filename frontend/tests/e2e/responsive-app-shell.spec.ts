@@ -143,17 +143,24 @@ async function assertTouchTargetsAtLeast44px(page: Page, viewName: string): Prom
   expect(smallTargets, `Touch targets below 44px on ${viewName}`).toEqual([]);
 }
 
-async function assertShellA11yInvariants(page: Page, viewName: string): Promise<void> {
+async function assertShellA11yInvariants(
+  page: Page,
+  viewName: string,
+  options?: { readonly focusKey?: "Tab" | "Shift+Tab" },
+): Promise<void> {
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.locator("main"), `Expected exactly 1 <main> on ${viewName}`).toHaveCount(1);
   await expect(page.locator("h1"), `Expected exactly 1 <h1> on ${viewName}`).toHaveCount(1);
   await expect(page.locator("h1")).toBeVisible();
 
   // Check visible keyboard focus indicator.
-  await page.evaluate(() => {
-    (document.activeElement as HTMLElement | null)?.blur?.();
-  });
-  await page.keyboard.press("Tab");
+  const focusKey = options?.focusKey ?? "Tab";
+  if (focusKey === "Tab") {
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
+  }
+  await page.keyboard.press(focusKey);
   const focusCheck = await page.evaluate(() => {
     const active = document.activeElement as HTMLElement | null;
     if (!active || active === document.body) {
@@ -384,6 +391,8 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     // Open A again and press Escape outside text inputs to deselect cleanly.
     await btnA.click();
     await expect(page).toHaveURL(/\/conversations\/a$/);
+    await expect(main.locator("h1", { hasText: "Conversation Alpha" })).toBeVisible();
+    await expect(btnA).toHaveAttribute("aria-current", "page");
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/$/);
     await expect(main.locator("h1", { hasText: "Select a conversation" })).toBeVisible();
@@ -777,7 +786,8 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
 
     await page.locator('button[data-conversation-id="a"]').click();
     await expect(page).toHaveURL(/\/conversations\/a$/);
-    await assertShellA11yInvariants(page, "mobile active");
+    await expect(page.locator('main[aria-label="Active conversation"] h1')).toBeFocused();
+    await assertShellA11yInvariants(page, "mobile active", { focusKey: "Shift+Tab" });
     await assertTouchTargetsAtLeast44px(page, "mobile active");
   });
 });
