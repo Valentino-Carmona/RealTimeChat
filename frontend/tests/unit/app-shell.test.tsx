@@ -1146,4 +1146,31 @@ describe("AppShell mobile focus, cold direct-link Back, and resize preservation 
     expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Select a conversation" })).toBeInTheDocument();
   });
+
+  it("displays the dismissible unavailable-conversation notice on mobile when redirected from an unknown conversation", async () => {
+    const user = userEvent.setup();
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+
+    renderShell({
+      initialEntry: "/conversations/does-not-exist",
+      conversations: SAMPLE_CONVERSATIONS,
+      width: 390,
+      onRouterUpdate: (snapshot) => {
+        latest = snapshot;
+      },
+    });
+
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(latest.state).toBeNull();
+
+    const listMain = screen.getByRole("main", { name: "Conversations" });
+    const alert = within(listMain).getByRole("status");
+    expect(alert).toHaveTextContent("That conversation is not available.");
+    expect(alert).not.toHaveTextContent("does-not-exist");
+
+    await user.click(within(alert).getByRole("button", { name: "Dismiss notice" }));
+    expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
+  });
 });

@@ -1,5 +1,5 @@
 import { LogOut, MessageSquare, Settings } from "lucide-react";
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { UserProfile } from "@/features/accounts/types";
@@ -17,6 +17,7 @@ export interface ShellSidebarProps {
   onSignOut: () => void;
   onRegisterItemRef?: (conversationId: string, element: HTMLButtonElement | null) => void;
   listContainerRef?: Ref<HTMLElement>;
+  notice?: ReactNode;
 }
 
 export function ShellSidebar({
@@ -29,6 +30,7 @@ export function ShellSidebar({
   onSignOut,
   onRegisterItemRef,
   listContainerRef,
+  notice,
 }: ShellSidebarProps) {
   const isDesktop = viewportMode === "desktop";
   const Landmark = isDesktop ? "aside" : "main";
@@ -82,6 +84,8 @@ export function ShellSidebar({
           </Button>
         </nav>
       </header>
+
+      {notice}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {conversations.length === 0 ? (

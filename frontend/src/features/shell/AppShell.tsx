@@ -302,6 +302,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
           onSignOut={handleSignOut}
           onRegisterItemRef={handleRegisterItemRef}
           listContainerRef={listContainerRef}
+          notice={unavailableNotice}
         />
       )}
 
