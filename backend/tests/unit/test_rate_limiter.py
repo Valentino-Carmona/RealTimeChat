@@ -105,18 +105,22 @@ def test_rate_limiter_reset_all_clears_state() -> None:
 
 
 @pytest.mark.parametrize(
-    ("trust_proxy", "forwarded_for", "client_host", "expected"),
+    ("trust_proxy", "forwarded_for", "trusted_proxy_count", "client_host", "expected"),
     [
-        (False, "203.0.113.10, 10.0.0.1", "127.0.0.1", "127.0.0.1"),
-        (True, "203.0.113.10, 10.0.0.1", "127.0.0.1", "203.0.113.10"),
-        (True, "   ", "127.0.0.1", "127.0.0.1"),
-        (True, None, "198.51.100.7", "198.51.100.7"),
-        (False, None, None, "unknown"),
+        (False, "203.0.113.10, 10.0.0.1", 1, "127.0.0.1", "127.0.0.1"),
+        (True, "1.2.3.4, 198.51.100.10", 1, "127.0.0.1", "198.51.100.10"),
+        (True, "1.2.3.4, 198.51.100.10, 10.0.0.2", 2, "127.0.0.1", "198.51.100.10"),
+        (True, "198.51.100.10", 2, "127.0.0.1", "198.51.100.10"),
+        (True, "not-an-ip", 1, "127.0.0.1", "127.0.0.1"),
+        (True, "   ", 1, "127.0.0.1", "127.0.0.1"),
+        (True, None, 1, "198.51.100.7", "198.51.100.7"),
+        (False, None, 1, None, "unknown"),
     ],
 )
 def test_extract_client_ip_respects_trust_proxy_headers(
     trust_proxy: bool,
     forwarded_for: str | None,
+    trusted_proxy_count: int,
     client_host: str | None,
     expected: str,
 ) -> None:
@@ -125,6 +129,7 @@ def test_extract_client_ip_respects_trust_proxy_headers(
             client_host=client_host,
             x_forwarded_for=forwarded_for,
             trust_proxy_headers=trust_proxy,
+            trusted_proxy_count=trusted_proxy_count,
         )
         == expected
     )

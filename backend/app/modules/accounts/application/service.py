@@ -57,7 +57,6 @@ from app.modules.accounts.infrastructure.email_templates import (
 )
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.accounts.infrastructure.security import (
-    ACCESS_TOKEN_TTL_SECONDS,
     create_access_token,
     decode_access_token,
     generate_opaque_token,
@@ -159,6 +158,8 @@ class AccountsService:
         if existing_email is not None:
             raise EmailTakenError()
 
+        # Close the read transaction before running Argon2id so connections are not held idle.
+        await self._session.rollback()
         password_hash = await hash_password(payload.password)
         now_utc = datetime.now(UTC)
         expires_at = now_utc + timedelta(days=self._settings.session_inactivity_days)
@@ -187,11 +188,12 @@ class AccountsService:
                 raise translated from exc
             raise
 
+        access_ttl = self._settings.jwt_access_token_ttl_seconds
         access_token = create_access_token(
             user_id=user.id,
             session_id=device_session.id,
             secret_key=self._settings.jwt_secret_key,
-            ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
+            ttl_seconds=access_ttl,
             now_utc=now_utc,
         )
         welcome_email = build_welcome_email(
@@ -203,7 +205,7 @@ class AccountsService:
             access_token=access_token,
             refresh_token=raw_refresh_token,
             token_type="bearer",
-            expires_in=ACCESS_TOKEN_TTL_SECONDS,
+            expires_in=access_ttl,
             user=UserProfile.from_entity(user),
         )
         return response, welcome_email
@@ -237,6 +239,8 @@ class AccountsService:
             raise RateLimitedError(fail_decision.retry_after_seconds)
 
         user = await self._repo.get_user_by_identifier_normalized(identifier_normalized)
+        # Release the read transaction before Argon2id verification to avoid idle-in-transaction.
+        await self._session.rollback()
         if user is None:
             await verify_dummy_password(payload.password)
             self._rate_limiter.record_hit(fail_key, LOGIN_FAIL_KEY_RULE)
@@ -247,6 +251,14 @@ class AccountsService:
             self._rate_limiter.record_hit(fail_key, LOGIN_FAIL_KEY_RULE)
             raise InvalidCredentialsError()
 
+        # Re-lock user (global order: users -> device_sessions) and confirm password_hash did not
+        # change during Argon2id verification (prevents login vs password-reset TOCTOU race).
+        locked_user = await self._repo.get_user_by_id_for_update(user.id)
+        if locked_user is None or locked_user.password_hash != user.password_hash:
+            await self._session.rollback()
+            self._rate_limiter.record_hit(fail_key, LOGIN_FAIL_KEY_RULE)
+            raise InvalidCredentialsError()
+
         self._rate_limiter.reset(fail_key)
         now_utc = datetime.now(UTC)
         expires_at = now_utc + timedelta(days=self._settings.session_inactivity_days)
@@ -254,23 +266,24 @@ class AccountsService:
         refresh_token_hash = hash_token(raw_refresh_token)
 
         device_session = await self._repo.create_device_session(
-            user_id=user.id,
+            user_id=locked_user.id,
             refresh_token_hash=refresh_token_hash,
             now_utc=now_utc,
             expires_at=expires_at,
         )
         await self._session.commit()
 
+        access_ttl = self._settings.jwt_access_token_ttl_seconds
         access_token = create_access_token(
-            user_id=user.id,
+            user_id=locked_user.id,
             session_id=device_session.id,
             secret_key=self._settings.jwt_secret_key,
-            ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
+            ttl_seconds=access_ttl,
             now_utc=now_utc,
         )
         sign_in_alert_email = build_sign_in_alert_email(
-            to_email=user.email,
-            display_name=user.display_name,
+            to_email=locked_user.email,
+            display_name=locked_user.display_name,
             signed_in_at=now_utc,
             frontend_base_url=self._settings.frontend_base_url,
         )
@@ -278,8 +291,8 @@ class AccountsService:
             access_token=access_token,
             refresh_token=raw_refresh_token,
             token_type="bearer",
-            expires_in=ACCESS_TOKEN_TTL_SECONDS,
-            user=UserProfile.from_entity(user),
+            expires_in=access_ttl,
+            user=UserProfile.from_entity(locked_user),
         )
         return response, sign_in_alert_email
 
@@ -383,18 +396,19 @@ class AccountsService:
 
         await self._session.commit()
 
+        access_ttl = self._settings.jwt_access_token_ttl_seconds
         access_token = create_access_token(
             user_id=user.id,
             session_id=rotated.id,
             secret_key=self._settings.jwt_secret_key,
-            ttl_seconds=ACCESS_TOKEN_TTL_SECONDS,
+            ttl_seconds=access_ttl,
             now_utc=now_utc,
         )
         return AuthSessionResponse(
             access_token=access_token,
             refresh_token=raw_refresh_token,
             token_type="bearer",
-            expires_in=ACCESS_TOKEN_TTL_SECONDS,
+            expires_in=access_ttl,
             user=UserProfile.from_entity(user),
         )
 
@@ -501,9 +515,22 @@ class AccountsService:
 
         # Compute Argon2id outside the write lock so DB contention stays minimal.
         new_password_hash = await hash_password(payload.new_password)
-        now_utc = datetime.now(UTC)
         token_hash = hash_token(payload.token)
 
+        # Read user_id without locking, then lock users FIRST to enforce global lock ordering
+        # (users -> password_reset_tokens -> device_sessions) and prevent AB-BA deadlocks with
+        # request_password_recovery.
+        token_record = await self._repo.get_password_reset_token_by_hash(token_hash)
+        if token_record is None:
+            await self._session.rollback()
+            raise InvalidOrExpiredResetTokenError()
+
+        locked_user = await self._repo.get_user_by_id_for_update(token_record.user_id)
+        if locked_user is None:
+            await self._session.rollback()
+            raise InvalidOrExpiredResetTokenError()
+
+        now_utc = datetime.now(UTC)
         user_id = await self._repo.consume_password_reset_token_atomic(
             token_hash=token_hash,
             now_utc=now_utc,

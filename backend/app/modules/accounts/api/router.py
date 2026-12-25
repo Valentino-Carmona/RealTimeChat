@@ -41,6 +41,7 @@ def _get_client_ip(request: Request, settings: Settings) -> str:
         client_host=request.client.host if request.client else None,
         x_forwarded_for=request.headers.get("x-forwarded-for"),
         trust_proxy_headers=settings.trust_proxy_headers,
+        trusted_proxy_count=settings.trusted_proxy_count,
     )
 
 

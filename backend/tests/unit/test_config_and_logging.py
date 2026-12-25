@@ -15,8 +15,8 @@ from app.core.logging import JsonFormatter, configure_logging, redact_sensitive_
 def _valid_prod_env(**overrides: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "APP_ENV": "production",
-        "DATABASE_URL": "postgresql+asyncpg://user:pass@localhost:5432/app",
-        "DATABASE_MIGRATION_URL": "postgresql+asyncpg://user:pass@localhost:5432/app",
+        "DATABASE_URL": "postgresql+asyncpg://prod_user:strong-secret@db.internal:5432/app",
+        "DATABASE_MIGRATION_URL": "postgresql+asyncpg://prod_user:strong-secret@db.internal:5432/app",
         "JWT_SECRET_KEY": "a" * 32,
         "CORS_ALLOWED_ORIGINS": "https://chat.example.com",
         "FRONTEND_BASE_URL": "https://chat.example.com",
@@ -168,3 +168,54 @@ def test_configure_logging_installs_json_formatter() -> None:
     configure_logging("INFO")
     root = logging.getLogger()
     assert any(isinstance(h.formatter, JsonFormatter) for h in root.handlers)
+
+
+def test_settings_rejects_placeholder_jwt_secret_outside_test() -> None:
+    with pytest.raises(ValidationError, match="placeholder"):
+        Settings(
+            _env_file=None,
+            **_valid_prod_env(
+                JWT_SECRET_KEY="replace-with-a-random-string-at-least-32-characters-long"
+            ),
+        )
+
+
+def test_settings_rejects_wildcard_cors_outside_test() -> None:
+    with pytest.raises(ValidationError, match="wildcard"):
+        Settings(_env_file=None, **_valid_prod_env(CORS_ALLOWED_ORIGINS="*"))
+
+
+@pytest.mark.parametrize("env_name", ["staging", "production"])
+def test_settings_requires_https_urls_in_staging_and_production(env_name: str) -> None:
+    with pytest.raises(ValidationError, match="https://"):
+        Settings(
+            _env_file=None,
+            **_valid_prod_env(APP_ENV=env_name, FRONTEND_BASE_URL="http://chat.example.com"),
+        )
+    with pytest.raises(ValidationError, match="https://"):
+        Settings(
+            _env_file=None,
+            **_valid_prod_env(APP_ENV=env_name, CORS_ALLOWED_ORIGINS="http://chat.example.com"),
+        )
+
+
+@pytest.mark.parametrize("env_name", ["staging", "production"])
+def test_settings_rejects_default_local_db_credentials_in_staging_and_production(
+    env_name: str,
+) -> None:
+    with pytest.raises(ValidationError, match="default local dev credentials"):
+        Settings(
+            _env_file=None,
+            **_valid_prod_env(
+                APP_ENV=env_name,
+                DATABASE_URL="postgresql+asyncpg://realtimechat:realtimechat@localhost:5432/realtimechat",
+            ),
+        )
+
+
+def test_settings_accepts_custom_access_token_ttl() -> None:
+    settings = Settings(
+        _env_file=None,
+        **_valid_prod_env(JWT_ACCESS_TOKEN_TTL_SECONDS=300),
+    )
+    assert settings.jwt_access_token_ttl_seconds == 300

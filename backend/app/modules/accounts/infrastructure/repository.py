@@ -72,6 +72,11 @@ class AccountsRepository:
         model = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_user_entity(model) if model is not None else None
 
+    async def get_user_by_id_for_update(self, user_id: UUID) -> UserAccount | None:
+        stmt = select(UserModel).where(UserModel.id == user_id).with_for_update()
+        model = (await self._session.execute(stmt)).scalar_one_or_none()
+        return _to_user_entity(model) if model is not None else None
+
     async def get_user_by_username_normalized(self, username_normalized: str) -> UserAccount | None:
         stmt = select(UserModel).where(UserModel.username_normalized == username_normalized)
         model = (await self._session.execute(stmt)).scalar_one_or_none()

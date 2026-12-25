@@ -117,11 +117,11 @@ async def test_test_outbox_returns_404_when_email_provider_is_brevo(
     assert rate_reset_response.status_code == 404
 
 
-async def test_test_outbox_returns_404_outside_test_env(migrated_database_url: str) -> None:
+async def test_test_outbox_returns_404_outside_test_env() -> None:
     prod_settings = Settings(
         _env_file=None,
         APP_ENV="production",
-        DATABASE_URL=migrated_database_url,
+        DATABASE_URL="postgresql+asyncpg://prod_user:strong-secret@db.internal:5432/app",
         JWT_SECRET_KEY="p" * 32,
         CORS_ALLOWED_ORIGINS="https://chat.example.com",
         FRONTEND_BASE_URL="https://chat.example.com",
