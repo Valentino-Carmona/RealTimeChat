@@ -193,7 +193,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
           type="button"
           aria-label="Dismiss notice"
           onClick={() => setShowUnavailableNotice(false)}
-          className="shrink-0 text-info-text hover:bg-background/60"
+          className="shrink-0 text-info-text hover:bg-info-border/15 hover:text-info-text focus-visible:ring-offset-info-surface"
         >
           <X aria-hidden="true" className="h-4 w-4" />
         </Button>
