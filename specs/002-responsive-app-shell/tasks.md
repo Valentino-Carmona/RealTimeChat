@@ -17,6 +17,7 @@
 ---
 
 ## Phase 1: Setup (Configuration & E2E Seam Environment)
+**GitHub Issue**: [#19](https://github.com/Valentino-Carmona/RealTimeChat/issues/19)
 
 **Purpose**: Document and wire the build-time-gated `VITE_ENABLE_SHELL_TEST_SEAM` flag solely for E2E verification while keeping production builds free of test hooks.
 
@@ -26,6 +27,7 @@
 ---
 
 ## Phase 2: Foundational (Blocking Hooks & Conversation-Data Seam)
+**GitHub Issue**: [#20](https://github.com/Valentino-Carmona/RealTimeChat/issues/20)
 
 **Purpose**: Build and TDD-verify the two shared primitives required by every User Story: `useViewportMode` (`A-001` = `768px` / Tailwind `md`) and `ConversationDataProvider` / `useConversations()` (`contracts/conversation-data-seam.md`).
 
@@ -41,6 +43,7 @@
 ---
 
 ## Phase 3: User Story 1 — Desktop split view displays sidebar and active conversation together (Priority: P1) 🎯 MVP
+**GitHub Issue**: [#21](https://github.com/Valentino-Carmona/RealTimeChat/issues/21)
 
 **Goal**: Deliver the simultaneous desktop split view (`>= 768px`), persistent `AppShell` layout route, authoritative header identity continuity, URL-synced active selection with zero chat-to-chat history stack, idempotent re-selection, `Escape` deselection, unavailable-conversation redirect with dismissible neutral notice, `AuthGuard` / multi-tab sign-out protection, and `HomePage.tsx` / `SettingsPage.tsx` backward compatibility.
 
@@ -69,6 +72,7 @@
 ---
 
 ## Phase 4: User Story 2 — Mobile layout switches naturally between conversation list and single-pane conversation with Back control (Priority: P1)
+**GitHub Issue**: [#22](https://github.com/Valentino-Carmona/RealTimeChat/issues/22)
 
 **Goal**: Deliver the WhatsApp-style single-pane mobile experience (`< 768px`, down to `320px`) with zero horizontal overflow, `←` Back button (`>= 44x44px`) immediately preceding the focusable `<h1>` title, automatic open focus placement, Back focus restoration, cold direct-link `←` Back staying inside RealTimeChat, and dynamic desktop ↔ mobile resize selection preservation.
 
@@ -89,6 +93,7 @@
 ---
 
 ## Phase 5: User Story 3 — Calm, helpful empty states for zero conversations and unselected desktop views (Priority: P2)
+**GitHub Issue**: [#23](https://github.com/Valentino-Carmona/RealTimeChat/issues/23)
 
 **Goal**: Deliver authentic, calm, non-duplicated English empty states for desktop zero-conversation, mobile zero-conversation, and desktop unselected (`>= 1` conversation) views with zero demo chats, zero duplicate `"Account settings"` / `"Manage display name"` shortcuts inside empty states, and zero disabled/dead controls.
 
@@ -105,6 +110,7 @@
 ---
 
 ## Phase 6: Polish, Cross-Cutting E2E & Quickstart Validation
+**GitHub Issue**: [#24](https://github.com/Valentino-Carmona/RealTimeChat/issues/24)
 
 **Purpose**: Verify every `SC`, `INV`, `FR`, Edge Case, `001` regression suite, WCAG 2.2 AA invariant, and production tree-shaking guarantee in real Chromium and CI gates.
 
