@@ -22,6 +22,7 @@
 ---
 
 ## Phase 1: Setup (Shared Structure & Rate-Limit Definitions)
+**GitHub Issue**: [#53](https://github.com/Valentino-Carmona/RealTimeChat/issues/53)
 
 **Purpose**: Create the new `realtime` module skeletons and shared configuration constants required before foundational TDD units begin.
 
@@ -33,6 +34,7 @@
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
+**GitHub Issue**: [#54](https://github.com/Valentino-Carmona/RealTimeChat/issues/54)
 
 **Purpose**: Database migration `0004`, `RealtimeBroker` port and in-memory adapter, single-use WS ticket store, keyset/preview domain primitives, and `app.state` wiring.
 
@@ -67,6 +69,7 @@
 ---
 
 ## Phase 3: User Story 1 - Receive live updates without reloading (Priority: P1) - MVP
+**GitHub Issue**: [#55](https://github.com/Valentino-Carmona/RealTimeChat/issues/55)
 
 **Goal**: Deliver instant WebSocket message push across all active sessions/tabs of authorized participants, immediate revocation/termination (`4401`), CSWSH `Origin` validation (`4403`), transparent backoff reconnection with quiet refresh, and verified seam contracts for `007`–`009`. *(Source: `US-35`, 5 SP)*
 
@@ -93,6 +96,7 @@
 ---
 
 ## Phase 4: User Story 2 - View and track conversations in the unified live-sorted sidebar (Priority: P1)
+**GitHub Issue**: [#56](https://github.com/Valentino-Carmona/RealTimeChat/issues/56)
 
 **Goal**: Deliver the unified activity-sorted sidebar with deterministic tie-breaking, keyset pagination, single-line previews (`"You: "` for own DM messages, empty for 0-message/cleared DMs), 24-hour local timestamps, `"99+"`-capped unread badges with exact assistive count, and monotonic read-cursor clearing across tabs. *(Source: `US-24`, 3 SP)*
 
@@ -117,6 +121,7 @@
 ---
 
 ## Phase 5: User Story 3 - Filter conversations in the sidebar (Priority: P2)
+**GitHub Issue**: [#57](https://github.com/Valentino-Carmona/RealTimeChat/issues/57)
 
 **Goal**: Add live quick filters (`All`, `Direct messages`, `Groups`, `Unread`) querying the viewer's full authorized conversation set with honest empty states, live `Unread` updates, and exact reset lifecycle. *(Source: `US-25`, 2 SP)*
 
@@ -137,6 +142,7 @@
 ---
 
 ## Phase 6: User Story 4 - Search existing conversations and registered users from the sidebar (Priority: P2)
+**GitHub Issue**: [#58](https://github.com/Valentino-Carmona/RealTimeChat/issues/58)
 
 **Goal**: Replace `003`'s directory-only input with a single combined sidebar search bar returning labeled, deduplicated `"Conversations"` and `"People"` sections, zero global message-body matches, `Escape` override on non-empty input, rate-limit handling, and exact prior-filter restoration on clear. *(Source: `US-26`, 3 SP)*
 
@@ -157,6 +163,7 @@
 ---
 
 ## Phase 7: User Story 5 - Navigate unread dividers and scroll history comfortably (Priority: P3)
+**GitHub Issue**: [#59](https://github.com/Valentino-Carmona/RealTimeChat/issues/59)
 
 **Goal**: Implement the single-cursor `"Unread messages"` divider (including `>50` unread deferral), hidden/backgrounded-tab immediate read clearing, gentle near-bottom auto-scroll, stable upward reading position, `"Jump to latest"` button with waiting-message indicator, and own-send divider dismissal. *(Source: `US-27`, 3 SP)*
 
@@ -177,6 +184,7 @@
 ---
 
 ## Phase 8: Polish, E2E Verification & Cross-Cutting Concerns
+**GitHub Issue**: [#60](https://github.com/Valentino-Carmona/RealTimeChat/issues/60)
 
 **Purpose**: Migrate documented `003` E2E selectors, run full Playwright end-to-end verification (`V-01`–`V-10` in `quickstart.md`), and confirm all backend/frontend CI gates are green with zero prohibited controls or synthetic production groups.
 
