@@ -1,8 +1,11 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MessageFeed } from "@/features/messaging/components/MessageFeed";
 import type { FeedItem } from "@/features/messaging/types";
+
+afterEach(cleanup);
 
 const NOW = new Date(2026, 11, 26, 15, 0, 0);
 const CURRENT_USER_ID = "user-me";
@@ -279,7 +282,9 @@ describe("MessageFeed", () => {
 
     const otherBubble = screen.getByTestId("message-bubble-g-1");
     expect(otherBubble).toHaveAttribute("data-alignment", "left");
-    const senderLabel = within(otherBubble).getByText("Sofia  Lopez");
+    const senderLabel = within(otherBubble).getByText("Sofia  Lopez", {
+      normalizer: (text) => text,
+    });
     expect(senderLabel.className).toContain("whitespace-pre");
 
     const ownBubble = screen.getByTestId("message-bubble-g-2");
