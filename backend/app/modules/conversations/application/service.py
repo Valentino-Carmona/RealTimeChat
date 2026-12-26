@@ -5,6 +5,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import DM_OPEN_USER_RULE, RateLimiter
+from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.conversations.domain.entities import (
     ConversationSummary,
@@ -13,17 +15,35 @@ from app.modules.conversations.domain.entities import (
     parse_identifier,
 )
 from app.modules.conversations.domain.errors import ConversationUnavailableError
-from app.modules.conversations.infrastructure.repository import ConversationsRepository
+from app.modules.conversations.infrastructure.repository import (
+    MAX_VISIBLE_DMS_LIMIT,
+    ConversationsRepository,
+)
 
 
 class ConversationsService:
-    def __init__(self, *, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        *,
+        session: AsyncSession,
+        rate_limiter: RateLimiter | None = None,
+        repo: ConversationsRepository | None = None,
+        accounts_repo: AccountsRepository | None = None,
+    ) -> None:
         self._session = session
-        self._repo = ConversationsRepository(session)
-        self._accounts_repo = AccountsRepository(session)
+        self._rate_limiter = rate_limiter
+        self._repo = repo if repo is not None else ConversationsRepository(session)
+        self._accounts_repo = (
+            accounts_repo if accounts_repo is not None else AccountsRepository(session)
+        )
 
-    async def list_visible_dms(self, *, current_user_id: UUID) -> list[ConversationSummary]:
-        return await self._repo.list_visible_dms(user_id=current_user_id)
+    async def list_visible_dms(
+        self,
+        *,
+        current_user_id: UUID,
+        limit: int = MAX_VISIBLE_DMS_LIMIT,
+    ) -> list[ConversationSummary]:
+        return await self._repo.list_visible_dms(user_id=current_user_id, limit=limit)
 
     async def open_or_create_dm(
         self,
@@ -31,6 +51,14 @@ class ConversationsService:
         current_user_id: UUID,
         raw_recipient_id: str,
     ) -> OpenDmResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"dm_open:user:{current_user_id}",
+                DM_OPEN_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
         recipient_id = parse_identifier(raw_recipient_id)
         low_id, high_id = canonical_dm_pair(current_user_id, recipient_id)
 

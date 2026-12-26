@@ -67,6 +67,16 @@ def test_validate_message_body_trims_before_length_check() -> None:
     assert validate_message_body(body) == "a" * 2000
 
 
+@pytest.mark.parametrize("raw", ["\x00", "hello\x00world", "\x00abc", "abc\x00"])
+def test_validate_message_body_rejects_nul_byte(raw: str) -> None:
+    with pytest.raises(MessageValidationError) as exc_info:
+        validate_message_body(raw)
+    err = exc_info.value
+    assert err.status_code == 422
+    assert err.code == "validation_error"
+    assert err.field_errors == {"body": ["Message contains invalid characters."]}
+
+
 def test_cursor_round_trip_preserves_utc_timestamp_and_seq() -> None:
     ts = datetime(2026, 12, 26, 14, 5, 12, 345678, tzinfo=UTC)
     token = encode_message_cursor(ts, 42)
@@ -127,6 +137,17 @@ def test_cursor_normalizes_non_utc_offset_to_utc() -> None:
         )
         .decode("ascii")
         .rstrip("="),
+        base64.urlsafe_b64encode(
+            json.dumps({"created_at": "2026-12-26T14:05:12Z", "seq": (1 << 63)}).encode()
+        )
+        .decode("ascii")
+        .rstrip("="),
+        base64.urlsafe_b64encode(
+            json.dumps({"created_at": "2026-12-26T14:05:12Z", "seq": 10**30}).encode()
+        )
+        .decode("ascii")
+        .rstrip("="),
+        "A" * 257,
     ],
 )
 def test_decode_message_cursor_rejects_malformed_values(bad_cursor: str) -> None:
@@ -136,3 +157,12 @@ def test_decode_message_cursor_rejects_malformed_values(bad_cursor: str) -> None
     assert err.status_code == 422
     assert err.code == "validation_error"
     assert "before" in err.field_errors
+
+
+def test_decode_message_cursor_accepts_max_bigint_seq() -> None:
+    ts = datetime(2026, 12, 26, 14, 5, 12, tzinfo=UTC)
+    max_seq = (1 << 63) - 1
+    token = encode_message_cursor(ts, max_seq)
+    decoded_ts, decoded_seq = decode_message_cursor(token)
+    assert decoded_ts == ts
+    assert decoded_seq == max_seq

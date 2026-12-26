@@ -3,15 +3,17 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.messaging.domain.entities import MessagePage, MessageRecord
+
+MAX_MESSAGE_BODY_RAW_LENGTH = 8000
 
 
 class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    body: str
+    body: str = Field(max_length=MAX_MESSAGE_BODY_RAW_LENGTH)
 
 
 class MessageItemResponse(BaseModel):

@@ -514,27 +514,52 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
     const dm = await openDmViaApi(request, alice.access_token, bob.user.id);
 
     const now = new Date();
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const olderDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 5, 12, 0, 0, 0);
+    const yesterdayDate = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - 1,
+      12,
+      0,
+      0,
+      0,
+    );
+    const todayFirstDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
+    const todaySecondDate = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      12,
+      1,
+      0,
+      0,
+    );
+    const expectedOlderLabel = new Intl.DateTimeFormat("en-GB", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(olderDate);
+
     await seedMessagesViaApi(request, dm.conversation.id, [
       {
         sender_id: bob.user.id,
-        body: "Old message from 2026",
-        created_at: "2026-12-21T14:05:00Z",
+        body: "Old message from earlier date",
+        created_at: olderDate.toISOString(),
       },
       {
         sender_id: alice.user.id,
         body: "Yesterday reply",
-        created_at: yesterday.toISOString(),
+        created_at: yesterdayDate.toISOString(),
       },
       {
         sender_id: bob.user.id,
         body: "Today first",
-        created_at: new Date(now.getTime() - 60_000).toISOString(),
+        created_at: todayFirstDate.toISOString(),
       },
       {
         sender_id: alice.user.id,
         body: "Today second",
-        created_at: now.toISOString(),
+        created_at: todaySecondDate.toISOString(),
       },
     ]);
 
@@ -542,7 +567,7 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
     await signInViaUi(page, alice.user.username, password);
     await page.locator(`button[data-conversation-id="${dm.conversation.id}"]`).click();
 
-    await expect(page.getByText("21 December 2026")).toBeVisible();
+    await expect(page.getByText(expectedOlderLabel)).toBeVisible();
     await expect(page.getByText("Yesterday", { exact: true })).toBeVisible();
     await expect(page.getByText("Today", { exact: true })).toBeVisible();
 

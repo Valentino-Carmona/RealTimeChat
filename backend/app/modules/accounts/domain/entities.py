@@ -5,6 +5,8 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
+from app.modules.accounts.domain.errors import AccountValidationError
+
 EmailType = Literal["password_recovery", "welcome", "sign_in_alert", "password_changed"]
 SessionStatus = Literal["active", "revoked", "expired"]
 RevocationReason = Literal["logout", "password_reset", "token_reuse"]
@@ -32,6 +34,8 @@ def escape_like_literal(value: str) -> str:
 
 
 def normalize_directory_query(raw: str) -> NormalizedDirectoryQuery | None:
+    if "\x00" in raw:
+        raise AccountValidationError({"q": ["Search query contains invalid characters."]})
     trimmed = raw.strip()
     if not trimmed:
         return None

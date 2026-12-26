@@ -15,6 +15,8 @@ from app.modules.conversations.infrastructure.models import (
     ConversationModel,
 )
 
+MAX_VISIBLE_DMS_LIMIT = 100
+
 
 class ConversationsRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -71,7 +73,10 @@ class ConversationsRepository:
                     set_={
                         "opened_at": func.coalesce(
                             ConversationMemberModel.opened_at,
-                            member_insert.excluded.opened_at,
+                            func.greatest(
+                                member_insert.excluded.opened_at,
+                                ConversationMemberModel.joined_at,
+                            ),
                         )
                     },
                 )
@@ -83,7 +88,13 @@ class ConversationsRepository:
 
         return conversation_id, created
 
-    async def list_visible_dms(self, *, user_id: UUID) -> list[ConversationSummary]:
+    async def list_visible_dms(
+        self,
+        *,
+        user_id: UUID,
+        limit: int = MAX_VISIBLE_DMS_LIMIT,
+    ) -> list[ConversationSummary]:
+        effective_limit = min(max(1, limit), MAX_VISIBLE_DMS_LIMIT)
         partner_id_expr = case(
             (ConversationModel.dm_user_low_id == user_id, ConversationModel.dm_user_high_id),
             else_=ConversationModel.dm_user_low_id,
@@ -117,6 +128,7 @@ class ConversationsRepository:
                 UserModel.username_normalized.asc(),
                 ConversationModel.id.asc(),
             )
+            .limit(effective_limit)
         )
         rows = (await self._session.execute(stmt)).all()
         return [

@@ -40,6 +40,7 @@ class MessagingRepository:
             .values(
                 last_message_at=func.greatest(
                     func.coalesce(ConversationModel.last_message_at, created_at),
+                    ConversationModel.created_at,
                     created_at,
                 )
             )

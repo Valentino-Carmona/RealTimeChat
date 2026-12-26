@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.accounts.domain.entities import DirectoryUserEntry, UserAccount
 
@@ -48,7 +48,7 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     identifier: str
-    password: str
+    password: str = Field(max_length=128)
 
 
 class RefreshRequest(BaseModel):
