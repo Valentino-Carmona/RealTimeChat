@@ -88,6 +88,7 @@ export function AppShell({
   const navigate = useNavigate();
 
   const [showUnavailableNotice, setShowUnavailableNotice] = useState(false);
+  const [showMediaRejectedNotice, setShowMediaRejectedNotice] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isDirectorySearchActive, setIsDirectorySearchActive] = useState(false);
   const handledNoticeKeyRef = useRef<string | null>(null);
@@ -317,6 +318,18 @@ export function AppShell({
     };
   }, [activeConversationId, handleBackToList]);
 
+  const handleMediaRejected = useCallback(() => {
+    setShowMediaRejectedNotice(true);
+  }, []);
+
+  const handleDismissMediaRejected = useCallback(() => {
+    setShowMediaRejectedNotice(false);
+  }, []);
+
+  useEffect(() => {
+    setShowMediaRejectedNotice(false);
+  }, [activeConversationId]);
+
   if (!user) {
     return null;
   }
@@ -426,7 +439,11 @@ export function AppShell({
     );
 
   const activeComposerElement = activeConversation ? (
-    <MessageComposer conversationId={activeConversation.id} onSend={handleSendMessage} />
+    <MessageComposer
+      conversationId={activeConversation.id}
+      onSend={handleSendMessage}
+      onMediaRejected={handleMediaRejected}
+    />
   ) : null;
 
   return (
@@ -451,6 +468,9 @@ export function AppShell({
               conversation={activeConversation}
               feed={activeFeedElement}
               composer={activeComposerElement}
+              showMediaRejectedNotice={showMediaRejectedNotice}
+              onMediaRejected={handleMediaRejected}
+              onDismissMediaRejected={handleDismissMediaRejected}
             />
           ) : isResolvingConversation ? (
             loadingConversationPanel
@@ -473,6 +493,9 @@ export function AppShell({
           backButton={mobileBackButton}
           feed={activeFeedElement}
           composer={activeComposerElement}
+          showMediaRejectedNotice={showMediaRejectedNotice}
+          onMediaRejected={handleMediaRejected}
+          onDismissMediaRejected={handleDismissMediaRejected}
         />
       ) : isResolvingConversation ? (
         loadingConversationPanel

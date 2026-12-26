@@ -29,13 +29,32 @@ const MAX_COMPOSER_HEIGHT_PX = 160;
 export interface MessageComposerProps {
   conversationId: string;
   onSend: (body: string) => Promise<void>;
+  onMediaRejected?: () => void;
   disabled?: boolean;
   className?: string;
+}
+
+function hasDisallowedClipboardMedia(clipboardData: DataTransfer | null): boolean {
+  if (!clipboardData) {
+    return false;
+  }
+  if (clipboardData.files && clipboardData.files.length > 0) {
+    return true;
+  }
+  if (clipboardData.items) {
+    for (const item of Array.from(clipboardData.items)) {
+      if (item.kind === "file") {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function MessageComposer({
   conversationId,
   onSend,
+  onMediaRejected,
   disabled = false,
   className,
 }: MessageComposerProps) {
@@ -129,6 +148,12 @@ export function MessageComposer({
   }
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (hasDisallowedClipboardMedia(event.clipboardData)) {
+      event.preventDefault();
+      onMediaRejected?.();
+      return;
+    }
+
     const pastedText = event.clipboardData.getData("text/plain");
     if (!pastedText) {
       return;
