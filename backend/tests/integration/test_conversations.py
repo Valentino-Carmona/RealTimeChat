@@ -460,3 +460,45 @@ async def test_temporal_check_constraints_clamped_under_skewed_timestamps(
     ).scalar_one()
     assert conv_row.last_message_at is not None
     assert conv_row.last_message_at >= conv_row.created_at
+
+
+async def test_list_conversations_enforces_limit_cap_and_deterministic_order(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Lim",
+        username="alice_lim",
+        email="alice_lim@example.com",
+    )
+    alice_headers = _auth_headers(alice)
+
+    for label, uname in [("Carlos", "carlos_lim"), ("Ana", "ana_lim"), ("Beto", "beto_lim")]:
+        partner = await _register_user(
+            client,
+            fake_email_sender,
+            display_name=label,
+            username=uname,
+            email=f"{uname}@example.com",
+        )
+        resp = await client.post(
+            "/api/v1/conversations/dm",
+            json={"recipient_id": partner["user"]["id"]},
+            headers=alice_headers,
+        )
+        assert resp.status_code == 201
+
+    limited = await client.get("/api/v1/conversations?limit=2", headers=alice_headers)
+    assert limited.status_code == 200
+    assert [item["partner"]["display_name"] for item in limited.json()["items"]] == [
+        "Ana",
+        "Beto",
+    ]
+
+    over_cap = await client.get("/api/v1/conversations?limit=101", headers=alice_headers)
+    assert over_cap.status_code == 422
+
+    zero_cap = await client.get("/api/v1/conversations?limit=0", headers=alice_headers)
+    assert zero_cap.status_code == 422

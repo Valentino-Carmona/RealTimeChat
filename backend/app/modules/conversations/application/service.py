@@ -13,7 +13,10 @@ from app.modules.conversations.domain.entities import (
     parse_identifier,
 )
 from app.modules.conversations.domain.errors import ConversationUnavailableError
-from app.modules.conversations.infrastructure.repository import ConversationsRepository
+from app.modules.conversations.infrastructure.repository import (
+    MAX_VISIBLE_DMS_LIMIT,
+    ConversationsRepository,
+)
 
 
 class ConversationsService:
@@ -22,8 +25,13 @@ class ConversationsService:
         self._repo = ConversationsRepository(session)
         self._accounts_repo = AccountsRepository(session)
 
-    async def list_visible_dms(self, *, current_user_id: UUID) -> list[ConversationSummary]:
-        return await self._repo.list_visible_dms(user_id=current_user_id)
+    async def list_visible_dms(
+        self,
+        *,
+        current_user_id: UUID,
+        limit: int = MAX_VISIBLE_DMS_LIMIT,
+    ) -> list[ConversationSummary]:
+        return await self._repo.list_visible_dms(user_id=current_user_id, limit=limit)
 
     async def open_or_create_dm(
         self,
