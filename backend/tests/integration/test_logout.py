@@ -135,6 +135,7 @@ async def test_users_me_rejects_missing_invalid_expired_revoked_and_idle_session
             update(DeviceSessionModel)
             .where(DeviceSessionModel.id == claims.session_id)
             .values(
+                created_at=datetime.now(UTC) - timedelta(days=30),
                 last_activity_at=datetime.now(UTC) - timedelta(days=30),
                 expires_at=datetime.now(UTC),
             )
@@ -371,6 +372,7 @@ async def test_logout_is_idempotent_for_missing_unknown_revoked_and_expired_cred
             update(DeviceSessionModel)
             .where(DeviceSessionModel.id == claims_exp.session_id)
             .values(
+                created_at=datetime.now(UTC) - timedelta(days=30),
                 last_activity_at=datetime.now(UTC) - timedelta(days=30),
                 expires_at=datetime.now(UTC),
             )
