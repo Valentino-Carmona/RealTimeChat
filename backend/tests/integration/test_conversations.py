@@ -378,3 +378,85 @@ async def test_conversations_endpoints_require_active_authentication(
     assert (
         await client.get(f"/api/v1/conversations/{missing_uuid}", headers=headers)
     ).status_code == 401
+
+
+async def test_temporal_check_constraints_clamped_under_skewed_timestamps(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.modules.conversations.domain.entities import canonical_dm_pair
+    from app.modules.conversations.infrastructure.repository import ConversationsRepository
+    from app.modules.messaging.infrastructure.repository import MessagingRepository
+
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Clock",
+        username="alice_clock",
+        email="alice_clock@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Clock",
+        username="bob_clock",
+        email="bob_clock@example.com",
+    )
+    alice_id = UUID(alice["user"]["id"])
+    bob_id = UUID(bob["user"]["id"])
+    low_id, high_id = canonical_dm_pair(alice_id, bob_id)
+
+    later = datetime.now(UTC)
+    earlier = later - timedelta(seconds=10)
+
+    conv_repo = ConversationsRepository(db_session)
+    conv_id, created = await conv_repo.get_or_create_dm(
+        caller_id=alice_id,
+        partner_id=bob_id,
+        low_id=low_id,
+        high_id=high_id,
+        now_utc=later,
+    )
+    assert created is True
+    await db_session.commit()
+
+    # Partner opens with an earlier timestamp than joined_at; must clamp to joined_at.
+    await conv_repo.get_or_create_dm(
+        caller_id=bob_id,
+        partner_id=alice_id,
+        low_id=low_id,
+        high_id=high_id,
+        now_utc=earlier,
+    )
+    await db_session.commit()
+
+    bob_member = (
+        await db_session.execute(
+            select(ConversationMemberModel).where(
+                ConversationMemberModel.conversation_id == conv_id,
+                ConversationMemberModel.user_id == bob_id,
+            )
+        )
+    ).scalar_one()
+    assert bob_member.opened_at is not None
+    assert bob_member.opened_at >= bob_member.joined_at
+
+    # Message created with an earlier timestamp than conversation.created_at must clamp.
+    msg_repo = MessagingRepository(db_session)
+    await msg_repo.create_message_and_touch_conversation(
+        conversation_id=conv_id,
+        sender_id=alice_id,
+        sender_display_name="Alice Clock",
+        body="Skewed timestamp message",
+        created_at=earlier,
+    )
+    await db_session.commit()
+
+    conv_row = (
+        await db_session.execute(select(ConversationModel).where(ConversationModel.id == conv_id))
+    ).scalar_one()
+    assert conv_row.last_message_at is not None
+    assert conv_row.last_message_at >= conv_row.created_at

@@ -71,7 +71,10 @@ class ConversationsRepository:
                     set_={
                         "opened_at": func.coalesce(
                             ConversationMemberModel.opened_at,
-                            member_insert.excluded.opened_at,
+                            func.greatest(
+                                member_insert.excluded.opened_at,
+                                ConversationMemberModel.joined_at,
+                            ),
                         )
                     },
                 )
