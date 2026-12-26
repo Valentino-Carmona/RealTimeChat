@@ -12,24 +12,24 @@ describe("linkifyPlainText", () => {
     const links = screen.getAllByRole("link");
     expect(links).toHaveLength(2);
 
-    expect(links[0]).toHaveAttribute("href", "https://example.com");
-    expect(links[0]).toHaveTextContent("https://example.com");
-    expect(links[0]).toHaveAttribute("target", "_blank");
-    expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
+    expect(links[0]!.getAttribute("href")).toBe("https://example.com");
+    expect(links[0]!.textContent).toBe("https://example.com");
+    expect(links[0]!.getAttribute("target")).toBe("_blank");
+    expect(links[0]!.getAttribute("rel")).toBe("noopener noreferrer");
 
-    expect(links[1]).toHaveAttribute("href", "http://test.org/path?a=1&b=2#top");
-    expect(links[1]).toHaveTextContent("http://test.org/path?a=1&b=2#top");
-    expect(links[1]).toHaveAttribute("target", "_blank");
-    expect(links[1]).toHaveAttribute("rel", "noopener noreferrer");
+    expect(links[1]!.getAttribute("href")).toBe("http://test.org/path?a=1&b=2#top");
+    expect(links[1]!.textContent).toBe("http://test.org/path?a=1&b=2#top");
+    expect(links[1]!.getAttribute("target")).toBe("_blank");
+    expect(links[1]!.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
   it("strips trailing sentence punctuation and unmatched closing brackets from links", () => {
     renderBody("See (https://example.com/page), https://example.org/two; and https://a.com/x'!");
     const links = screen.getAllByRole("link");
     expect(links).toHaveLength(3);
-    expect(links[0]).toHaveAttribute("href", "https://example.com/page");
-    expect(links[1]).toHaveAttribute("href", "https://example.org/two");
-    expect(links[2]).toHaveAttribute("href", "https://a.com/x");
+    expect(links[0]!.getAttribute("href")).toBe("https://example.com/page");
+    expect(links[1]!.getAttribute("href")).toBe("https://example.org/two");
+    expect(links[2]!.getAttribute("href")).toBe("https://a.com/x");
 
     const body = screen.getByTestId("msg-body");
     expect(body.textContent).toBe(
@@ -41,8 +41,8 @@ describe("linkifyPlainText", () => {
     const wikiUrl = "https://en.wikipedia.org/wiki/Foo_(bar)";
     renderBody(`Read ${wikiUrl}.`);
     const link = screen.getByRole("link");
-    expect(link).toHaveAttribute("href", wikiUrl);
-    expect(link).toHaveTextContent(wikiUrl);
+    expect(link.getAttribute("href")).toBe(wikiUrl);
+    expect(link.textContent).toBe(wikiUrl);
     expect(screen.getByTestId("msg-body").textContent).toBe(`Read ${wikiUrl}.`);
   });
 

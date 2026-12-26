@@ -136,7 +136,7 @@
 ### Pair 4: Frontend safe JSX linkifier (zero previews)
 
 - [X] T035 [P] [US3] [RED] Write failing unit tests for `linkifyPlainText` covering explicit `http://` and `https://` URLs (`target="_blank"`, `rel="noopener noreferrer"`), multiple links in one message, query/fragment strings, trailing sentence punctuation excluded (`. , ! ? ; : ' "` and unmatched `)` `]` `}`), balanced parentheses preserved (`https://en.wikipedia.org/wiki/Foo_(bar)`), formatting symbols (`*hello*`, `_it_`, `~s~`, `` `c` ``, `# title`) staying literal text nodes, bare `www.example.com` and bare domains staying inert plain text, unsafe schemes (`javascript:`, `data:`, `vbscript:`) staying inert plain text, and image/video URLs rendering zero `<img>`/`<video>`/`<iframe>`/preview cards in `frontend/tests/unit/linkify.test.tsx` (covers FR-019, FR-020, FR-029, INV-4, INV-6, SC-004, R-07)
-- [ ] T036 [US3] [GREEN] Implement `frontend/src/features/messaging/linkify.tsx` using pure React JSX tokenization and `new URL()` protocol allowlist (`http:`, `https:`) with zero `dangerouslySetInnerHTML` and zero preview fetches (depends on T035; covers FR-019, FR-020, FR-029, INV-4, INV-6, R-07)
+- [X] T036 [US3] [GREEN] Implement `frontend/src/features/messaging/linkify.tsx` using pure React JSX tokenization and `new URL()` protocol allowlist (`http:`, `https:`) with zero `dangerouslySetInnerHTML` and zero preview fetches (depends on T035; covers FR-019, FR-020, FR-029, INV-4, INV-6, R-07)
 
 ### Pair 5: Frontend messaging API hooks, `MessageComposer` & sign-out draft cleanup
 
