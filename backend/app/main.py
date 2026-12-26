@@ -24,7 +24,12 @@ from app.modules.accounts.infrastructure.security import get_dummy_password_hash
 
 logger = logging.getLogger(__name__)
 
-_NO_STORE_PREFIXES = ("/api/v1/auth", "/api/v1/users/me")
+_NO_STORE_PREFIXES = (
+    "/api/v1/auth",
+    "/api/v1/users/me",
+    "/api/v1/users/search",
+    "/api/v1/conversations",
+)
 
 
 def _build_email_sender(settings: Settings) -> EmailSender:

@@ -5,11 +5,14 @@ import logging
 from io import StringIO
 from typing import Any
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.logging import JsonFormatter, configure_logging, redact_sensitive_data
+from app.main import create_app
+from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 
 
 def _valid_prod_env(**overrides: Any) -> dict[str, Any]:
@@ -219,3 +222,62 @@ def test_settings_accepts_custom_access_token_ttl() -> None:
         **_valid_prod_env(JWT_ACCESS_TOKEN_TTL_SECONDS=300),
     )
     assert settings.jwt_access_token_ttl_seconds == 300
+
+
+def test_json_formatter_redacts_message_body() -> None:
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+
+    logger = logging.getLogger("test.message_body_redaction")
+    logger.handlers.clear()
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+    secret_text = "private hello world message content"
+    logger.info(
+        "message event",
+        extra={
+            "event": "message_sent",
+            "message_body": secret_text,
+            "nested": {"message_body": secret_text, "conversation_id": "abc"},
+        },
+    )
+
+    serialized = stream.getvalue()
+    payload = json.loads(serialized.strip())
+    assert payload["event"] == "message_sent"
+    assert payload["message_body"] == "[REDACTED]"
+    assert payload["nested"]["message_body"] == "[REDACTED]"
+    assert payload["nested"]["conversation_id"] == "abc"
+    assert secret_text not in serialized
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/users/search",
+        "/api/v1/conversations",
+        "/api/v1/conversations/dm",
+        "/api/v1/conversations/00000000-0000-0000-0000-000000000001/messages",
+    ],
+)
+async def test_security_headers_set_no_store_on_directory_and_conversations(path: str) -> None:
+    settings = Settings(
+        _env_file=None,
+        APP_ENV="test",
+        DATABASE_URL="postgresql+asyncpg://user:pass@localhost:5432/test",
+        JWT_SECRET_KEY="test-jwt-secret-key-at-least-32-chars",
+        EMAIL_PROVIDER="stub",
+    )
+    app = create_app(settings, email_sender=FakeEmailSender())
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.get(path)
+    finally:
+        await app.state.db_engine.dispose()
+
+    assert response.headers.get("Cache-Control") == "no-store"
+    assert response.headers.get("Pragma") == "no-cache"
