@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AuthGuard, AuthLoadingScreen, GuestOnlyGuard } from "@/app/guards";
 import { ForgotPasswordPage } from "@/features/accounts/pages/ForgotPasswordPage";
@@ -5,8 +6,35 @@ import { LoginPage } from "@/features/accounts/pages/LoginPage";
 import { RegisterPage } from "@/features/accounts/pages/RegisterPage";
 import { ResetPasswordPage } from "@/features/accounts/pages/ResetPasswordPage";
 import { SettingsPage } from "@/features/accounts/pages/SettingsPage";
+import { toConversationSummary, useConversationsQuery } from "@/features/conversations/api";
 import { AppShell, type ShellLocationState } from "@/features/shell/AppShell";
+import {
+  ConversationDataProvider,
+  useHasConversationDataProvider,
+} from "@/features/shell/conversation-data";
 import { useAuthStore } from "@/lib/auth-store";
+
+function RealConversationsShell() {
+  const query = useConversationsQuery();
+  const conversations = useMemo(
+    () => (query.data?.items ?? []).map(toConversationSummary),
+    [query.data],
+  );
+
+  return (
+    <ConversationDataProvider value={conversations}>
+      <AppShell isConversationsLoading={query.isLoading} enableDetailLookup />
+    </ConversationDataProvider>
+  );
+}
+
+function ConversationsShellRoute() {
+  const hasParentProvider = useHasConversationDataProvider();
+  if (hasParentProvider) {
+    return <AppShell />;
+  }
+  return <RealConversationsShell />;
+}
 
 function FallbackRedirect() {
   const status = useAuthStore((state) => state.status);
@@ -27,7 +55,7 @@ export function AppRouter() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<AuthGuard />}>
         {/* AppShell stays mounted across conversation routes; Outlet hosts redirect routes only. */}
-        <Route element={<AppShell />}>
+        <Route element={<ConversationsShellRoute />}>
           <Route path="/" element={null} />
           <Route path="/conversations" element={<Navigate to="/" replace />} />
           <Route path="/conversations/:conversationId" element={null} />

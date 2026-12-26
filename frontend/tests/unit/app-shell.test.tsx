@@ -305,8 +305,8 @@ describe("AppShell desktop split layout (T007)", () => {
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
-    // Zero fake/prohibited controls (INV-5)
-    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    // Directory search is active in 003; zero other fake/prohibited controls remain (INV-5 / FR-028)
+    expect(within(sidebar).getByRole("searchbox", { name: "Search users" })).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /all/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /direct messages/i })).not.toBeInTheDocument();
@@ -1176,7 +1176,6 @@ describe("AppShell mobile focus, cold direct-link Back, and resize preservation 
 });
 
 function assertNoFakeOrProhibitedControls(container: HTMLElement) {
-  expect(within(container).queryByRole("searchbox")).not.toBeInTheDocument();
   expect(within(container).queryByRole("textbox")).not.toBeInTheDocument();
   expect(within(container).queryByRole("button", { name: /^all$/i })).not.toBeInTheDocument();
   expect(
@@ -1227,15 +1226,16 @@ describe("AppShell calm empty states (T020)", () => {
     });
     expect(mainHeading).toBeInTheDocument();
     const guidance = within(main).getByText(
-      "To start chatting, search the directory for a person or create a new group.",
+      "To start chatting, search for a person by name or @username in the sidebar.",
     );
     expect(guidance).toBeInTheDocument();
     expect(within(main).queryByText("No conversations yet")).not.toBeInTheDocument();
     expect(
       screen.getAllByText(
-        "To start chatting, search the directory for a person or create a new group.",
+        "To start chatting, search for a person by name or @username in the sidebar.",
       ),
     ).toHaveLength(1);
+    expect(screen.queryByText(/create a new group/i)).not.toBeInTheDocument();
 
     // Zero duplicate Account settings or Manage display name shortcuts inside empty state.
     const emptyStateContainer = mainHeading.parentElement;
@@ -1277,9 +1277,10 @@ describe("AppShell calm empty states (T020)", () => {
     });
     expect(heading).toBeInTheDocument();
     const guidance = within(listMain).getByText(
-      "To start chatting, search the directory for a person or create a new group.",
+      "Search for a person above to start a direct message.",
     );
     expect(guidance).toBeInTheDocument();
+    expect(screen.queryByText(/create a new group/i)).not.toBeInTheDocument();
 
     const emptyStateContainer = heading.parentElement;
     expect(emptyStateContainer).not.toBeNull();
@@ -1320,9 +1321,10 @@ describe("AppShell calm empty states (T020)", () => {
     expect(heading).toBeInTheDocument();
     expect(
       within(main).getByText(
-        "Select a conversation from the list, search the directory for a person, or create a new group.",
+        "Select a conversation from the list, or search for a person by name or @username.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/create a new group/i)).not.toBeInTheDocument();
 
     const emptyStateContainer = heading.parentElement;
     expect(emptyStateContainer).not.toBeNull();
@@ -1373,5 +1375,266 @@ describe("AppShell calm empty states (T020)", () => {
 
     expect(addSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(initialAdds);
     expect(removeSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(initialRemoves);
+  });
+});
+
+describe("AppShell direct messages and directory integration (US2 - T022)", () => {
+  it("renders optional @username subtitle on DM rows and hides DM list while directory search is active", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/v1/users/search")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "user-marco",
+                  display_name: "Marco Diaz",
+                  username: "marco_d",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    renderShell({
+      initialEntry: "/",
+      conversations: [
+        {
+          id: "dm-maya",
+          title: "Maya Chen",
+          partnerUsername: "maya_c",
+          type: "dm",
+        },
+      ],
+    });
+
+    const sidebar = screen.getByRole("complementary", { name: "Conversations" });
+    const searchInput = within(sidebar).getByRole("searchbox", { name: "Search users" });
+    expect(within(sidebar).getByText("@maya_c")).toBeInTheDocument();
+    expect(within(sidebar).getByRole("navigation", { name: "Conversation list" })).toBeInTheDocument();
+
+    await user.type(searchInput, "mar");
+
+    expect(
+      within(sidebar).queryByRole("navigation", { name: "Conversation list" }),
+    ).not.toBeInTheDocument();
+
+    const marcoButton = await within(sidebar).findByRole("button", { name: /Marco Diaz/i });
+    expect(within(marcoButton).getByText("@marco_d")).toBeInTheDocument();
+  });
+
+  it("opens DM from directory search, clears search bar, updates cache, and preserves history rules", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/v1/users/search")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "user-marco",
+                display_name: "Marco Diaz",
+                username: "marco_d",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/conversations/dm") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            created: true,
+            conversation: {
+              id: "dm-marco",
+              type: "dm",
+              partner: {
+                id: "user-marco",
+                display_name: "Marco Diaz",
+                username: "marco_d",
+              },
+              created_at: "2026-12-26T14:00:00Z",
+              last_message_at: null,
+            },
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/conversations")) {
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: { code: "conversation_unavailable", message: "That conversation is not available.", field_errors: {} } }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+    useAuthStore.getState().setSession(BASE_SESSION);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <RouterProbe
+            onUpdate={(snapshot) => {
+              latest = snapshot;
+            }}
+          />
+          <AppRouter />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const searchInput = await screen.findByRole("searchbox", { name: "Search users" });
+    await user.type(searchInput, "mar");
+
+    const marcoButton = await screen.findByRole("button", { name: /Marco Diaz/i });
+    await user.click(marcoButton);
+
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/conversations/dm-marco");
+    });
+    expect(latest.navigationType).toBe("PUSH");
+    expect((latest.state as { fromList?: boolean } | null)?.fromList).toBe(true);
+    expect(searchInput).toHaveValue("");
+
+    const listNav = screen.getByRole("navigation", { name: "Conversation list" });
+    expect(within(listNav).getByRole("button", { name: /Marco Diaz/i })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("shows loading wait state during initial conversations fetch, opens 200 direct link, and redirects 404 with notice", async () => {
+    let resolveList: ((value: Response) => void) | null = null;
+    const listPromise = new Promise<Response>((resolve) => {
+      resolveList = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/conversations")) {
+          return listPromise;
+        }
+        if (url.endsWith("/api/v1/conversations/dm-shared")) {
+          return new Response(
+            JSON.stringify({
+              id: "dm-shared",
+              type: "dm",
+              partner: {
+                id: "user-sofia",
+                display_name: "Sofia Rios",
+                username: "Sofia_2026",
+              },
+              created_at: "2026-12-26T14:00:00Z",
+              last_message_at: null,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "conversation_unavailable",
+              message: "That conversation is not available.",
+              field_errors: {},
+            },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    useAuthStore.getState().setSession(BASE_SESSION);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/conversations/dm-shared"]}>
+          <AppRouter />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("Loading conversation...")).toBeInTheDocument();
+
+    resolveList!(
+      new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Sofia Rios" }),
+    ).toBeInTheDocument();
+
+    cleanup();
+
+    const queryClient2 = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/conversations")) {
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "conversation_unavailable",
+              message: "That conversation is not available.",
+              field_errors: {},
+            },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    let latest: RouterSnapshot = { pathname: "", key: "", state: null, navigationType: "POP" };
+    render(
+      <QueryClientProvider client={queryClient2}>
+        <MemoryRouter initialEntries={["/conversations/dm-missing"]}>
+          <RouterProbe
+            onUpdate={(snapshot) => {
+              latest = snapshot;
+            }}
+          />
+          <AppRouter />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(await screen.findByText("That conversation is not available.")).toBeInTheDocument();
   });
 });

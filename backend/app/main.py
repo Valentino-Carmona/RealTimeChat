@@ -21,6 +21,7 @@ from app.modules.accounts.domain.ports import EmailSender
 from app.modules.accounts.infrastructure.brevo_email import BrevoEmailSender
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 from app.modules.accounts.infrastructure.security import get_dummy_password_hash
+from app.modules.conversations.api.router import conversations_router
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,7 @@ def create_app(
         return JSONResponse(status_code=status.HTTP_200_OK, content={"status": "ok"})
 
     app.include_router(accounts_router)
+    app.include_router(conversations_router)
 
     if resolved_settings.app_env == "test" and resolved_settings.email_provider == "stub":
         app.include_router(test_outbox_router)
