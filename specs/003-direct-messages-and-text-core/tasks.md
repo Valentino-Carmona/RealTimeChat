@@ -160,7 +160,7 @@
 
 ### Pair 1: Local calendar day separators & 24-hour `h23` time formatting
 
-- [ ] T042 [P] [US4] [RED] Write failing unit tests for `date-format.ts` covering `"Today"`, `"Yesterday"`, `"21 December 2026"` across local midnight boundaries, 24-hour `HH:MM` formatting including midnight `"00:05"` (never `"24:05"`) and `"14:05"`, full inspectable string `"21 December 2026, 14:05"`, and local calendar day grouping keys in `frontend/tests/unit/date-format.test.ts` (covers FR-023, FR-024, INV-5, A-002, R-10)
+- [X] T042 [P] [US4] [RED] Write failing unit tests for `date-format.ts` covering `"Today"`, `"Yesterday"`, `"21 December 2026"` across local midnight boundaries, 24-hour `HH:MM` formatting including midnight `"00:05"` (never `"24:05"`) and `"14:05"`, full inspectable string `"21 December 2026, 14:05"`, and local calendar day grouping keys in `frontend/tests/unit/date-format.test.ts` (covers FR-023, FR-024, INV-5, A-002, R-10)
 - [ ] T043 [US4] [GREEN] Implement `frontend/src/features/messaging/date-format.ts` using native `Intl.DateTimeFormat("en-GB", { ..., hourCycle: "h23" })` (`getLocalDayKey`, `formatDaySeparatorLabel`, `formatBubbleTime`, `formatFullDateTime`) (depends on T042; covers FR-023, FR-024, INV-5, A-002, R-10)
 
 ### Pair 2: Reusable `<MessageFeed>`, `<MessageBubble>`, `<DaySeparator>`, `<SystemNotice>` & group seam
