@@ -130,7 +130,7 @@
 
 ### Pair 3: Frontend code-point validation & session-only draft store
 
-- [ ] T033 [P] [US3] [RED] Write failing unit tests for Unicode code-point counting/slicing (multi-byte emojis, ZWJ sequences, exact `2000` limit, `capPastedText` truncation), blank-after-trim check, counter threshold bands (`< 1800` hidden, `1800..1949` subtle, `1950..1999` warning, `2000` limit reached), and `draft-store` (per-conversation preservation, clear on send, global `clearAllDrafts()`, zero `localStorage` writes) in `frontend/tests/unit/message-validation.test.ts` (covers FR-014–FR-016, INV-4, A-003, A-004, R-06, R-11)
+- [X] T033 [P] [US3] [RED] Write failing unit tests for Unicode code-point counting/slicing (multi-byte emojis, ZWJ sequences, exact `2000` limit, `capPastedText` truncation), blank-after-trim check, counter threshold bands (`< 1800` hidden, `1800..1949` subtle, `1950..1999` warning, `2000` limit reached), and `draft-store` (per-conversation preservation, clear on send, global `clearAllDrafts()`, zero `localStorage` writes) in `frontend/tests/unit/message-validation.test.ts` (covers FR-014–FR-016, INV-4, A-003, A-004, R-06, R-11)
 - [ ] T034 [US3] [GREEN] Create `frontend/src/features/messaging/validation.ts` (`MAX_MESSAGE_LENGTH = 2000`, `COUNTER_SHOW_THRESHOLD = 1800`, `COUNTER_WARN_THRESHOLD = 1950`, `countCodePoints`, `sliceCodePoints`, `capPastedText`, `isMessageBlank`, `getCounterState`) and `frontend/src/features/messaging/draft-store.ts` (in-memory Zustand store with `getDraft`, `setDraft`, `clearDraft`, `clearAllDrafts`) (depends on T033; covers FR-014–FR-016, INV-4, A-003, A-004, R-06, R-11)
 
 ### Pair 4: Frontend safe JSX linkifier (zero previews)
