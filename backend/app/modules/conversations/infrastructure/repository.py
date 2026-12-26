@@ -15,7 +15,6 @@ from app.modules.conversations.infrastructure.models import (
     ConversationModel,
 )
 
-
 MAX_VISIBLE_DMS_LIMIT = 100
 
 
