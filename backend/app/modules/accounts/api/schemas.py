@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from app.modules.accounts.domain.entities import UserAccount
+from app.modules.accounts.domain.entities import DirectoryUserEntry, UserAccount
 
 
 class UserProfile(BaseModel):
@@ -85,3 +85,21 @@ class MessageResponse(BaseModel):
 
 class RecoveryTokenValidResponse(BaseModel):
     valid: bool
+
+
+class DirectoryUserEntryResponse(BaseModel):
+    id: UUID
+    display_name: str
+    username: str
+
+    @classmethod
+    def from_entity(cls, entry: DirectoryUserEntry) -> DirectoryUserEntryResponse:
+        return cls(
+            id=entry.id,
+            display_name=entry.display_name,
+            username=entry.username,
+        )
+
+
+class DirectorySearchResponse(BaseModel):
+    items: list[DirectoryUserEntryResponse]

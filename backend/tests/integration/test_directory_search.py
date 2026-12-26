@@ -3,6 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from app.core.rate_limit import InMemoryRateLimiter
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 
 
@@ -214,9 +215,7 @@ async def test_directory_search_excludes_self(
     )
     headers = _auth_headers(viewer)
 
-    by_name = await client.get(
-        "/api/v1/users/search", params={"q": "Unique Self"}, headers=headers
-    )
+    by_name = await client.get("/api/v1/users/search", params={"q": "Unique Self"}, headers=headers)
     assert by_name.status_code == 200
     assert by_name.json() == {"items": []}
 
@@ -230,6 +229,7 @@ async def test_directory_search_excludes_self(
 async def test_directory_search_caps_results_at_20_deterministically(
     client: httpx.AsyncClient,
     fake_email_sender: FakeEmailSender,
+    rate_limiter: InMemoryRateLimiter,
 ) -> None:
     viewer = await _register_user(
         client,
@@ -239,6 +239,7 @@ async def test_directory_search_caps_results_at_20_deterministically(
         email="capviewer@example.com",
     )
     for idx in range(25):
+        rate_limiter.reset_all()
         await _register_user(
             client,
             fake_email_sender,

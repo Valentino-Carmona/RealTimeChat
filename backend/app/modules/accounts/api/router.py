@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -16,6 +16,8 @@ from app.modules.accounts.api.dependencies import (
 )
 from app.modules.accounts.api.schemas import (
     AuthSessionResponse,
+    DirectorySearchResponse,
+    DirectoryUserEntryResponse,
     LoginRequest,
     LogoutRequest,
     MessageResponse,
@@ -143,6 +145,32 @@ async def get_me(
     current_user: Annotated[UserAccount, Depends(get_current_user)],
 ) -> UserProfile:
     return UserProfile.from_entity(current_user)
+
+
+@accounts_router.get(
+    "/users/search",
+    response_model=DirectorySearchResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def search_users(
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    q: Annotated[str, Query(max_length=100)] = "",
+) -> DirectorySearchResponse:
+    service = AccountsService(
+        session=session,
+        settings=settings,
+        rate_limiter=rate_limiter,
+    )
+    entries = await service.search_directory(
+        current_user_id=current_user.id,
+        raw_query=q,
+    )
+    return DirectorySearchResponse(
+        items=[DirectoryUserEntryResponse.from_entity(entry) for entry in entries]
+    )
 
 
 @accounts_router.patch(
