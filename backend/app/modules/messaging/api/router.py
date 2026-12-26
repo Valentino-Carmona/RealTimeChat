@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.rate_limit import RateLimiter
+from app.modules.accounts.api.dependencies import get_current_user, get_db_session
+from app.modules.accounts.domain.entities import UserAccount
+from app.modules.messaging.api.schemas import (
+    MessageItemResponse,
+    MessagePageResponse,
+    SendMessageRequest,
+)
+from app.modules.messaging.application.service import MessagingService
+
+messaging_router = APIRouter(prefix="/api/v1/conversations", tags=["messaging"])
+
+
+@messaging_router.get(
+    "/{conversation_id}/messages",
+    response_model=MessagePageResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def list_messages(
+    conversation_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    before: Annotated[str | None, Query()] = None,
+) -> MessagePageResponse:
+    service = MessagingService(session=session)
+    page = await service.list_messages(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+        limit=limit,
+        before=before,
+    )
+    return MessagePageResponse.from_page(page)
+
+
+@messaging_router.post(
+    "/{conversation_id}/messages",
+    response_model=MessageItemResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def send_message(
+    conversation_id: str,
+    payload: SendMessageRequest,
+    request: Request,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> MessageItemResponse:
+    rate_limiter: RateLimiter = request.app.state.rate_limiter
+    service = MessagingService(session=session, rate_limiter=rate_limiter)
+    record = await service.send_message(
+        current_user_id=current_user.id,
+        current_user_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+        raw_body=payload.body,
+    )
+    return MessageItemResponse.from_entity(record)

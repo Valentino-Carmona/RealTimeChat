@@ -4,11 +4,27 @@ import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useLogout } from "@/features/accounts/api";
+import {
+  toConversationSummary,
+  useConversationDetail,
+  useOpenDm,
+} from "@/features/conversations/api";
+import { DirectorySearch } from "@/features/conversations/components/DirectorySearch";
+import type { DirectoryUserEntry } from "@/features/conversations/types";
+import {
+  flattenMessagePages,
+  useMessagesInfiniteQuery,
+  useSendMessage,
+} from "@/features/messaging/api";
+import { MessageComposer } from "@/features/messaging/components/MessageComposer";
+import { MessageFeed } from "@/features/messaging/components/MessageFeed";
+import { toUserMessageFeedItem } from "@/features/messaging/types";
 import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
 import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
 import { ShellSidebar } from "@/features/shell/components/ShellSidebar";
 import { useConversations } from "@/features/shell/conversation-data";
 import { useViewportMode } from "@/features/shell/use-viewport-mode";
+import { ApiError } from "@/lib/api-client";
 import { useAuthStore } from "@/lib/auth-store";
 
 export interface ShellLocationState {
@@ -19,6 +35,8 @@ export interface ShellLocationState {
 export interface AppShellProps {
   onSignOut?: () => void;
   isSigningOut?: boolean;
+  isConversationsLoading?: boolean;
+  enableDetailLookup?: boolean;
 }
 
 function isTextInputTarget(target: EventTarget | null): boolean {
@@ -54,9 +72,15 @@ function isTextInputTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
+export function AppShell({
+  onSignOut,
+  isSigningOut = false,
+  isConversationsLoading = false,
+  enableDetailLookup = false,
+}: AppShellProps) {
   const user = useAuthStore((state) => state.user);
   const logout = useLogout();
+  const openDm = useOpenDm();
   const viewportMode = useViewportMode();
   const conversations = useConversations();
   const { conversationId } = useParams();
@@ -64,6 +88,9 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   const navigate = useNavigate();
 
   const [showUnavailableNotice, setShowUnavailableNotice] = useState(false);
+  const [showMediaRejectedNotice, setShowMediaRejectedNotice] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isDirectorySearchActive, setIsDirectorySearchActive] = useState(false);
   const handledNoticeKeyRef = useRef<string | null>(null);
   const pendingRestoreConversationIdRef = useRef<string | null>(null);
   const titleHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -74,10 +101,57 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   const fromList = locationState?.fromList === true;
   const hasUnavailableFlag = locationState?.unavailableConversation === true;
 
-  const activeConversation = conversationId
+  const listConversation = conversationId
     ? (conversations.find((conversation) => conversation.id === conversationId) ?? null)
     : null;
+
+  const shouldLookupDetail =
+    enableDetailLookup &&
+    Boolean(user) &&
+    Boolean(conversationId) &&
+    listConversation === null &&
+    !isConversationsLoading;
+
+  const detailQuery = useConversationDetail(conversationId ?? null, {
+    enabled: shouldLookupDetail,
+  });
+
+  const detailConversation =
+    shouldLookupDetail && detailQuery.data && detailQuery.data.id === conversationId
+      ? toConversationSummary(detailQuery.data)
+      : null;
+
+  const activeConversation = listConversation ?? detailConversation;
   const activeConversationId = activeConversation?.id ?? null;
+
+  const messagesQuery = useMessagesInfiniteQuery(activeConversationId, {
+    enabled: Boolean(user) && activeConversationId !== null,
+  });
+  const sendMessage = useSendMessage(activeConversationId ?? "");
+
+  const feedItems = flattenMessagePages(messagesQuery.data).map(toUserMessageFeedItem);
+
+  const handleSendMessage = useCallback(
+    async (body: string) => {
+      if (!activeConversationId) {
+        return;
+      }
+      await sendMessage.mutateAsync(body);
+    },
+    [activeConversationId, sendMessage],
+  );
+
+  const handleLoadOlderMessages = useCallback(() => {
+    if (messagesQuery.hasNextPage && !messagesQuery.isFetchingNextPage) {
+      void messagesQuery.fetchNextPage();
+    }
+  }, [messagesQuery]);
+
+  const isResolvingConversation =
+    Boolean(user) &&
+    Boolean(conversationId) &&
+    activeConversation === null &&
+    (isConversationsLoading || (shouldLookupDetail && detailQuery.isLoading));
 
   const handleRegisterItemRef = useCallback(
     (id: string, element: HTMLButtonElement | null) => {
@@ -100,6 +174,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
       }
 
       setShowUnavailableNotice(false);
+      setActionError(null);
       const encodedId = encodeURIComponent(nextConversationId);
 
       if (activeConversationId === null) {
@@ -114,6 +189,24 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
       }
     },
     [activeConversationId, fromList, navigate],
+  );
+
+  const handleSelectDirectoryUser = useCallback(
+    async (selectedUser: DirectoryUserEntry) => {
+      setShowUnavailableNotice(false);
+      setActionError(null);
+      try {
+        const result = await openDm.mutateAsync(selectedUser.id);
+        handleSelectConversation(result.conversation.id);
+      } catch (error) {
+        const message =
+          error instanceof ApiError
+            ? error.message
+            : "Could not open this conversation. Please try again.";
+        setActionError(message);
+      }
+    },
+    [handleSelectConversation, openDm],
   );
 
   const handleBackToList = useCallback(() => {
@@ -166,15 +259,25 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   }, [activeConversationId, viewportMode]);
 
   useEffect(() => {
-    if (!user || !conversationId || activeConversation !== null) {
+    if (!user || !conversationId || activeConversation !== null || isConversationsLoading) {
       return;
     }
 
-    navigate("/", {
-      replace: true,
-      state: { unavailableConversation: true } satisfies ShellLocationState,
-    });
-  }, [activeConversation, conversationId, navigate, user]);
+    if (shouldLookupDetail && !detailQuery.isError) {
+      return;
+    }
+
+    setShowUnavailableNotice(true);
+    navigate("/", { replace: true, state: null });
+  }, [
+    activeConversation,
+    conversationId,
+    detailQuery.isError,
+    isConversationsLoading,
+    navigate,
+    shouldLookupDetail,
+    user,
+  ]);
 
   useEffect(() => {
     if (!hasUnavailableFlag) {
@@ -215,6 +318,18 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
     };
   }, [activeConversationId, handleBackToList]);
 
+  const handleMediaRejected = useCallback(() => {
+    setShowMediaRejectedNotice(true);
+  }, []);
+
+  const handleDismissMediaRejected = useCallback(() => {
+    setShowMediaRejectedNotice(false);
+  }, []);
+
+  useEffect(() => {
+    setShowMediaRejectedNotice(false);
+  }, [activeConversationId]);
+
   if (!user) {
     return null;
   }
@@ -242,6 +357,54 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
     </div>
   ) : null;
 
+  const actionErrorNotice = actionError ? (
+    <div className="shrink-0 px-3 pt-3 md:px-4 md:pt-4">
+      <Alert
+        variant="destructive"
+        role="alert"
+        className="flex items-center justify-between gap-2 py-2"
+      >
+        <span className="min-w-0 flex-1">{actionError}</span>
+        <Button
+          variant="ghost"
+          size="icon"
+          type="button"
+          aria-label="Dismiss error"
+          onClick={() => setActionError(null)}
+          className="shrink-0 focus-visible:ring-offset-destructive-surface"
+        >
+          <X aria-hidden="true" className="h-4 w-4" />
+        </Button>
+      </Alert>
+    </div>
+  ) : null;
+
+  const sidebarNotice = (
+    <>
+      {unavailableNotice}
+      {actionErrorNotice}
+    </>
+  );
+
+  const directorySearchElement = (
+    <DirectorySearch
+      onSelectUser={handleSelectDirectoryUser}
+      onActiveChange={setIsDirectorySearchActive}
+      disabled={openDm.isPending}
+    />
+  );
+
+  const loadingConversationPanel = (
+    <main
+      aria-label="Conversation"
+      className="flex h-full min-w-0 flex-1 flex-col items-center justify-center bg-background px-6 text-foreground"
+    >
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading conversation...
+      </p>
+    </main>
+  );
+
   const isDesktop = viewportMode === "desktop";
   const mobileBackButton = (
     <Button
@@ -256,6 +419,35 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
     </Button>
   );
 
+  const activeFeedElement = activeConversation ? (
+    messagesQuery.isLoading ? (
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-8">
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading messages...
+        </p>
+      </div>
+    ) : (
+      <MessageFeed
+        key={activeConversation.id}
+        conversationType="dm"
+        currentUserId={user.id}
+        items={feedItems}
+        hasMore={Boolean(messagesQuery.hasNextPage)}
+        isLoadingOlder={messagesQuery.isFetchingNextPage}
+        onLoadOlder={handleLoadOlderMessages}
+        emptyPrompt="No messages yet. Say hello to start the conversation."
+      />
+    )
+  ) : null;
+
+  const activeComposerElement = activeConversation ? (
+    <MessageComposer
+      conversationId={activeConversation.id}
+      onSend={handleSendMessage}
+      onMediaRejected={handleMediaRejected}
+    />
+  ) : null;
+
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
       {isDesktop ? (
@@ -268,10 +460,22 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
             isSigningOut={signingOut}
             onSelectConversation={handleSelectConversation}
             onSignOut={handleSignOut}
+            notice={actionErrorNotice}
+            directorySearch={directorySearchElement}
+            isDirectorySearchActive={isDirectorySearchActive}
           />
 
           {activeConversation ? (
-            <ConversationPanel conversation={activeConversation} />
+            <ConversationPanel
+              conversation={activeConversation}
+              feed={activeFeedElement}
+              composer={activeComposerElement}
+              showMediaRejectedNotice={showMediaRejectedNotice}
+              onMediaRejected={handleMediaRejected}
+              onDismissMediaRejected={handleDismissMediaRejected}
+            />
+          ) : isResolvingConversation ? (
+            loadingConversationPanel
           ) : (
             <main
               aria-label="Conversation"
@@ -289,7 +493,14 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
           conversation={activeConversation}
           titleHeadingRef={titleHeadingRef}
           backButton={mobileBackButton}
+          feed={activeFeedElement}
+          composer={activeComposerElement}
+          showMediaRejectedNotice={showMediaRejectedNotice}
+          onMediaRejected={handleMediaRejected}
+          onDismissMediaRejected={handleDismissMediaRejected}
         />
+      ) : isResolvingConversation ? (
+        loadingConversationPanel
       ) : (
         <ShellSidebar
           user={user}
@@ -301,7 +512,9 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
           onSignOut={handleSignOut}
           onRegisterItemRef={handleRegisterItemRef}
           listContainerRef={listContainerRef}
-          notice={unavailableNotice}
+          notice={sidebarNotice}
+          directorySearch={directorySearchElement}
+          isDirectorySearchActive={isDirectorySearchActive}
         />
       )}
 

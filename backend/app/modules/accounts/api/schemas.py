@@ -4,9 +4,9 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.modules.accounts.domain.entities import UserAccount
+from app.modules.accounts.domain.entities import DirectoryUserEntry, UserAccount
 
 
 class UserProfile(BaseModel):
@@ -48,7 +48,7 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     identifier: str
-    password: str
+    password: str = Field(max_length=128)
 
 
 class RefreshRequest(BaseModel):
@@ -85,3 +85,21 @@ class MessageResponse(BaseModel):
 
 class RecoveryTokenValidResponse(BaseModel):
     valid: bool
+
+
+class DirectoryUserEntryResponse(BaseModel):
+    id: UUID
+    display_name: str
+    username: str
+
+    @classmethod
+    def from_entity(cls, entry: DirectoryUserEntry) -> DirectoryUserEntryResponse:
+        return cls(
+            id=entry.id,
+            display_name=entry.display_name,
+            username=entry.username,
+        )
+
+
+class DirectorySearchResponse(BaseModel):
+    items: list[DirectoryUserEntryResponse]

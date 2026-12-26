@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthGuard } from "@/app/guards";
 import { CURRENT_USER_QUERY_KEY } from "@/features/accounts/api";
+import { useDraftStore } from "@/features/messaging/draft-store";
 import { HomePage } from "@/features/accounts/pages/HomePage";
 import { LoginPage } from "@/features/accounts/pages/LoginPage";
 import type { AuthSessionResponse, UserProfile } from "@/features/accounts/types";
@@ -127,6 +128,7 @@ describe("Sign-out flow", () => {
     peerChannel.addEventListener("message", peerListener);
 
     useAuthStore.getState().setSession(SAMPLE_SESSION);
+    useDraftStore.getState().setDraft("conv-1", "Unsent logout draft");
     const { queryClient } = renderProtectedApp("/");
     const clearSpy = vi.spyOn(queryClient, "clear");
 
@@ -150,6 +152,7 @@ describe("Sign-out flow", () => {
     expect(useAuthStore.getState().status).toBe("unauthenticated");
     expect(useAuthStore.getState().accessToken).toBeNull();
     expect(useAuthStore.getState().user).toBeNull();
+    expect(useDraftStore.getState().getDraft("conv-1")).toBe("");
     expect(clearSpy).toHaveBeenCalledTimes(1);
     expect(queryClient.getQueryData(CURRENT_USER_QUERY_KEY)).toBeUndefined();
     expect(peerListener).toHaveBeenCalledWith(

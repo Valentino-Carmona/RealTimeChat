@@ -19,6 +19,8 @@ export interface ShellSidebarProps {
   onRegisterItemRef?: (conversationId: string, element: HTMLButtonElement | null) => void;
   listContainerRef?: Ref<HTMLElement>;
   notice?: ReactNode;
+  directorySearch?: ReactNode;
+  isDirectorySearchActive?: boolean;
 }
 
 export function ShellSidebar({
@@ -32,6 +34,8 @@ export function ShellSidebar({
   onRegisterItemRef,
   listContainerRef,
   notice,
+  directorySearch,
+  isDirectorySearchActive = false,
 }: ShellSidebarProps) {
   const isDesktop = viewportMode === "desktop";
   const Landmark = isDesktop ? "aside" : "main";
@@ -93,8 +97,14 @@ export function ShellSidebar({
 
       {notice}
 
+      {directorySearch && (
+        <div className="shrink-0 border-b border-border px-3 py-2.5 md:px-4">
+          {directorySearch}
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {conversations.length === 0 ? (
+        {isDirectorySearchActive ? null : conversations.length === 0 ? (
           isDesktop ? (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
               <h2 className="text-sm font-medium text-muted-foreground">
@@ -130,13 +140,25 @@ export function ShellSidebar({
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => onSelectConversation(conversation.id)}
                     className={cn(
-                      "flex min-h-11 w-full min-w-0 items-center rounded-md px-3 py-2 text-left text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                      "flex min-h-11 w-full min-w-0 flex-col items-start justify-center rounded-md px-3 py-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                       isActive
                         ? "bg-accent text-accent-foreground"
                         : "text-foreground hover:bg-muted",
                     )}
                   >
-                    <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
+                    <span className="w-full truncate whitespace-pre text-sm font-medium leading-snug">
+                      {conversation.title}
+                    </span>
+                    {conversation.partnerUsername && (
+                      <span
+                        className={cn(
+                          "w-full truncate text-xs leading-snug",
+                          isActive ? "text-accent-foreground/80" : "text-muted-foreground",
+                        )}
+                      >
+                        @{conversation.partnerUsername}
+                      </span>
+                    )}
                   </button>
                 );
               })}

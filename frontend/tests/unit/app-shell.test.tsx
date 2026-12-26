@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthBootstrap } from "@/app/App";
 import { AppRouter } from "@/app/router";
 import { CURRENT_USER_QUERY_KEY } from "@/features/accounts/api";
+import { useDraftStore } from "@/features/messaging/draft-store";
 import { HomePage, type HomePageProps } from "@/features/accounts/pages/HomePage";
 import { AppShell } from "@/features/shell/AppShell";
 import {
@@ -305,8 +306,8 @@ describe("AppShell desktop split layout (T007)", () => {
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
-    // Zero fake/prohibited controls (INV-5)
-    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    // Directory search is active in 003; zero other fake/prohibited controls remain (INV-5 / FR-028)
+    expect(within(sidebar).getByRole("searchbox", { name: "Search users" })).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /all/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /direct messages/i })).not.toBeInTheDocument();
@@ -649,6 +650,7 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
 
     // Sibling-tab BroadcastChannel sign out with AuthBootstrap mounted
     useAuthStore.getState().setSession(BASE_SESSION);
+    useDraftStore.getState().setDraft("conv-1", "Unsent sibling draft");
     renderAppRouter({ initialEntry: "/conversations/conv-1", withBootstrap: true });
     await waitFor(() => {
       expect(screen.getByRole("heading", { level: 1, name: "Maya Chen" })).toBeInTheDocument();
@@ -664,6 +666,7 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
     });
     expect(screen.queryByText("Maya Chen")).not.toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(useDraftStore.getState().getDraft("conv-1")).toBe("");
     peerChannel.close();
   });
 
@@ -674,12 +677,22 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
       display_name: "Jordan  Lee",
       updated_at: "2026-12-25T15:00:00Z",
     };
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(updatedUser), {
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+      return new Response(JSON.stringify(updatedUser), {
         status: 200,
         headers: { "Content-Type": "application/json" },
-      }),
-    );
+      });
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     useAuthStore.getState().setSession(BASE_SESSION);
@@ -1176,7 +1189,6 @@ describe("AppShell mobile focus, cold direct-link Back, and resize preservation 
 });
 
 function assertNoFakeOrProhibitedControls(container: HTMLElement) {
-  expect(within(container).queryByRole("searchbox")).not.toBeInTheDocument();
   expect(within(container).queryByRole("textbox")).not.toBeInTheDocument();
   expect(within(container).queryByRole("button", { name: /^all$/i })).not.toBeInTheDocument();
   expect(
@@ -1227,15 +1239,16 @@ describe("AppShell calm empty states (T020)", () => {
     });
     expect(mainHeading).toBeInTheDocument();
     const guidance = within(main).getByText(
-      "To start chatting, search the directory for a person or create a new group.",
+      "To start chatting, search for a person by name or @username in the sidebar.",
     );
     expect(guidance).toBeInTheDocument();
     expect(within(main).queryByText("No conversations yet")).not.toBeInTheDocument();
     expect(
       screen.getAllByText(
-        "To start chatting, search the directory for a person or create a new group.",
+        "To start chatting, search for a person by name or @username in the sidebar.",
       ),
     ).toHaveLength(1);
+    expect(screen.queryByText(/create a new group/i)).not.toBeInTheDocument();
 
     // Zero duplicate Account settings or Manage display name shortcuts inside empty state.
     const emptyStateContainer = mainHeading.parentElement;
@@ -1277,9 +1290,10 @@ describe("AppShell calm empty states (T020)", () => {
     });
     expect(heading).toBeInTheDocument();
     const guidance = within(listMain).getByText(
-      "To start chatting, search the directory for a person or create a new group.",
+      "Search for a person above to start a direct message.",
     );
     expect(guidance).toBeInTheDocument();
+    expect(screen.queryByText(/create a new group/i)).not.toBeInTheDocument();
 
     const emptyStateContainer = heading.parentElement;
     expect(emptyStateContainer).not.toBeNull();
@@ -1320,9 +1334,10 @@ describe("AppShell calm empty states (T020)", () => {
     expect(heading).toBeInTheDocument();
     expect(
       within(main).getByText(
-        "Select a conversation from the list, search the directory for a person, or create a new group.",
+        "Select a conversation from the list, or search for a person by name or @username.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/create a new group/i)).not.toBeInTheDocument();
 
     const emptyStateContainer = heading.parentElement;
     expect(emptyStateContainer).not.toBeNull();
@@ -1373,5 +1388,765 @@ describe("AppShell calm empty states (T020)", () => {
 
     expect(addSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(initialAdds);
     expect(removeSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(initialRemoves);
+  });
+});
+
+describe("AppShell direct messages and directory integration (US2 - T022)", () => {
+  it("renders optional @username subtitle on DM rows and hides DM list while directory search is active", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/v1/users/search")) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "user-marco",
+                  display_name: "Marco Diaz",
+                  username: "marco_d",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    renderShell({
+      initialEntry: "/",
+      conversations: [
+        {
+          id: "dm-maya",
+          title: "Maya Chen",
+          partnerUsername: "maya_c",
+          type: "dm",
+        },
+      ],
+    });
+
+    const sidebar = screen.getByRole("complementary", { name: "Conversations" });
+    const searchInput = within(sidebar).getByRole("searchbox", { name: "Search users" });
+    expect(within(sidebar).getByText("@maya_c")).toBeInTheDocument();
+    expect(within(sidebar).getByRole("navigation", { name: "Conversation list" })).toBeInTheDocument();
+
+    await user.type(searchInput, "mar");
+
+    expect(
+      within(sidebar).queryByRole("navigation", { name: "Conversation list" }),
+    ).not.toBeInTheDocument();
+
+    const marcoButton = await within(sidebar).findByRole("button", { name: /Marco Diaz/i });
+    expect(within(marcoButton).getByText("@marco_d")).toBeInTheDocument();
+  });
+
+  it("opens DM from directory search, clears search bar, updates cache, and preserves history rules", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/v1/users/search")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "user-marco",
+                display_name: "Marco Diaz",
+                username: "marco_d",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/conversations/dm") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            created: true,
+            conversation: {
+              id: "dm-marco",
+              type: "dm",
+              partner: {
+                id: "user-marco",
+                display_name: "Marco Diaz",
+                username: "marco_d",
+              },
+              created_at: "2026-12-26T14:00:00Z",
+              last_message_at: null,
+            },
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/conversations")) {
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: { code: "conversation_unavailable", message: "That conversation is not available.", field_errors: {} } }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    let latest: RouterSnapshot = { pathname: "/", key: "", state: null, navigationType: "POP" };
+    useAuthStore.getState().setSession(BASE_SESSION);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/"]}>
+          <RouterProbe
+            onUpdate={(snapshot) => {
+              latest = snapshot;
+            }}
+          />
+          <AppRouter />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const searchInput = await screen.findByRole("searchbox", { name: "Search users" });
+    await user.type(searchInput, "mar");
+
+    const marcoButton = await screen.findByRole("button", { name: /Marco Diaz/i });
+    await user.click(marcoButton);
+
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/conversations/dm-marco");
+    });
+    expect(latest.navigationType).toBe("PUSH");
+    expect((latest.state as { fromList?: boolean } | null)?.fromList).toBe(true);
+    expect(searchInput).toHaveValue("");
+
+    await waitFor(() => {
+      const listNav = screen.getByRole("navigation", { name: "Conversation list" });
+      expect(within(listNav).getByRole("button", { name: /Marco Diaz/i })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    });
+  });
+
+  it("shows loading wait state during initial conversations fetch, opens 200 direct link, and redirects 404 with notice", async () => {
+    let resolveList: ((value: Response) => void) | null = null;
+    const listPromise = new Promise<Response>((resolve) => {
+      resolveList = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/conversations")) {
+          return listPromise;
+        }
+        if (url.endsWith("/api/v1/conversations/dm-shared")) {
+          return new Response(
+            JSON.stringify({
+              id: "dm-shared",
+              type: "dm",
+              partner: {
+                id: "user-sofia",
+                display_name: "Sofia Rios",
+                username: "Sofia_2026",
+              },
+              created_at: "2026-12-26T14:00:00Z",
+              last_message_at: null,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "conversation_unavailable",
+              message: "That conversation is not available.",
+              field_errors: {},
+            },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    useAuthStore.getState().setSession(BASE_SESSION);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/conversations/dm-shared"]}>
+          <AppRouter />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("Loading conversation...")).toBeInTheDocument();
+
+    resolveList!(
+      new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Sofia Rios" }),
+    ).toBeInTheDocument();
+
+    cleanup();
+
+    const queryClient2 = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/conversations")) {
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "conversation_unavailable",
+              message: "That conversation is not available.",
+              field_errors: {},
+            },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    let latest: RouterSnapshot = { pathname: "", key: "", state: null, navigationType: "POP" };
+    render(
+      <QueryClientProvider client={queryClient2}>
+        <MemoryRouter initialEntries={["/conversations/dm-missing"]}>
+          <RouterProbe
+            onUpdate={(snapshot) => {
+              latest = snapshot;
+            }}
+          />
+          <AppRouter />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(latest.pathname).toBe("/");
+    });
+    expect(await screen.findByText("That conversation is not available.")).toBeInTheDocument();
+  });
+});
+
+describe("AppShell messaging feed and composer integration (Phase 6)", () => {
+  beforeEach(() => {
+    setViewportWidth(1280);
+    useAuthStore.getState().setSession(BASE_SESSION);
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAuthStore.getState().reset();
+    vi.unstubAllGlobals();
+  });
+
+  it("displays partner @username below h1 on mobile while preserving h1 focus and Back restoration", async () => {
+    const user = userEvent.setup();
+    const dmConversations: readonly ConversationSummary[] = [
+      { id: "dm-1", title: "Marco Diaz", partnerUsername: "marco_d", type: "dm" },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages")) {
+          return new Response(
+            JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    renderShell({ initialEntry: "/", conversations: dmConversations, width: 390 });
+
+    const listButton = screen.getByRole("button", { name: /Marco Diaz/i });
+    await user.click(listButton);
+
+    const heading = await screen.findByRole("heading", { level: 1, name: "Marco Diaz" });
+    expect(heading).toHaveFocus();
+
+    const header = heading.closest("header");
+    expect(header).not.toBeNull();
+    expect(within(header!).getByText("@marco_d")).toBeInTheDocument();
+    expect(
+      await screen.findByText("No messages yet. Say hello to start the conversation."),
+    ).toBeInTheDocument();
+
+    const backButton = screen.getByRole("button", { name: "Back" });
+    await user.click(backButton);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Marco Diaz/i })).toHaveFocus();
+    });
+  });
+
+  it("renders real DM messages in MessageFeed, loads older messages, and sends a new message via MessageComposer", async () => {
+    const user = userEvent.setup();
+    const dmConversations: readonly ConversationSummary[] = [
+      { id: "dm-2", title: "Sofia Rios", partnerUsername: "Sofia_2026", type: "dm" },
+    ];
+
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/conversations/dm-2/messages") && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body)) as { body: string };
+        return new Response(
+          JSON.stringify({
+            id: "msg-3",
+            seq: 3,
+            conversation_id: "dm-2",
+            sender_id: BASE_USER.id,
+            sender_display_name: BASE_USER.display_name,
+            body: parsed.body,
+            created_at: new Date().toISOString(),
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (url.includes("/api/v1/conversations/dm-2/messages") && url.includes("before=cursor-1")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "msg-1",
+                seq: 1,
+                conversation_id: "dm-2",
+                sender_id: "user-sofia",
+                sender_display_name: "Sofia Rios",
+                body: "First older message",
+                created_at: "2026-12-20T12:00:00Z",
+              },
+            ],
+            has_more: false,
+            next_cursor: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (url.includes("/api/v1/conversations/dm-2/messages")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "msg-2",
+                seq: 2,
+                conversation_id: "dm-2",
+                sender_id: "user-sofia",
+                sender_display_name: "Sofia Rios",
+                body: "Latest message from Sofia",
+                created_at: "2026-12-21T14:05:00Z",
+              },
+            ],
+            has_more: true,
+            next_cursor: "cursor-1",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShell({ initialEntry: "/conversations/dm-2", conversations: dmConversations, width: 1280 });
+
+    expect(await screen.findByText("Latest message from Sofia")).toBeInTheDocument();
+    // DM bubbles omit sender display name even though the header shows it once.
+    const feedLog = screen.getByRole("log", { name: "Messages" });
+    expect(within(feedLog).queryByText("Sofia Rios")).not.toBeInTheDocument();
+
+    const loadOlder = screen.getByRole("button", { name: "Load older messages" });
+    await user.click(loadOlder);
+    expect(await screen.findByText("First older message")).toBeInTheDocument();
+
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await user.type(composer, "Hello Sofia!");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByText("Hello Sofia!")).toBeInTheDocument();
+    expect(composer).toHaveValue("");
+  });
+
+  it("resets scroll to the bottom when switching between two cached conversations", async () => {
+    const user = userEvent.setup();
+    const dmConversations: readonly ConversationSummary[] = [
+      { id: "dm-a", title: "Alice Lane", partnerUsername: "alice_l", type: "dm" },
+      { id: "dm-b", title: "Bruno Vega", partnerUsername: "bruno_v", type: "dm" },
+    ];
+
+    const originalScrollHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollHeight",
+    );
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() {
+        return this.dataset?.testid === "message-feed-scroll" ? 1200 : 0;
+      },
+    });
+
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.includes("/api/v1/conversations/dm-a/messages")) {
+            return new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    id: "msg-a2",
+                    seq: 2,
+                    conversation_id: "dm-a",
+                    sender_id: "user-alice",
+                    sender_display_name: "Alice Lane",
+                    body: "Latest from Alice",
+                    created_at: "2026-12-21T14:05:00Z",
+                  },
+                  {
+                    id: "msg-a1",
+                    seq: 1,
+                    conversation_id: "dm-a",
+                    sender_id: "user-alice",
+                    sender_display_name: "Alice Lane",
+                    body: "Older from Alice",
+                    created_at: "2026-12-21T14:00:00Z",
+                  },
+                ],
+                has_more: false,
+                next_cursor: null,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          if (url.includes("/api/v1/conversations/dm-b/messages")) {
+            return new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    id: "msg-b2",
+                    seq: 4,
+                    conversation_id: "dm-b",
+                    sender_id: "user-bruno",
+                    sender_display_name: "Bruno Vega",
+                    body: "Latest from Bruno",
+                    created_at: "2026-12-21T15:05:00Z",
+                  },
+                  {
+                    id: "msg-b1",
+                    seq: 3,
+                    conversation_id: "dm-b",
+                    sender_id: "user-bruno",
+                    sender_display_name: "Bruno Vega",
+                    body: "Older from Bruno",
+                    created_at: "2026-12-21T15:00:00Z",
+                  },
+                ],
+                has_more: false,
+                next_cursor: null,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }),
+      );
+
+      renderShell({ initialEntry: "/conversations/dm-a", conversations: dmConversations, width: 1280 });
+
+      expect(await screen.findByText("Latest from Alice")).toBeInTheDocument();
+      const feedA = screen.getByTestId("message-feed-scroll");
+      expect(feedA.scrollTop).toBe(1200);
+
+      // Simulate user scrolling up in Alice's conversation.
+      feedA.scrollTop = 100;
+      fireEvent.scroll(feedA);
+      expect(feedA.scrollTop).toBe(100);
+
+      // Switch to Bruno's conversation (now both will be cached).
+      await user.click(screen.getByRole("button", { name: /Bruno Vega/i }));
+      expect(await screen.findByText("Latest from Bruno")).toBeInTheDocument();
+      const feedB = screen.getByTestId("message-feed-scroll");
+      expect(feedB).not.toBe(feedA);
+      expect(feedB.scrollTop).toBe(1200);
+
+      // Scroll up in Bruno's conversation too, then switch back to cached Alice.
+      feedB.scrollTop = 50;
+      fireEvent.scroll(feedB);
+
+      await user.click(screen.getByRole("button", { name: /Alice Lane/i }));
+      expect(await screen.findByText("Latest from Alice")).toBeInTheDocument();
+      const feedARevisited = screen.getByTestId("message-feed-scroll");
+      expect(feedARevisited).not.toBe(feedB);
+      expect(feedARevisited.scrollTop).toBe(1200);
+    } finally {
+      if (originalScrollHeight) {
+        Object.defineProperty(HTMLElement.prototype, "scrollHeight", originalScrollHeight);
+      } else {
+        delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+      }
+    }
+  });
+});
+
+describe("AppShell strict text-only media rejection (US5 - T054)", () => {
+  beforeEach(() => {
+    setViewportWidth(1280);
+    useAuthStore.getState().setSession(BASE_SESSION);
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAuthStore.getState().reset();
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects dragged and dropped single or multiple media files anywhere in ConversationPanel with one dismissible polite notice", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShell({
+      initialEntry: "/conversations/dm-media",
+      conversations: [{ id: "dm-media", title: "Marco Diaz", partnerUsername: "marco_d", type: "dm" }],
+      width: 1280,
+    });
+
+    const panel = await screen.findByRole("main", { name: "Active conversation" });
+    const composer = screen.getByRole("textbox", { name: "Message" });
+
+    const cases = [
+      { target: panel, files: [new File(["img"], "photo.png", { type: "image/png" })] },
+      { target: composer, files: [new File(["doc"], "notes.pdf", { type: "application/pdf" })] },
+      { target: panel, files: [new File(["aud"], "clip.mp3", { type: "audio/mpeg" })] },
+      { target: panel, files: [new File(["vid"], "movie.mp4", { type: "video/mp4" })] },
+      {
+        target: panel,
+        files: [
+          new File(["a"], "one.png", { type: "image/png" }),
+          new File(["b"], "two.pdf", { type: "application/pdf" }),
+        ],
+      },
+    ];
+
+    for (const testCase of cases) {
+      const dataTransfer = {
+        types: ["Files"],
+        files: testCase.files,
+        items: testCase.files.map((file) => ({ kind: "file", type: file.type })),
+      };
+
+      const dragOverNotPrevented = fireEvent.dragOver(testCase.target, { dataTransfer });
+      expect(dragOverNotPrevented).toBe(false);
+
+      const dropNotPrevented = fireEvent.drop(testCase.target, { dataTransfer });
+      expect(dropNotPrevented).toBe(false);
+
+      const notices = screen.getAllByText("Only text messages are supported.");
+      expect(notices).toHaveLength(1);
+      expect(notices[0]!.closest('[role="status"]')).not.toBeNull();
+    }
+
+    // Zero POST uploads/messages occurred.
+    const postCalls = fetchMock.mock.calls.filter(
+      ([, init]) => (init as RequestInit | undefined)?.method === "POST",
+    );
+    expect(postCalls).toHaveLength(0);
+
+    // Dismissible notice clears cleanly.
+    const dismissButton = screen.getByRole("button", { name: "Dismiss notice" });
+    expect(dismissButton.className).toContain("min-h-11");
+    expect(dismissButton.className).toContain("min-w-11");
+    await user.click(dismissButton);
+    expect(screen.queryByText("Only text messages are supported.")).not.toBeInTheDocument();
+  });
+
+  it("shows the single dismissible polite notice when pasting media into MessageComposer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages")) {
+          return new Response(
+            JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    renderShell({
+      initialEntry: "/conversations/dm-paste-shell",
+      conversations: [
+        { id: "dm-paste-shell", title: "Sofia Rios", partnerUsername: "Sofia_2026", type: "dm" },
+      ],
+      width: 1280,
+    });
+
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "Existing draft" } });
+
+    const notPrevented = fireEvent.paste(composer, {
+      clipboardData: {
+        files: [new File(["img"], "shot.png", { type: "image/png" })],
+        items: [
+          { kind: "string", type: "text/plain" },
+          { kind: "file", type: "image/png" },
+        ],
+        getData: (type: string) => (type === "text/plain" ? "extra" : ""),
+      },
+    });
+
+    expect(notPrevented).toBe(false);
+    expect(composer).toHaveValue("Existing draft");
+    const notice = screen.getByText("Only text messages are supported.");
+    expect(notice.closest('[role="status"]')).not.toBeNull();
+  });
+
+  it("rejects non-text media pasted outside MessageComposer inside ConversationPanel", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShell({
+      initialEntry: "/conversations/dm-paste-panel",
+      conversations: [
+        { id: "dm-paste-panel", title: "Marco Diaz", partnerUsername: "marco_d", type: "dm" },
+      ],
+      width: 1280,
+    });
+
+    const panel = await screen.findByRole("main", { name: "Active conversation" });
+    const feed = await screen.findByTestId("message-feed-scroll");
+
+    const notPrevented = fireEvent.paste(feed, {
+      clipboardData: {
+        types: ["Files"],
+        files: [new File(["img"], "pasted.png", { type: "image/png" })],
+        items: [{ kind: "file", type: "image/png" }],
+        getData: () => "",
+      },
+    });
+
+    expect(notPrevented).toBe(false);
+    const notices = within(panel).getAllByText("Only text messages are supported.");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.closest('[role="status"]')).not.toBeNull();
+
+    const postCalls = fetchMock.mock.calls.filter(
+      ([, init]) => (init as RequestInit | undefined)?.method === "POST",
+    );
+    expect(postCalls).toHaveLength(0);
+  });
+
+  it("renders zero prohibited controls across sidebar, header, and active DM panel", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages")) {
+          return new Response(
+            JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    const { container } = renderShell({
+      initialEntry: "/conversations/dm-clean",
+      conversations: [{ id: "dm-clean", title: "Marco Diaz", partnerUsername: "marco_d", type: "dm" }],
+      width: 1280,
+    });
+
+    await screen.findByRole("main", { name: "Active conversation" });
+
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: /^all$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /direct messages/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^groups$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^unread$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: /attach|upload|image|photo|file|voice|record|audio|sticker|gif|call|video|reaction|emoji|pin|disappear|reply|thread|bold|italic|format/i,
+      }),
+    ).not.toBeInTheDocument();
   });
 });

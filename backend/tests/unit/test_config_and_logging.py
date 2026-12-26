@@ -5,11 +5,14 @@ import logging
 from io import StringIO
 from typing import Any
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.logging import JsonFormatter, configure_logging, redact_sensitive_data
+from app.main import create_app
+from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 
 
 def _valid_prod_env(**overrides: Any) -> dict[str, Any]:
@@ -87,6 +90,68 @@ def test_settings_parses_multiple_cors_origins() -> None:
         **_valid_prod_env(CORS_ALLOWED_ORIGINS="https://a.example.com, https://b.example.com/ , "),
     )
     assert settings.cors_origins_list == ["https://a.example.com", "https://b.example.com"]
+
+
+async def test_production_disables_docs_redoc_and_openapi_json() -> None:
+    import httpx
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+    from app.main import create_app
+
+    prod_settings = Settings(_env_file=None, **_valid_prod_env())
+    prod_app = create_app(prod_settings)
+    engine: AsyncEngine = prod_app.state.db_engine
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=prod_app),
+            base_url="http://testserver",
+        ) as client:
+            for path in ("/docs", "/redoc", "/openapi.json"):
+                resp = await client.get(path)
+                assert resp.status_code == 404, f"{path} returned {resp.status_code}"
+    finally:
+        await engine.dispose()
+
+
+async def test_request_input_length_and_body_size_limits() -> None:
+    import httpx
+    from pydantic import ValidationError
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+    from app.main import MAX_REQUEST_BODY_BYTES, create_app
+    from app.modules.accounts.api.schemas import LoginRequest
+    from app.modules.messaging.api.schemas import (
+        MAX_MESSAGE_BODY_RAW_LENGTH,
+        SendMessageRequest,
+    )
+
+    with pytest.raises(ValidationError):
+        SendMessageRequest(body="a" * (MAX_MESSAGE_BODY_RAW_LENGTH + 1))
+
+    with pytest.raises(ValidationError):
+        LoginRequest(identifier="alice@example.com", password="x" * 129)
+
+    assert SendMessageRequest(body="a" * MAX_MESSAGE_BODY_RAW_LENGTH).body
+    assert LoginRequest(identifier="alice@example.com", password="x" * 128).password
+
+    prod_settings = Settings(_env_file=None, **_valid_prod_env())
+    test_app = create_app(prod_settings)
+    engine: AsyncEngine = test_app.state.db_engine
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client:
+            oversized = b'{"identifier":"a","password":"' + b"x" * (MAX_REQUEST_BODY_BYTES + 10)
+            resp = await client.post(
+                "/api/v1/auth/login",
+                content=oversized,
+                headers={"Content-Type": "application/json"},
+            )
+            assert resp.status_code == 413
+            assert resp.json()["error"]["code"] == "payload_too_large"
+    finally:
+        await engine.dispose()
 
 
 def test_json_formatter_redacts_sensitive_fields_and_tokens() -> None:
@@ -219,3 +284,62 @@ def test_settings_accepts_custom_access_token_ttl() -> None:
         **_valid_prod_env(JWT_ACCESS_TOKEN_TTL_SECONDS=300),
     )
     assert settings.jwt_access_token_ttl_seconds == 300
+
+
+def test_json_formatter_redacts_message_body() -> None:
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+
+    logger = logging.getLogger("test.message_body_redaction")
+    logger.handlers.clear()
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+    secret_text = "private hello world message content"
+    logger.info(
+        "message event",
+        extra={
+            "event": "message_sent",
+            "message_body": secret_text,
+            "nested": {"message_body": secret_text, "conversation_id": "abc"},
+        },
+    )
+
+    serialized = stream.getvalue()
+    payload = json.loads(serialized.strip())
+    assert payload["event"] == "message_sent"
+    assert payload["message_body"] == "[REDACTED]"
+    assert payload["nested"]["message_body"] == "[REDACTED]"
+    assert payload["nested"]["conversation_id"] == "abc"
+    assert secret_text not in serialized
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/users/search",
+        "/api/v1/conversations",
+        "/api/v1/conversations/dm",
+        "/api/v1/conversations/00000000-0000-0000-0000-000000000001/messages",
+    ],
+)
+async def test_security_headers_set_no_store_on_directory_and_conversations(path: str) -> None:
+    settings = Settings(
+        _env_file=None,
+        APP_ENV="test",
+        DATABASE_URL="postgresql+asyncpg://user:pass@localhost:5432/test",
+        JWT_SECRET_KEY="test-jwt-secret-key-at-least-32-chars",
+        EMAIL_PROVIDER="stub",
+    )
+    app = create_app(settings, email_sender=FakeEmailSender())
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.get(path)
+    finally:
+        await app.state.db_engine.dispose()
+
+    assert response.headers.get("Cache-Control") == "no-store"
+    assert response.headers.get("Pragma") == "no-cache"

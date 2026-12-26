@@ -88,7 +88,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             field_errors.setdefault(field_name, []).append(msg)
 
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content=build_error_payload(
                 code="validation_error",
                 message="Please correct the highlighted fields.",
