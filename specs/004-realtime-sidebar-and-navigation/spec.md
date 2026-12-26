@@ -2,7 +2,7 @@
 
 **Feature Branch**: `004-realtime-sidebar-and-navigation`  
 **Created**: 2026-12-26  
-**Status**: Draft  
+**Status**: Approved  
 **Input**: User stories `US-35`, `US-24`, `US-25`, `US-26`, and `US-27` (16 SP) from `docs/user-stories/05-interface-navigation-and-sidebar.md` and `docs/user-stories/07-realtime-signals-and-reliability.md` for RealTimeChat Sprint 3 (`004-realtime-sidebar-and-navigation`), governed by `.specify/memory/constitution.md` (v1.1.0) and continuing `specs/001-accounts-and-sessions/spec.md`, `specs/002-responsive-app-shell/spec.md`, and `specs/003-direct-messages-and-text-core/spec.md`.
 
 ---

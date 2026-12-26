@@ -68,6 +68,8 @@ Each row (`<button type="button" data-conversation-id={id} aria-current={isActiv
 | `Unread` (0 matches) | `"You're all caught up"` | `"No unread conversations right now."` |
 | Combined search (0 matches) | `"No conversations or people matched your search."` | — |
 
+**Heading-level invariant (`002` single-`<h1>` landmark rule)**: On mobile viewports (where `ShellSidebar` renders as `<main>`), empty quick-filter states (`"No conversations yet"`, `"No direct messages yet"`, `"No groups yet"`, `"You're all caught up"`) render their primary heading as `<h1>` so exactly one visible `<h1>` exists. On desktop viewports (inside `<aside>`), they render as `<h2>` (while the right panel hosts the single `<h1>`).
+
 ---
 
 ## 3. Unread Divider & Stable Scroll Navigation (`MessageFeed.tsx`)
@@ -119,13 +121,13 @@ Each row (`<button type="button" data-conversation-id={id} aria-current={isActiv
 
 ## 5. Intentional Backward-Compatibility Deltas on Existing `003` Tests
 
-Because `FR-017` replaces the `003` directory-only search bar with the combined sidebar search bar (`"Search conversations and users"`), these exact existing test selectors require updating during `004` implementation:
+Because `FR-017` replaces the `003` directory-only search bar with the combined sidebar search bar (`"Search conversations and users"`) and `FR-013` introduces the four quick filters (`"All"`, `"Direct messages"`, `"Groups"`, `"Unread"`), these exact existing test files require updating during `004` implementation:
 
 | File | Current `003` Selector / Assertion | `004` Replacement |
 | --- | --- | --- |
 | `frontend/tests/e2e/direct-messages-and-text-core.spec.ts` | `"Search users"`, `"No users found."` (lines ~220, 249, 252, 295, 733) | `"Search conversations and users"`, `"No conversations or people matched your search."` |
-| `frontend/tests/e2e/responsive-app-shell.spec.ts` | `"Search users"` (lines ~375, 381, 392) | `"Search conversations and users"` |
+| `frontend/tests/e2e/responsive-app-shell.spec.ts` | `assertNoProhibitedControls` (`L190-L199`) forbids `"All"`, `"Direct messages"`, `"Groups"`, `"Unread"` buttons/links | Remove `"All"`, `"Direct messages"`, `"Groups"`, `"Unread"` from the forbidden list while keeping `"New group"`, `"Manage display name"`, and file/select input assertions intact |
 | `frontend/tests/unit/app-shell.test.tsx` | `"Search users"` / searchbox mock assertions | `"Search conversations and users"` / combined search mock |
-| `frontend/tests/unit/directory-search.test.tsx` | Standalone `DirectorySearch` tests | Replaced or superseded by `combined-sidebar-search.test.tsx` |
+| `frontend/tests/unit/directory-search.test.tsx` | Standalone `DirectorySearch` tests | Delete together with `DirectorySearch.tsx`; all coverage consolidated into `CombinedSidebarSearch.tsx` and `combined-sidebar-search.test.tsx` |
 
 *Preserved unchanged*: `001` tests (`accounts-and-sessions.spec.ts`, `accessibility.spec.ts`, `"No conversations yet"` heading), `002` shell history/focus/`Escape`/unavailable-notice checks, and `003` messaging/linkify/media-rejection/date-format tests.

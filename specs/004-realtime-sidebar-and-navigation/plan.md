@@ -171,7 +171,7 @@ RealTimeChat/
 │   ├── alembic/versions/
 │   │   └── 0004_realtime_sidebar_and_read_state.py
 │   ├── app/
-│   │   ├── main.py                      # Instantiate InMemoryRealtimeBroker + ticket store on app.state; mount realtime_router; add /api/v1/search to _NO_STORE_PREFIXES
+│   │   ├── main.py                      # Instantiate InMemoryRealtimeBroker + ticket store on app.state; mount realtime_router and search_router; add /api/v1/search to _NO_STORE_PREFIXES
 │   │   ├── core/
 │   │   │   └── rate_limit.py            # Add WS_TICKET_USER_RULE, SIDEBAR_SEARCH_USER_RULE, CONVERSATION_READ_USER_RULE
 │   │   └── modules/
@@ -207,8 +207,8 @@ RealTimeChat/
 │   └── tests/
 │       ├── unit/                        # Ticket store, broker expiry/revocation, cursor codec, preview truncation, v:1 seam schemas
 │       └── integration/
-│           ├── test_conversations.py    # Update L100 strict dict check for additive has_more/next_cursor
-│           ├── test_realtime_ws.py      # Ticket auth, Origin CSWSH, logout/reset close 4401, multi-tab message_created & read_state_updated
+│           ├── test_conversations.py    # Update L100 (additive has_more/next_cursor) and L265 / L488-L492 ordering assertions for effective_activity_at DESC, id ASC
+│           ├── test_realtime_ws.py      # Ticket auth, Origin CSWSH, logout/reset close 4401, multi-tab message_created & read_state_updated (loop-isolated Starlette TestClient.websocket_connect or loopback uvicorn fixture)
 │           └── test_sidebar_search_and_read.py # Activity sort, tie-break, pagination, filters, combined search dedup, read cursor clamping, rate limits
 └── frontend/
     └── src/
@@ -217,20 +217,23 @@ RealTimeChat/
         │   ├── App.tsx                  # Disconnect WS cleanly on sign-out
         │   └── router.tsx               # Mount RealtimeProvider inside AuthGuard; pass paginated conversations + filter state
         └── features/
+            ├── accounts/
+            │   └── api.ts               # Update useUpdateDisplayName to invalidate combined search query key (alongside conversations)
             ├── realtime/                # New frontend slice (mirrors backend)
             │   ├── types.ts             # v:1 event union (active + seam payloads)
             │   ├── event-handlers.ts    # Pure cache-update & seam reducers (testable in Vitest)
             │   └── use-realtime-sync.ts # Ticket fetch, WS lifecycle, 30s ping, backoff reconnect, quiet refetch, 4401 refresh
             ├── conversations/
             │   ├── types.ts             # Additive summary/list fields, CombinedSearchResponse, MarkReadResponse, SidebarFilter
-            │   ├── api.ts               # useConversationsInfiniteQuery(filter), useCombinedSearch, useMarkConversationRead
+            │   ├── api.ts               # useConversationsInfiniteQuery(filter), useOpenDm (activity-sorted InfiniteData upsert), useCombinedSearch, useMarkConversationRead
             │   └── components/
-            │       ├── CombinedSidebarSearch.tsx # Replaces DirectorySearch (dedup sections, Escape override, clear button)
+            │       ├── CombinedSidebarSearch.tsx # Replaces and deletes DirectorySearch.tsx (dedup sections, Escape override, clear button)
             │       └── SidebarFilterTabs.tsx     # All / Direct messages / Groups / Unread (44px, aria-pressed)
             ├── messaging/
+            │   ├── api.ts               # Update useSendMessage cache update for InfiniteData<ConversationListResponse> across cached filters
             │   ├── date-format.ts       # Add formatSidebarActivityTime reusing existing h23 formatters
             │   └── components/
-            │       ├── MessageFeed.tsx  # Unread divider, >50 cursor, IntersectionObserver, gentle scroll, Jump to latest
+            │       ├── MessageFeed.tsx  # Unread divider, >50 cursor, IntersectionObserver, gentle scroll, Jump to latest (derives new bottom arrivals directly from items growth / prevLastItemIdRef)
             │       ├── UnreadDivider.tsx # Centered "Unread messages" separator
             │       └── JumpToLatestButton.tsx # Sticky floating button w/ waiting count badge
             └── shell/
@@ -243,7 +246,7 @@ RealTimeChat/
         ├── unit/                        # Event handlers & seam reducers, CombinedSidebarSearch (Escape), SidebarFilterTabs, UnreadDivider, JumpToLatest, >50 cursor
         └── e2e/
             ├── direct-messages-and-text-core.spec.ts # Update "Search users" selectors per contracts/ui-routes.md §5
-            ├── responsive-app-shell.spec.ts          # Update "Search users" selectors per contracts/ui-routes.md §5
+            ├── responsive-app-shell.spec.ts          # Update assertNoProhibitedControls (L190-L199) for FR-013 quick filters per contracts/ui-routes.md §5
             └── realtime-sidebar-and-navigation.spec.ts # V-01..V-10 end-to-end journeys
 ```
 

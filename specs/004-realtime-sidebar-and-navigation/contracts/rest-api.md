@@ -74,7 +74,7 @@ The WebSocket protocol is specified separately in [websocket-protocol.md](websoc
 - **Error Responses**:
   - `401 session_invalid`
   - `422 validation_error` (invalid `filter`, `limit`, or malformed `cursor`)
-- **Backward Compatibility Note**: Preserves every `003` field inside each `items[i]`. Adds `has_more` and `next_cursor` on the top-level object (`backend/tests/integration/test_conversations.py` line 100 strict equality `== {"items": []}` must be updated to assert `items == []`, `has_more is False`, `next_cursor is None`).
+- **Backward Compatibility Note**: Preserves every `003` field inside each `items[i]`. Adds `has_more` and `next_cursor` on the top-level object (`backend/tests/integration/test_conversations.py` line 100 strict equality `== {"items": []}` must be updated to assert `items == []`, `has_more is False`, `next_cursor is None`). Because ordering switches from alphabetical (`lower(display_name) ASC`) to `effective_activity_at DESC, id ASC` (`INV-3`, `R-06`), existing ordering assertions in `test_conversations.py` at line 265 (`test_list_dms_deterministic_order_and_live_display_name_edit`) and lines 488–492 (`test_list_conversations_enforces_limit_cap_and_deterministic_order`) must also be updated to match activity-descending order.
 
 ---
 
@@ -104,8 +104,8 @@ The WebSocket protocol is specified separately in [websocket-protocol.md](websoc
   ```
   - `last_read_seq`: optional integer `>= 0` and `<= 9223372036854775807` (nullable). When omitted or `null`, defaults to the conversation's current maximum `seq`. When greater than the conversation's current maximum `seq`, clamped authoritatively to current max `seq`.
 - **Side Effects**:
-  - If the conversation has `0` messages: no-op returning `last_read_seq: null, unread_count: 0, last_read_at: null`.
-  - Otherwise executes monotonic update `GREATEST(COALESCE(last_read_seq, 0), effective_seq)` and updates `last_read_at = now_utc` strictly when advancing.
+  - If the conversation has `0` messages, or if `effective_seq == 0` (no messages read yet, since PostgreSQL `Identity` `seq` starts at `1`): no-op returning current state without updating `last_read_at` or emitting `read_state_updated` (`last_read_seq: null, unread_count: 0, last_read_at: null` when `0` messages exist).
+  - Otherwise executes monotonic update `GREATEST(COALESCE(last_read_seq, 0), effective_seq)` and updates `last_read_at = now_utc` strictly when `COALESCE(last_read_seq, 0) < effective_seq`.
   - Commits DB transaction, then (if `last_read_seq` strictly advanced) publishes `read_state_updated` to **all** active sessions/tabs of `current_user.id` via `RealtimeBroker.publish_to_user`.
 - **Response `200 OK`**:
   ```json

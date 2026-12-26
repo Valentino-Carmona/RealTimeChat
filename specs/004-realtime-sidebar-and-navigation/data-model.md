@@ -25,7 +25,7 @@ Adds the single chronological read cursor per `(conversation_id, user_id)` pair 
 
 **State invariants**:
 - `last_read_seq` is **monotonically non-decreasing**: updates execute `GREATEST(COALESCE(last_read_seq, 0), :effective_seq)` where `:effective_seq` is clamped server-side to `<= MAX(messages.seq)` for that conversation.
-- `last_read_at` updates to `now_utc` strictly when `COALESCE(last_read_seq, -1) < :effective_seq`.
+- `last_read_at` updates to `now_utc` strictly when `COALESCE(last_read_seq, 0) < :effective_seq` (with `effective_seq == 0` treated as a no-op since PostgreSQL `Identity` `seq` starts at `1`).
 - Conversations with zero messages (`MAX(seq)` is `NULL`) leave both columns `NULL` (no-op).
 
 ### 1.2 New Indexes
@@ -93,10 +93,12 @@ Input normalized via existing `normalize_directory_query(raw_query)` (`003` `INV
 SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conversation_id = :cid;
 
 -- Step 2: if max_seq > 0, compute effective_seq = max_seq (if omitted) or LEAST(requested_seq, max_seq).
+-- If effective_seq == 0 (no messages read yet, since Identity seq starts at 1), treat as a no-op
+-- returning current state without updating last_read_at or emitting read_state_updated.
 UPDATE conversation_members
 SET last_read_seq = GREATEST(COALESCE(last_read_seq, 0), :effective_seq),
     last_read_at = CASE
-        WHEN COALESCE(last_read_seq, -1) < :effective_seq THEN :now_utc
+        WHEN COALESCE(last_read_seq, 0) < :effective_seq THEN :now_utc
         ELSE last_read_at
     END
 WHERE conversation_id = :cid

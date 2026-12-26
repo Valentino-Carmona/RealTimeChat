@@ -141,8 +141,9 @@ Published immediately after `POST /api/v1/conversations/{id}/messages` commits t
 - Deduplicate `message.id` inside `["messages", conversation.id]` cache before appending (handles REST `onSuccess` + WS `message_created` racing on the sender's tab seamlessly).
 - Upsert and re-sort `conversation` to the top of `["conversations", "all"]`, `["conversations", "dm"]` (or `"groups"`), and insert/remove in `["conversations", "unread"]` strictly by `conversation.unread_count > 0`.
 - For `last_message_preview`, client prepends `"You: "` when `conversation.type === "dm"` and `conversation.last_message_sender_id === currentUser.id`.
-- If the conversation is open in this tab and `distanceFromBottom <= 120` (even when `document.hidden === true`) and `!hasUnloadedUnreadAbove`: auto-scroll gently and immediately call `POST /api/v1/conversations/{id}/read` with `{ last_read_seq: message.seq }`.
-- If the conversation is open and scrolled upward (`distanceFromBottom > 120`): keep `scrollTop` strictly unchanged, increment `pendingNewCount` on `"Jump to latest"`, and do **not** call `POST .../read`.
+- If the conversation is open in this tab, `MessageFeed` derives new bottom arrivals directly from `items` growth (reusing its existing `prevLastItemIdRef` pattern with zero extra event-bus coupling, so WS delivery and quiet reconnect refetches behave identically):
+  - When `distanceFromBottom <= 120` (even when `document.hidden === true`) and `!hasUnloadedUnreadAbove`: auto-scroll gently and immediately call `POST /api/v1/conversations/{id}/read` with `{ last_read_seq: message.seq }`.
+  - When scrolled upward (`distanceFromBottom > 120`): keep `scrollTop` strictly unchanged, increment `pendingNewCount` on `"Jump to latest"`, and do **not** call `POST .../read`.
 
 ### 5.4 `read_state_updated` (Multi-Tab Sync for Viewer)
 
