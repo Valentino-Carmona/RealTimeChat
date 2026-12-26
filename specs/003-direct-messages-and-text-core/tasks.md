@@ -17,6 +17,7 @@
 ---
 
 ## Phase 1: Setup (Tokens, Backward-Compatible Seam Types & Shared Constants)
+**GitHub Issue**: [#33](https://github.com/Valentino-Carmona/RealTimeChat/issues/33)
 
 **Purpose**: Prepare semantic WCAG 2.2 AA CSS tokens, backward-compatible `002` conversation summary types, rate-limiting rules, and sensitive log key redaction with zero new dependencies.
 
@@ -29,6 +30,7 @@
 ---
 
 ## Phase 2: Foundational (No-Store Headers, ORM Models, Migration `0003` & Test Cleanup)
+**GitHub Issue**: [#34](https://github.com/Valentino-Carmona/RealTimeChat/issues/34)
 
 **Purpose**: Core security headers, PostgreSQL tables, Alembic migration `0003`, and integration test truncation cleanup that BLOCK all User Stories.
 
@@ -51,6 +53,7 @@
 ---
 
 ## Phase 3: User Story 1 (`US-10`) — Search the open user directory (Priority: P1) 🎯 MVP
+**GitHub Issue**: [#35](https://github.com/Valentino-Carmona/RealTimeChat/issues/35)
 
 **Goal**: Allow signed-in users to search any registered user by display name or unique username (case-insensitive partial match, optional leading `@`, literal escaping, self-exclusion, deterministic cap `20`, rate limit `30/60s`, friendly empty state) with zero friend requests.
 
@@ -77,6 +80,7 @@
 ---
 
 ## Phase 4: User Story 2 (`US-11`) — Start or reopen a one-on-one direct message (Priority: P1)
+**GitHub Issue**: [#36](https://github.com/Valentino-Carmona/RealTimeChat/issues/36)
 
 **Goal**: Deliver unique, idempotent 1-on-1 DMs (`dm_user_low_id < dm_user_high_id`), zero self-chat across all entry paths, neutral `404 conversation_unavailable` isolation, per-member `opened_at` pre-first-message sidebar visibility, real sidebar DM list inside `002`'s `ConversationDataProvider` seam, direct-link resolution, and `A-006` empty-state copy.
 
@@ -107,6 +111,7 @@
 ---
 
 ## Phase 5: User Story 3 (`US-28`) — Compose and send plain-text messages (Priority: P1)
+**GitHub Issue**: [#37](https://github.com/Valentino-Carmona/RealTimeChat/issues/37)
 
 **Goal**: Compose and send durable plain-text messages (1–2,000 Unicode code points, emojis, internal newlines, literal formatting symbols, safe `http://`/`https://` links without previews, `Enter`/`Shift+Enter`/`Send`, counter/warnings at `1,800`/`1,950`/`2,000`, oversized paste truncation, session-only in-memory drafts, keyset pagination `50` default, and `20/10s` rate limiting preserving drafts).
 
@@ -147,6 +152,7 @@
 ---
 
 ## Phase 6: User Story 4 (`US-29`) — View messages in pure WhatsApp visual anatomy (Priority: P2)
+**GitHub Issue**: [#38](https://github.com/Valentino-Carmona/RealTimeChat/issues/38)
 
 **Goal**: Render conversations chronologically top-to-bottom with local calendar day separators (`"Today"`, `"Yesterday"`, `"21 December 2026"`), 24-hour `hourCycle: "h23"` time on every bubble with hover/focus tooltip & touch/keyboard detail popover, own right / other left alignment, sender name omitted in DMs and own bubbles, reusable group sender-label & centered system-notice seam (`contracts/feed-integration-seam.md`), initial scroll-to-bottom, and `"Load older messages"` pagination with stable reading position.
 
@@ -176,6 +182,7 @@
 ---
 
 ## Phase 7: User Story 5 (`US-30`) — Enforce strict text-only boundaries on disallowed media (Priority: P2)
+**GitHub Issue**: [#39](https://github.com/Valentino-Carmona/RealTimeChat/issues/39)
 
 **Goal**: Cleanly reject pasted, dragged, dropped, multi-file, and mixed text+media payloads (leaving existing draft untouched on mixed paste, preventing browser navigation on drop) with polite notice `"Only text messages are supported."`, and ensure zero prohibited or out-of-scope controls exist anywhere.
 
@@ -196,6 +203,7 @@
 ---
 
 ## Phase 8: Polish, E2E Journeys & Cross-Cutting Validation
+**GitHub Issue**: [#40](https://github.com/Valentino-Carmona/RealTimeChat/issues/40)
 
 **Purpose**: Reconcile documented `002` E2E test deltas, run the complete `V-01`–`V-09` Playwright E2E suite against real PostgreSQL, and pass every backend and frontend CI gate.
 
