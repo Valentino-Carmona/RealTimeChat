@@ -181,4 +181,77 @@ describe("MessageComposer", () => {
     expect(textarea).toHaveValue("Still composing");
     expect(onSend).not.toHaveBeenCalled();
   });
+
+  it("rejects image-only paste cleanly without modifying draft and invokes onMediaRejected", () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const onMediaRejected = vi.fn();
+    render(
+      <MessageComposer
+        conversationId="dm-img-paste"
+        onSend={onSend}
+        onMediaRejected={onMediaRejected}
+      />,
+    );
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(textarea, { target: { value: "Existing draft" } });
+
+    const imageFile = new File(["binary"], "photo.png", { type: "image/png" });
+    const notPrevented = fireEvent.paste(textarea, {
+      clipboardData: {
+        files: [imageFile],
+        items: [{ kind: "file", type: "image/png" }],
+        getData: () => "",
+      },
+    });
+
+    expect(notPrevented).toBe(false);
+    expect(textarea).toHaveValue("Existing draft");
+    expect(onMediaRejected).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("rejects mixed text and media paste atomically without modifying an existing draft", () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    const onMediaRejected = vi.fn();
+    render(
+      <MessageComposer
+        conversationId="dm-mixed-paste"
+        onSend={onSend}
+        onMediaRejected={onMediaRejected}
+      />,
+    );
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(textarea, { target: { value: "Keep me intact" } });
+
+    const notPrevented = fireEvent.paste(textarea, {
+      clipboardData: {
+        files: [],
+        items: [
+          { kind: "string", type: "text/plain" },
+          { kind: "file", type: "image/jpeg" },
+        ],
+        getData: (type: string) => (type === "text/plain" ? "Added text" : ""),
+      },
+    });
+
+    expect(notPrevented).toBe(false);
+    expect(textarea).toHaveValue("Keep me intact");
+    expect(onMediaRejected).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("exposes zero prohibited media or out-of-scope controls inside MessageComposer", () => {
+    const { container } = render(
+      <MessageComposer conversationId="dm-controls" onSend={vi.fn().mockResolvedValue(undefined)} />,
+    );
+
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: /attach|upload|image|photo|file|voice|record|audio|sticker|gif|call|video|reaction|emoji|pin|disappear|reply|thread|bold|italic|format/i,
+      }),
+    ).not.toBeInTheDocument();
+  });
 });
