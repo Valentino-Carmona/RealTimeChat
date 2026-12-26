@@ -28,6 +28,7 @@ export interface AppShellProps {
   onSignOut?: () => void;
   isSigningOut?: boolean;
   isConversationsLoading?: boolean;
+  enableDetailLookup?: boolean;
 }
 
 function isTextInputTarget(target: EventTarget | null): boolean {
@@ -67,6 +68,7 @@ export function AppShell({
   onSignOut,
   isSigningOut = false,
   isConversationsLoading = false,
+  enableDetailLookup = false,
 }: AppShellProps) {
   const user = useAuthStore((state) => state.user);
   const logout = useLogout();
@@ -95,6 +97,7 @@ export function AppShell({
     : null;
 
   const shouldLookupDetail =
+    enableDetailLookup &&
     Boolean(user) &&
     Boolean(conversationId) &&
     listConversation === null &&
@@ -232,10 +235,8 @@ export function AppShell({
       return;
     }
 
-    navigate("/", {
-      replace: true,
-      state: { unavailableConversation: true } satisfies ShellLocationState,
-    });
+    setShowUnavailableNotice(true);
+    navigate("/", { replace: true, state: null });
   }, [
     activeConversation,
     conversationId,

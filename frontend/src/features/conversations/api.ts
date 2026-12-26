@@ -93,7 +93,6 @@ export function useOpenDm() {
           items: sortConversationItems([...filtered, data.conversation]),
         };
       });
-      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
     },
   });
 }
