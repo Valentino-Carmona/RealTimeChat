@@ -113,6 +113,47 @@ async def test_production_disables_docs_redoc_and_openapi_json() -> None:
         await engine.dispose()
 
 
+async def test_request_input_length_and_body_size_limits() -> None:
+    import httpx
+    from pydantic import ValidationError
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+    from app.main import MAX_REQUEST_BODY_BYTES, create_app
+    from app.modules.accounts.api.schemas import LoginRequest
+    from app.modules.messaging.api.schemas import (
+        MAX_MESSAGE_BODY_RAW_LENGTH,
+        SendMessageRequest,
+    )
+
+    with pytest.raises(ValidationError):
+        SendMessageRequest(body="a" * (MAX_MESSAGE_BODY_RAW_LENGTH + 1))
+
+    with pytest.raises(ValidationError):
+        LoginRequest(identifier="alice@example.com", password="x" * 129)
+
+    assert SendMessageRequest(body="a" * MAX_MESSAGE_BODY_RAW_LENGTH).body
+    assert LoginRequest(identifier="alice@example.com", password="x" * 128).password
+
+    prod_settings = Settings(_env_file=None, **_valid_prod_env())
+    test_app = create_app(prod_settings)
+    engine: AsyncEngine = test_app.state.db_engine
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=test_app),
+            base_url="http://testserver",
+        ) as client:
+            oversized = b'{"identifier":"a","password":"' + b"x" * (MAX_REQUEST_BODY_BYTES + 10)
+            resp = await client.post(
+                "/api/v1/auth/login",
+                content=oversized,
+                headers={"Content-Type": "application/json"},
+            )
+            assert resp.status_code == 413
+            assert resp.json()["error"]["code"] == "payload_too_large"
+    finally:
+        await engine.dispose()
+
+
 def test_json_formatter_redacts_sensitive_fields_and_tokens() -> None:
     stream = StringIO()
     handler = logging.StreamHandler(stream)

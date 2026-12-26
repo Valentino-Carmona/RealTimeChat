@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings, get_settings
 from app.core.database import build_async_engine, build_session_factory
-from app.core.errors import register_exception_handlers
+from app.core.errors import build_error_payload, register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.rate_limit import InMemoryRateLimiter, RateLimiter
 from app.modules.accounts.api.router import accounts_router
@@ -33,6 +33,7 @@ _NO_STORE_PREFIXES = (
     "/api/v1/users/search",
     "/api/v1/conversations",
 )
+MAX_REQUEST_BODY_BYTES = 64 * 1024
 
 
 def _build_email_sender(settings: Settings) -> EmailSender:
@@ -93,6 +94,26 @@ def create_app(
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
+        if not request.url.path.startswith("/api/v1/__test__/"):
+            raw_content_length = request.headers.get("content-length")
+            if raw_content_length is not None:
+                try:
+                    if int(raw_content_length) > MAX_REQUEST_BODY_BYTES:
+                        return JSONResponse(
+                            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                            content=build_error_payload(
+                                code="payload_too_large",
+                                message="Request body is too large.",
+                            ),
+                        )
+                except ValueError:
+                    return JSONResponse(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        content=build_error_payload(
+                            code="invalid_request",
+                            message="Invalid Content-Length header.",
+                        ),
+                    )
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
