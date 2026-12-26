@@ -10,17 +10,13 @@ const SPANISH_COPY_PATTERN =
 
 const UNAVAILABLE_NOTICE_TEXT = "That conversation is not available.";
 
-const SAMPLE_CONVERSATIONS = [
-  { id: "a", title: "Conversation Alpha" },
-  { id: "b", title: "Conversation Beta" },
-] as const;
+const LONG_PARTNER_DISPLAY_NAME = `${"L".repeat(49)}👋`;
 
-const LONG_CONVERSATION_TITLE =
-  "SupercalifragilisticexpialidociousConversationTitleWithoutSpacesForTruncationCheck👋";
-
-interface ConversationFixture {
+interface ConversationPartnerFixture {
   readonly id: string;
-  readonly title: string;
+  readonly displayName: string;
+  readonly username: string;
+  readonly email: string;
 }
 
 interface AuthSessionResponse {
@@ -34,6 +30,21 @@ interface AuthSessionResponse {
     username: string;
     email: string;
   };
+}
+
+interface OpenDmApiResponse {
+  conversation: {
+    id: string;
+    type: "dm";
+    partner: {
+      id: string;
+      display_name: string;
+      username: string;
+    };
+    created_at: string;
+    last_message_at: string | null;
+  };
+  created: boolean;
 }
 
 let counter = 0;
@@ -63,27 +74,91 @@ async function registerViaApi(
   return (await response.json()) as AuthSessionResponse;
 }
 
-async function seedConversationsOnInit(
-  page: Page,
-  conversations: readonly ConversationFixture[],
-): Promise<void> {
-  await page.addInitScript((items: readonly ConversationFixture[]) => {
-    (
-      window as Window & { __RTC_SHELL_TEST_CONVERSATIONS__?: unknown }
-    ).__RTC_SHELL_TEST_CONVERSATIONS__ = items;
-  }, conversations);
+async function createDmViaApi(
+  request: APIRequestContext,
+  accessToken: string,
+  recipientId: string,
+): Promise<OpenDmApiResponse> {
+  const response = await request.post(`${API_BASE_URL}/api/v1/conversations/dm`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    data: { recipient_id: recipientId },
+  });
+  expect([200, 201]).toContain(response.status());
+  return (await response.json()) as OpenDmApiResponse;
 }
 
-async function updateConversationsLive(
-  page: Page,
-  conversations: readonly ConversationFixture[],
+async function seedMessagesViaApi(
+  request: APIRequestContext,
+  conversationId: string,
+  messages: ReadonlyArray<{ sender_id: string; body: string; created_at: string }>,
 ): Promise<void> {
-  await page.evaluate((items: readonly ConversationFixture[]) => {
-    (
-      window as Window & { __RTC_SHELL_TEST_CONVERSATIONS__?: unknown }
-    ).__RTC_SHELL_TEST_CONVERSATIONS__ = items;
-    window.dispatchEvent(new CustomEvent("rtc:test-conversations-change"));
-  }, conversations);
+  const response = await request.post(`${API_BASE_URL}/api/v1/__test__/seed-messages`, {
+    data: { conversation_id: conversationId, messages },
+  });
+  expect(response.status()).toBe(201);
+}
+
+async function createPartnerDmFixture(
+  request: APIRequestContext,
+  owner: AuthSessionResponse,
+  options?: {
+    readonly partnerADisplayName?: string;
+    readonly partnerBDisplayName?: string;
+    readonly seedInitialMessages?: boolean;
+  },
+): Promise<{
+  readonly dmAId: string;
+  readonly dmBId: string;
+  readonly partnerA: ConversationPartnerFixture;
+  readonly partnerB: ConversationPartnerFixture;
+}> {
+  const idA = uniqueSuffix();
+  const idB = uniqueSuffix();
+  const partnerADisplayName = options?.partnerADisplayName ?? "Conversation Alpha";
+  const partnerBDisplayName = options?.partnerBDisplayName ?? "Conversation Beta";
+
+  const authA = await registerViaApi(request, {
+    displayName: partnerADisplayName,
+    username: `Alpha_${idA}`,
+    email: `alpha_${idA}@example.com`,
+    password: "Str0ng!Pass1",
+  });
+  const authB = await registerViaApi(request, {
+    displayName: partnerBDisplayName,
+    username: `Beta_${idB}`,
+    email: `beta_${idB}@example.com`,
+    password: "Str0ng!Pass1",
+  });
+
+  const dmA = await createDmViaApi(request, owner.access_token, authA.user.id);
+  const dmB = await createDmViaApi(request, owner.access_token, authB.user.id);
+
+  if (options?.seedInitialMessages) {
+    const now = new Date().toISOString();
+    await seedMessagesViaApi(request, dmA.conversation.id, [
+      { sender_id: authA.user.id, body: "Hello from Alpha", created_at: now },
+    ]);
+    await seedMessagesViaApi(request, dmB.conversation.id, [
+      { sender_id: authB.user.id, body: "Hello from Beta", created_at: now },
+    ]);
+  }
+
+  return {
+    dmAId: dmA.conversation.id,
+    dmBId: dmB.conversation.id,
+    partnerA: {
+      id: authA.user.id,
+      displayName: partnerADisplayName,
+      username: authA.user.username,
+      email: authA.user.email,
+    },
+    partnerB: {
+      id: authB.user.id,
+      displayName: partnerBDisplayName,
+      username: authB.user.username,
+      email: authB.user.email,
+    },
+  };
 }
 
 async function signInViaUi(page: Page, identifier: string, password: string): Promise<void> {
@@ -106,8 +181,10 @@ async function assertNoHorizontalOverflow(page: Page, contextLabel: string): Pro
 }
 
 async function assertNoProhibitedControls(page: Page, contextLabel: string): Promise<void> {
-  // Zero inputs inside the Sprint 1 shell (INV-5).
-  await expect(page.locator("input, textarea, select"), `Unexpected inputs in ${contextLabel}`).toHaveCount(0);
+  // Only directory search (<input type="search">) and active-DM composer (<textarea>) are allowed.
+  await expect(page.locator('input[type="file"], select'), `Unexpected file/select inputs in ${contextLabel}`).toHaveCount(0);
+  const nonSearchInputs = page.locator('input:not([type="search"])');
+  await expect(nonSearchInputs, `Unexpected non-search inputs in ${contextLabel}`).toHaveCount(0);
 
   // Zero fake filter chips, new group button, or duplicate settings shortcuts inside empty states.
   for (const label of ["All", "Direct messages", "Groups", "Unread", "New group", "Manage display name"]) {
@@ -293,8 +370,8 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     await expect(aside.locator("h2", { hasText: "No conversations yet" })).toBeVisible();
     await expect(aside.locator("p", { hasText: /search the directory/i })).toHaveCount(0);
     await expect(main.locator("h1", { hasText: "Start a conversation" })).toBeVisible();
-    await expect(main.getByText(/search the directory/i)).toBeVisible();
-    await expect(main.getByText(/create a new group/i)).toBeVisible();
+    await expect(main.getByText(/search for a person by name or @username/i)).toBeVisible();
+    await expect(main.getByText(/create a new group/i)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Back" })).toHaveCount(0);
     await expect(page.locator('nav[aria-label="Conversation list"]')).toHaveCount(0);
     await assertNoProhibitedControls(page, "desktop zero-chat");
@@ -308,8 +385,8 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
       await expect(page.locator('aside[aria-label="Conversations"]')).toHaveCount(0);
       await expect(page.locator('main[aria-label="Conversations"]')).toBeVisible();
       await expect(page.locator("h1", { hasText: "No conversations yet" })).toBeVisible();
-      await expect(page.getByText(/search the directory/i)).toBeVisible();
-      await expect(page.getByText(/create a new group/i)).toBeVisible();
+      await expect(page.getByText(/search for a person above/i)).toBeVisible();
+      await expect(page.getByText(/create a new group/i)).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Back" })).toHaveCount(0);
       await assertNoProhibitedControls(page, `mobile ${viewport.width}x${viewport.height} zero-chat`);
       await assertNoHorizontalOverflow(page, `mobile ${viewport.width}x${viewport.height} zero-chat`);
@@ -326,14 +403,14 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     const email = `desk_${id}@example.com`;
     const password = "Str0ng!Pass1";
 
-    await registerViaApi(request, {
+    const owner = await registerViaApi(request, {
       displayName: "Desktop User",
       username,
       email,
       password,
     });
+    const { dmAId, dmBId } = await createPartnerDmFixture(request, owner);
 
-    await seedConversationsOnInit(page, SAMPLE_CONVERSATIONS);
     await page.setViewportSize({ width: 1280, height: 720 });
     await signInViaUi(page, username, password);
 
@@ -352,11 +429,11 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     const historyBeforeSelect = await page.evaluate(() => window.history.length);
 
     // Select Conversation A.
-    const btnA = page.locator('button[data-conversation-id="a"]');
-    const btnB = page.locator('button[data-conversation-id="b"]');
+    const btnA = page.locator(`button[data-conversation-id="${dmAId}"]`);
+    const btnB = page.locator(`button[data-conversation-id="${dmBId}"]`);
     await btnA.click();
 
-    await expect(page).toHaveURL(/\/conversations\/a$/);
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
     await expect(aside).toBeVisible();
     await expect(main.locator("h1", { hasText: "Conversation Alpha" })).toBeVisible();
     await expect(btnA).toHaveAttribute("aria-current", "page");
@@ -375,7 +452,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
 
     // Switch A -> B replaces history entry (no chat-to-chat stack).
     await btnB.click();
-    await expect(page).toHaveURL(/\/conversations\/b$/);
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmBId}$`));
     await expect(main.locator("h1", { hasText: "Conversation Beta" })).toBeVisible();
     await expect(btnB).toHaveAttribute("aria-current", "page");
     await expect(btnA).not.toHaveAttribute("aria-current");
@@ -383,7 +460,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
 
     // Re-selecting already-active B is idempotent.
     await btnB.click();
-    await expect(page).toHaveURL(/\/conversations\/b$/);
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmBId}$`));
     await expect(main.locator("h1", { hasText: "Conversation Beta" })).toBeVisible();
     expect(await page.evaluate(() => window.history.length)).toBe(historyAfterSelectA);
 
@@ -394,7 +471,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
 
     // Open A again and press Escape outside text inputs to deselect cleanly.
     await btnA.click();
-    await expect(page).toHaveURL(/\/conversations\/a$/);
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
     await expect(main.locator("h1", { hasText: "Conversation Alpha" })).toBeVisible();
     await expect(btnA).toHaveAttribute("aria-current", "page");
     await page.keyboard.press("Escape");
@@ -412,14 +489,13 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     const email = `mob_${id}@example.com`;
     const password = "Str0ng!Pass1";
 
-    await registerViaApi(request, {
+    const owner = await registerViaApi(request, {
       displayName: "Mobile User",
       username,
       email,
       password,
     });
-
-    await seedConversationsOnInit(page, SAMPLE_CONVERSATIONS);
+    const { dmAId, dmBId } = await createPartnerDmFixture(request, owner);
 
     for (const viewport of [
       { width: 390, height: 844 },
@@ -439,10 +515,10 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
       await assertNoHorizontalOverflow(page, `mobile ${viewport.width}x${viewport.height} list`);
 
       // Open Conversation A.
-      const btnA = page.locator('button[data-conversation-id="a"]');
+      const btnA = page.locator(`button[data-conversation-id="${dmAId}"]`);
       await btnA.click();
 
-      await expect(page).toHaveURL(/\/conversations\/a$/);
+      await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
       await expect(page.locator('main[aria-label="Conversations"]')).toHaveCount(0);
       const activeMain = page.locator('main[aria-label="Active conversation"]');
       await expect(activeMain).toBeVisible();
@@ -474,21 +550,20 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
       await backButton.click();
       await expect(page).toHaveURL(/\/$/);
       await expect(page.locator('main[aria-label="Conversations"]')).toBeVisible();
-      await expect(page.locator('button[data-conversation-id="a"]')).toBeFocused();
+      await expect(page.locator(`button[data-conversation-id="${dmAId}"]`)).toBeFocused();
 
       // Reopen A and verify browser Back returns to / in one step.
-      await page.locator('button[data-conversation-id="a"]').click();
-      await expect(page).toHaveURL(/\/conversations\/a$/);
+      await page.locator(`button[data-conversation-id="${dmAId}"]`).click();
+      await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
       await page.goBack();
       await expect(page).toHaveURL(/\/$/);
       await expect(page.locator('main[aria-label="Conversations"]')).toBeVisible();
     }
 
-    // Cold direct-link entry to /conversations/b returns to / via on-screen Back without exiting.
+    // Cold direct-link entry to /conversations/:dmBId returns to / via on-screen Back without exiting.
     const coldTab = await page.context().newPage();
-    await seedConversationsOnInit(coldTab, SAMPLE_CONVERSATIONS);
     await coldTab.setViewportSize({ width: 390, height: 844 });
-    await coldTab.goto("/conversations/b");
+    await coldTab.goto(`/conversations/${dmBId}`);
 
     const coldMain = coldTab.locator('main[aria-label="Active conversation"]');
     await expect(coldMain.locator("h1", { hasText: "Conversation Beta" })).toBeVisible();
@@ -508,14 +583,14 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     const email = `resize_${id}@example.com`;
     const password = "Str0ng!Pass1";
 
-    await registerViaApi(request, {
+    const owner = await registerViaApi(request, {
       displayName: "Resize User",
       username,
       email,
       password,
     });
+    const { dmAId } = await createPartnerDmFixture(request, owner);
 
-    await seedConversationsOnInit(page, SAMPLE_CONVERSATIONS);
     await page.setViewportSize({ width: 1280, height: 720 });
     await signInViaUi(page, username, password);
 
@@ -534,12 +609,12 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     await assertNoHorizontalOverflow(page, "resize unselected desktop");
 
     // Active conversation preserved desktop -> mobile -> desktop.
-    await page.locator('button[data-conversation-id="a"]').click();
-    await expect(page).toHaveURL(/\/conversations\/a$/);
+    await page.locator(`button[data-conversation-id="${dmAId}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
     await expect(page.locator("h1", { hasText: "Conversation Alpha" })).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page).toHaveURL(/\/conversations\/a$/);
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
     await expect(page.locator('main[aria-label="Conversations"]')).toHaveCount(0);
     await expect(page.locator('main[aria-label="Active conversation"]')).toBeVisible();
     await expect(page.getByRole("button", { name: "Back" })).toBeVisible();
@@ -547,7 +622,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     await assertNoHorizontalOverflow(page, "resize active mobile");
 
     await page.setViewportSize({ width: 1280, height: 720 });
-    await expect(page).toHaveURL(/\/conversations\/a$/);
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
     await expect(page.locator('aside[aria-label="Conversations"]')).toBeVisible();
     await expect(page.locator('main[aria-label="Active conversation"]')).toBeVisible();
     await expect(page.getByRole("button", { name: "Back" })).toHaveCount(0);
@@ -563,14 +638,14 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     const email = `unavail_${id}@example.com`;
     const password = "Str0ng!Pass1";
 
-    await registerViaApi(request, {
+    const owner = await registerViaApi(request, {
       displayName: "Notice User",
       username,
       email,
       password,
     });
+    const { dmAId, dmBId } = await createPartnerDmFixture(request, owner);
 
-    await seedConversationsOnInit(page, SAMPLE_CONVERSATIONS);
     await page.setViewportSize({ width: 1280, height: 720 });
     await signInViaUi(page, username, password);
 
@@ -612,17 +687,45 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     await page.getByRole("button", { name: "Dismiss notice" }).click();
 
     // Removing the currently active conversation live redirects with notice.
-    await page.locator('button[data-conversation-id="a"]').click();
-    await expect(page).toHaveURL(/\/conversations\/a$/);
-    await updateConversationsLive(page, [{ id: "b", title: "Conversation Beta" }]);
+    await page.locator(`button[data-conversation-id="${dmAId}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
+
+    await page.route("**/api/v1/conversations", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      const body = (await response.json()) as { items: Array<{ id: string }> };
+      await route.fulfill({
+        response,
+        json: { items: body.items.filter((item) => item.id !== dmAId) },
+      });
+    });
+    await page.route(`**/api/v1/conversations/${dmAId}`, async (route) => {
+      await route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: {
+            code: "conversation_unavailable",
+            message: UNAVAILABLE_NOTICE_TEXT,
+            field_errors: {},
+          },
+        }),
+      });
+    });
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
     await expect(page).toHaveURL(/\/$/);
     await expect(noticeBanner).toBeVisible();
-    await expect(page.locator('button[data-conversation-id="a"]')).toHaveCount(0);
-    await expect(page.locator('button[data-conversation-id="b"]')).toBeVisible();
+    await expect(page.locator(`button[data-conversation-id="${dmAId}"]`)).toHaveCount(0);
+    await expect(page.locator(`button[data-conversation-id="${dmBId}"]`)).toBeVisible();
 
     // Selecting a valid conversation clears the notice immediately.
-    await page.locator('button[data-conversation-id="b"]').click();
-    await expect(page).toHaveURL(/\/conversations\/b$/);
+    await page.locator(`button[data-conversation-id="${dmBId}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmBId}$`));
     await expect(noticeBanner).toHaveCount(0);
   });
 
@@ -637,24 +740,25 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     const doubleSpaceName = "Alex  Rivera";
     const longEmojiName = `${"A".repeat(49)}👋`;
 
-    await registerViaApi(request, {
+    const owner = await registerViaApi(request, {
       displayName: doubleSpaceName,
       username,
       email,
       password,
     });
+    const { dmAId, dmBId } = await createPartnerDmFixture(request, owner, {
+      partnerADisplayName: LONG_PARTNER_DISPLAY_NAME,
+      partnerBDisplayName: "Conversation Beta",
+      seedInitialMessages: true,
+    });
 
     const context = await browser.newContext();
     const page = await context.newPage();
-    await seedConversationsOnInit(page, [
-      { id: "a", title: LONG_CONVERSATION_TITLE },
-      { id: "b", title: "Conversation Beta" },
-    ]);
 
     // Unauthenticated direct access exposes zero shell/chat data and redirects to /login.
-    await page.goto("/conversations/a");
+    await page.goto(`/conversations/${dmAId}`);
     await expect(page).toHaveURL(/\/login$/);
-    await expect(page.getByText(LONG_CONVERSATION_TITLE)).toHaveCount(0);
+    await expect(page.getByText(LONG_PARTNER_DISPLAY_NAME)).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Account settings" })).toHaveCount(0);
 
     await signInViaUi(page, username, password);
@@ -673,14 +777,14 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
       await route.continue();
     });
 
-    const gotoPromise = page.goto("/conversations/a", { waitUntil: "commit" });
+    const gotoPromise = page.goto(`/conversations/${dmAId}`, { waitUntil: "commit" });
     await expect(page.getByText("Checking your session...")).toBeVisible();
     await expect(page.getByRole("link", { name: "Account settings" })).toHaveCount(0);
-    await expect(page.getByText(LONG_CONVERSATION_TITLE)).toHaveCount(0);
+    await expect(page.getByText(LONG_PARTNER_DISPLAY_NAME)).toHaveCount(0);
     releaseRefresh!();
     await gotoPromise;
     await page.unroute("**/api/v1/auth/refresh");
-    await expect(page).toHaveURL(/\/conversations\/a$/);
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
 
     // Consecutive internal spaces preserved in header <p> and long title truncates cleanly at 320px.
     await page.setViewportSize({ width: 320, height: 640 });
@@ -693,8 +797,8 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
 
     // SettingsPage round trip from an open conversation always returns to / (unselected) with updated display name.
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.locator('button[data-conversation-id="a"]').click();
-    await expect(page).toHaveURL(/\/conversations\/a$/);
+    await page.locator(`button[data-conversation-id="${dmAId}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
     await page.getByRole("link", { name: "Account settings" }).click();
     await expect(page).toHaveURL(/\/settings$/);
 
@@ -714,25 +818,24 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
 
     // Sign out from header while a conversation is active clears state and blocks Back.
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.locator('button[data-conversation-id="b"]').click();
-    await expect(page).toHaveURL(/\/conversations\/b$/);
+    await page.locator(`button[data-conversation-id="${dmBId}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmBId}$`));
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.getByText("Conversation Beta")).toHaveCount(0);
 
     await page.goBack();
     await expect(page).toHaveURL(/\/login$/);
-    await page.goto("/conversations/b");
+    await page.goto(`/conversations/${dmBId}`);
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.getByText("Conversation Beta")).toHaveCount(0);
 
     // Multi-tab sign-out: signing out in Tab 2 immediately clears active conversation in Tab 1.
     await signInViaUi(page, username, password);
-    await page.locator('button[data-conversation-id="b"]').click();
-    await expect(page).toHaveURL(/\/conversations\/b$/);
+    await page.locator(`button[data-conversation-id="${dmBId}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmBId}$`));
 
     const siblingTab = await context.newPage();
-    await seedConversationsOnInit(siblingTab, SAMPLE_CONVERSATIONS);
     await siblingTab.goto("/");
     await expect(siblingTab.getByText(`@${username}`)).toBeVisible();
     await siblingTab.getByRole("button", { name: "Sign out" }).click();
@@ -752,7 +855,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     const email = `a11yshell_${id}@example.com`;
     const password = "Str0ng!Pass1";
 
-    await registerViaApi(request, {
+    const owner = await registerViaApi(request, {
       displayName: "Accessible User",
       username,
       email,
@@ -769,13 +872,13 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     await assertTouchTargetsAtLeast44px(page, "mobile zero-chat");
 
     // Populated desktop unselected, desktop active, and notice states.
-    await seedConversationsOnInit(page, SAMPLE_CONVERSATIONS);
+    const { dmAId } = await createPartnerDmFixture(request, owner, { seedInitialMessages: true });
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto("/");
     await assertShellA11yInvariants(page, "desktop unselected");
 
-    await page.locator('button[data-conversation-id="a"]').click();
-    await expect(page).toHaveURL(/\/conversations\/a$/);
+    await page.locator(`button[data-conversation-id="${dmAId}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
     await assertShellA11yInvariants(page, "desktop active");
 
     await page.goto("/conversations/missing-for-a11y");
@@ -788,8 +891,8 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     await assertShellA11yInvariants(page, "mobile list with notice");
     await assertTouchTargetsAtLeast44px(page, "mobile list with notice");
 
-    await page.locator('button[data-conversation-id="a"]').click();
-    await expect(page).toHaveURL(/\/conversations\/a$/);
+    await page.locator(`button[data-conversation-id="${dmAId}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
     await expect(page.locator('main[aria-label="Active conversation"] h1')).toBeFocused();
     await assertShellA11yInvariants(page, "mobile active", { focusKey: "Shift+Tab" });
     await assertTouchTargetsAtLeast44px(page, "mobile active");
