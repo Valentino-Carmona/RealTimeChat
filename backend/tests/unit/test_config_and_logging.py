@@ -92,6 +92,27 @@ def test_settings_parses_multiple_cors_origins() -> None:
     assert settings.cors_origins_list == ["https://a.example.com", "https://b.example.com"]
 
 
+async def test_production_disables_docs_redoc_and_openapi_json() -> None:
+    import httpx
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+    from app.main import create_app
+
+    prod_settings = Settings(_env_file=None, **_valid_prod_env())
+    prod_app = create_app(prod_settings)
+    engine: AsyncEngine = prod_app.state.db_engine
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=prod_app),
+            base_url="http://testserver",
+        ) as client:
+            for path in ("/docs", "/redoc", "/openapi.json"):
+                resp = await client.get(path)
+                assert resp.status_code == 404, f"{path} returned {resp.status_code}"
+    finally:
+        await engine.dispose()
+
+
 def test_json_formatter_redacts_sensitive_fields_and_tokens() -> None:
     stream = StringIO()
     handler = logging.StreamHandler(stream)

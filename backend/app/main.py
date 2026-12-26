@@ -70,11 +70,13 @@ def create_app(
 
     docs_url = None if resolved_settings.app_env == "production" else "/docs"
     redoc_url = None if resolved_settings.app_env == "production" else "/redoc"
+    openapi_url = None if resolved_settings.app_env == "production" else "/openapi.json"
     app = FastAPI(
         title="RealTimeChat API",
         version="0.1.0",
         docs_url=docs_url,
         redoc_url=redoc_url,
+        openapi_url=openapi_url,
         lifespan=lifespan,
     )
 
