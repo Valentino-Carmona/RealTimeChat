@@ -182,6 +182,8 @@ def test_email_accepts_valid_and_preserves_original_casing(raw: str, expected: s
         "al ex@example.com",
         "alex@",
         "@example.com",
+        "\u0130@example.com",
+        "jos\u00e9@example.com",
         ("a" * 245) + "@example.com",
     ],
 )

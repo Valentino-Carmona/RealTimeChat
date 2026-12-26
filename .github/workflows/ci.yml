@@ -47,10 +47,10 @@ jobs:
       SESSION_INACTIVITY_DAYS: "30"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up uv and Python 3.13
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: "3.13"
           enable-cache: true
@@ -74,7 +74,7 @@ jobs:
           uv run alembic upgrade head
 
       - name: Run pytest (unit + PostgreSQL integration)
-        run: uv run pytest
+        run: uv run pytest --cov=app --cov-report=term-missing
 
   frontend:
     name: Frontend checks & build
@@ -87,10 +87,10 @@ jobs:
       VITE_API_BASE_URL: http://127.0.0.1:8000
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
@@ -105,11 +105,26 @@ jobs:
       - name: Type-check with TypeScript
         run: npm run typecheck
 
-      - name: Run Vitest unit tests
-        run: npm run test
+      - name: Run Vitest unit tests with coverage
+        run: npm run test:coverage
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Verify shell test seam is stripped from production bundle
+        run: |
+          set +e
+          grep -rlE -- "__RTC_SHELL_TEST_CONVERSATIONS__|rtc:test-conversations-change|VITE_ENABLE_SHELL_TEST_SEAM" dist/
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "Error: shell test seam leaked into production dist/"
+            exit 1
+          elif [ "$status" -ne 1 ]; then
+            echo "Error: grep failed while scanning dist/ (exit $status)"
+            exit "$status"
+          fi
+          echo "OK: test seam stripped from production bundle"
 
   e2e:
     name: Playwright E2E verification
@@ -141,20 +156,21 @@ jobs:
       SESSION_INACTIVITY_DAYS: "30"
       TRUST_PROXY_HEADERS: "false"
       VITE_API_BASE_URL: http://127.0.0.1:8000
+      VITE_ENABLE_SHELL_TEST_SEAM: "true"
       PLAYWRIGHT_BASE_URL: http://127.0.0.1:5173
       PLAYWRIGHT_API_BASE_URL: http://127.0.0.1:8000
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up uv and Python 3.13
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: "3.13"
           enable-cache: true
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
@@ -203,7 +219,7 @@ jobs:
 
       - name: Upload Playwright artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: playwright-report
           path: |

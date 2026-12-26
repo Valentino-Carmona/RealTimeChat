@@ -148,7 +148,12 @@ def validate_email(raw: str) -> tuple[str, list[str]]:
         return trimmed, errors
 
     try:
-        _ev_validate_email(trimmed, check_deliverability=False, test_environment=False)
+        _ev_validate_email(
+            trimmed,
+            check_deliverability=False,
+            test_environment=False,
+            allow_smtputf8=False,
+        )
     except EmailNotValidError:
         errors.append("Please enter a valid email address.")
 
