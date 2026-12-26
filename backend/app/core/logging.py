@@ -21,6 +21,7 @@ _SENSITIVE_KEY_PARTS = (
     "recovery_link",
     "html_content",
     "text_content",
+    "message_body",
     "cookie",
 )
 

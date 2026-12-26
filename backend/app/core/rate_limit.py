@@ -30,6 +30,8 @@ RECOVERY_REQUEST_EMAIL_RULE = RateLimitRule(max_attempts=3, window_seconds=15 * 
 RECOVERY_VALIDATE_IP_RULE = RateLimitRule(max_attempts=20, window_seconds=15 * 60)
 RECOVERY_CONFIRM_IP_RULE = RateLimitRule(max_attempts=10, window_seconds=15 * 60)
 REFRESH_IP_RULE = RateLimitRule(max_attempts=30, window_seconds=5 * 60)
+DIRECTORY_SEARCH_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
+MESSAGE_SEND_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=10)
 
 
 class RateLimiter(Protocol):

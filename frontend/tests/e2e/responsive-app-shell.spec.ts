@@ -68,7 +68,9 @@ async function seedConversationsOnInit(
   conversations: readonly ConversationFixture[],
 ): Promise<void> {
   await page.addInitScript((items: readonly ConversationFixture[]) => {
-    window.__RTC_SHELL_TEST_CONVERSATIONS__ = items;
+    (
+      window as Window & { __RTC_SHELL_TEST_CONVERSATIONS__?: unknown }
+    ).__RTC_SHELL_TEST_CONVERSATIONS__ = items;
   }, conversations);
 }
 
@@ -77,7 +79,9 @@ async function updateConversationsLive(
   conversations: readonly ConversationFixture[],
 ): Promise<void> {
   await page.evaluate((items: readonly ConversationFixture[]) => {
-    window.__RTC_SHELL_TEST_CONVERSATIONS__ = items;
+    (
+      window as Window & { __RTC_SHELL_TEST_CONVERSATIONS__?: unknown }
+    ).__RTC_SHELL_TEST_CONVERSATIONS__ = items;
     window.dispatchEvent(new CustomEvent("rtc:test-conversations-change"));
   }, conversations);
 }
