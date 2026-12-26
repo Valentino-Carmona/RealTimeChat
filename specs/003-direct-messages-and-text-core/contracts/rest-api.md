@@ -155,7 +155,7 @@ Uses existing `app.core.rate_limit.InMemoryRateLimiter` (`DELETE /api/v1/__test_
 
 - **Module**: `backend/app/modules/conversations/`
 - **Auth**: Protected (`Bearer` JWT + active DB session).
-- **Request Body** (`extra="forbid"`):
+- **Request Body** (`extra="forbid"`, `recipient_id: str` parsed explicitly via `UUID(...)` inside the handler/service so malformed strings return `404` rather than FastAPI's `422`):
   ```json
   {
     "recipient_id": "550e8400-e29b-41d4-a716-446655440001"
@@ -237,7 +237,7 @@ Uses existing `app.core.rate_limit.InMemoryRateLimiter` (`DELETE /api/v1/__test_
 
 - **Module**: `backend/app/modules/messaging/`
 - **Auth**: Protected (`Bearer` JWT + active DB session).
-- **Rate limit**: `MESSAGE_SEND_USER_RULE` (20 / 10 sec per `user_id`). Note: check participant authorization first so non-participants cannot probe or consume rate limits improperly — wait: actually check rate limit right after auth (`current_user`) so a non-participant cannot flood `404` probes either! Both fail cleanly with `429` or `404`.
+- **Rate limit**: `MESSAGE_SEND_USER_RULE` (20 / 10 sec per `user_id`), enforced immediately after `get_current_user` and **before** `require_participant` so non-participants cannot flood `404` probes.
 - **Path Parameter**: `conversation_id` (`str`, parsed explicitly to `UUID`; malformed strings map to `404 conversation_unavailable`).
 - **Request Body** (`extra="forbid"` — rejects any unexpected attachment/media/formatting fields):
   ```json
@@ -258,3 +258,28 @@ Uses existing `app.core.rate_limit.InMemoryRateLimiter` (`DELETE /api/v1/__test_
   - `404 Not Found` (`conversation_unavailable`): `"That conversation is not available."`
   - `422 Unprocessable Entity` (`validation_error`): empty/oversized `body` or unexpected forbidden media/attachment fields (`extra="forbid"`)
   - `429 Too Many Requests` (`rate_limited`): neutral retry-later message + `Retry-After` (client preserves unsent draft intact)
+
+---
+
+## Test-Only Internal Hook (Strictly Mounted ONLY when `APP_ENV == "test"` AND `EMAIL_PROVIDER == "stub"`)
+
+Consistent with `001-accounts-and-sessions`'s `/api/v1/__test__/outbox` and `/api/v1/__test__/rate-limits` routes, `backend/app/modules/messaging/api/test_router.py` registers the following route **only** when `settings.app_env == "test" and settings.email_provider == "stub"` (returning `404 Not Found` in `development`, `staging`, and `production`), keeping `messaging -> conversations -> accounts` strictly acyclic:
+
+### `POST /api/v1/__test__/seed-messages`
+
+- **Purpose**: Seed backdated multi-day messages (`V-05`) and bulk 120-message pagination fixtures (`V-07`) over HTTP from Playwright without adding backdating or rate-limit-bypass flags to production endpoints.
+- **Request Body** (`extra="forbid"`):
+  ```json
+  {
+    "conversation_id": "7f3a1c20-4b11-4d8a-9c52-1a2b3c4d5e6f",
+    "messages": [
+      {
+        "sender_id": "550e8400-e29b-41d4-a716-446655440000",
+        "body": "Earlier message",
+        "created_at": "2026-12-21T14:05:00Z"
+      }
+    ]
+  }
+  ```
+- **Behavior**: Inserts each message in order with its explicit UTC `created_at` (bypassing `MESSAGE_SEND_USER_RULE`) and updates `conversations.last_message_at = GREATEST(COALESCE(last_message_at, max_created_at), max_created_at)` in one transaction.
+- **Response `201 Created`**: `{ "inserted_count": 1 }`.

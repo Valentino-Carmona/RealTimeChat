@@ -31,7 +31,7 @@ The backend extends the existing FastAPI modular monolith (`accounts` adds `GET 
 - `InMemoryRateLimiter` keyed by authenticated `user_id` (`30/60s` directory search, `20/10s` message send)
 - Private message bodies omitted from structured JSON logs; `Cache-Control: no-store` on `/api/v1/users/search` and `/api/v1/conversations*`
 - WCAG 2.2 AA (`>= 4.5:1` contrast, `>= 44x44px` touch targets, `h-dvh`, zero overflow down to `320px`), 100% English UI; `.agents/skills/shadcn/SKILL.md` explicitly NOT applicable
-- Backward compatibility with `001` routes/tests (`"No conversations yet"` heading preserved) and `002` shell history/focus/`Escape`/unavailable-notice contracts (documented intentional `002` test deltas in [contracts/ui-routes.md](contracts/ui-routes.md) §5)  
+- Backward compatibility with `001` routes/tests (`"No conversations yet"` heading preserved) and `002` shell history/focus/`Escape`/unavailable-notice contracts; `002`'s temporary `VITE_ENABLE_SHELL_TEST_SEAM` window seam is retired cleanly in `003` with `responsive-app-shell.spec.ts` `V-02`–`V-07` migrated to real PostgreSQL DMs (documented in [contracts/ui-routes.md](contracts/ui-routes.md) §5)  
 **Scale/Scope**: Sprint 2 (`003-direct-messages-and-text-core`) — 5 backlog stories (`US-10`, `US-11`, `US-28`, `US-29`, `US-30`, 16 SP), 32 functional requirements (`FR-001`–`FR-032`), 9 invariants (`INV-1`–`INV-9`), 9 success criteria (`SC-001`–`SC-009`), 3 new PostgreSQL tables, 6 new REST endpoints, zero WebSocket changes (`004` deferred).
 
 > **Environment Note (verified 2026-12-26)**: Active branch is `003-direct-messages-and-text-core`. Backend currently contains `app/core/*`, `app/modules/accounts/*`, and Alembic revisions `0001_accounts_and_sessions` and `0002_hardening_idx_and_checks`. Frontend contains `features/accounts/*` and `features/shell/*` matching `002-responsive-app-shell`.
@@ -174,7 +174,7 @@ RealTimeChat/
 │   │       │   ├── application/
 │   │       │   │   └── service.py       # list_visible_dms, open_or_create_dm, get_conversation, require_participant
 │   │       │   └── api/
-│   │       │       ├── schemas.py       # OpenDmRequest, ConversationSummaryResponse, ConversationListResponse, OpenDmResponse
+│   │       │       ├── schemas.py       # OpenDmRequest (extra="forbid", recipient_id: str), ConversationSummaryResponse, ConversationListResponse, OpenDmResponse
 │   │       │       └── router.py        # GET /conversations, POST /conversations/dm, GET /conversations/{id}
 │   │       └── messaging/               # New module for plain-text messages & pagination
 │   │           ├── domain/
@@ -186,10 +186,11 @@ RealTimeChat/
 │   │           │   └── repository.py    # Keyset page query, insert + update last_message_at
 │   │           ├── application/
 │   │           │   ├── cursor.py        # Base64url (created_at, seq) cursor encode/decode
-│   │           │   └── service.py       # list_messages, send_message
+│   │           │   └── service.py       # list_messages, send_message (imports accounts.domain.errors.RateLimitedError)
 │   │           └── api/
 │   │               ├── schemas.py       # SendMessageRequest (extra="forbid"), MessageItemResponse, MessagePageResponse
-│   │               └── router.py        # GET/POST /api/v1/conversations/{conversation_id}/messages
+│   │               ├── router.py        # GET/POST /api/v1/conversations/{conversation_id}/messages
+│   │               └── test_router.py   # Test-only POST /api/v1/__test__/seed-messages (APP_ENV=test + stub only)
 │   └── tests/
 │       ├── conftest.py                  # Add messages, conversation_members, conversations to TRUNCATE
 │       ├── unit/                        # Directory escaping, message validator, cursor codec, DM pair ordering
@@ -198,11 +199,11 @@ RealTimeChat/
     ├── src/
     │   ├── index.css                    # Add WCAG AA bubble/separator/notice semantic tokens (light & dark)
     │   ├── app/
-    │   │   ├── App.tsx                  # Clear draft store in handleSignedOut; wrap authenticated shell with real DM provider
-    │   │   └── router.tsx               # Keep existing routes; connect real DM data inside AuthGuard
+    │   │   ├── App.tsx                  # Clear draft store in handleSignedOut
+    │   │   └── router.tsx               # Keep existing routes; RealConversationsProvider inside AuthGuard (parent pass-through)
     │   └── features/
     │       ├── shell/
-    │       │   ├── conversation-data.tsx # Backward-compat optional partnerUsername/type fields on ConversationSummary
+    │       │   ├── conversation-data.tsx # Backward-compat optional partnerUsername/type, useHasConversationDataProvider(), retire VITE_ENABLE_SHELL_TEST_SEAM
     │       │   ├── AppShell.tsx         # Integrate DirectorySearch, direct-link fallback GET /conversations/:id, MessageFeed/Composer
     │       │   └── components/
     │       │       ├── ShellSidebar.tsx # Mount DirectorySearch above DM list; show @username on DM rows
@@ -228,7 +229,9 @@ RealTimeChat/
     │               └── MessageComposer.tsx # Auto-grow textarea, Enter/Shift+Enter/Send, counter, paste media rejection
     └── tests/
         ├── unit/
-        │   ├── app-shell.test.tsx       # Update copy assertions for A-006
+        │   ├── app-shell.test.tsx       # Update copy assertions for A-006 & searchbox assertions (L309, L1179)
+        │   ├── conversation-data.test.tsx # Remove obsolete VITE_ENABLE_SHELL_TEST_SEAM tests
+        │   ├── logout-and-guard.test.tsx # Verify clearAllDrafts() on current-tab sign-out
         │   ├── directory-search.test.tsx
         │   ├── message-validation.test.ts
         │   ├── linkify.test.tsx
@@ -236,11 +239,13 @@ RealTimeChat/
         │   ├── message-feed.test.tsx    # Covers DM + reusable group sender-label & system-notice seam
         │   └── message-composer.test.tsx
         └── e2e/
-            ├── responsive-app-shell.spec.ts # Intentional updates per contracts/ui-routes.md §5
+            ├── responsive-app-shell.spec.ts # Retire window seam; migrate V-02..V-07 to real PostgreSQL DMs per contracts/ui-routes.md §5
             └── direct-messages-and-text-core.spec.ts # V-01..V-09 Playwright journeys
+├── frontend/.env.example                # Remove obsolete VITE_ENABLE_SHELL_TEST_SEAM comment
+└── .github/workflows/ci.yml             # Remove VITE_ENABLE_SHELL_TEST_SEAM env var & seam-stripping grep step
 ```
 
-**Structure Decision**: Extends the existing monorepo modular monolith cleanly with `conversations` and `messaging` modules on both backend and frontend, keeping `messaging -> conversations -> accounts` strictly acyclic. Zero speculative future-sprint directories, zero new dependencies, and zero modifications to `001` auth/profile APIs or `001` E2E tests.
+**Structure Decision**: Extends the existing monorepo modular monolith cleanly with `conversations` and `messaging` modules on both backend and frontend, keeping `messaging -> conversations -> accounts` strictly acyclic (`messaging` imports `app.modules.accounts.domain.errors.RateLimitedError` directly, and test-only `POST /api/v1/__test__/seed-messages` lives in `backend/app/modules/messaging/api/test_router.py` gated on `APP_ENV == "test"` and `EMAIL_PROVIDER == "stub"`). Zero speculative future-sprint directories, zero new dependencies, and zero modifications to `001` auth/profile APIs or `001` E2E tests. `002`'s temporary `VITE_ENABLE_SHELL_TEST_SEAM` window seam is retired cleanly in `003` per `002` `contracts/conversation-data-seam.md` §3.
 
 ## Complexity Tracking
 

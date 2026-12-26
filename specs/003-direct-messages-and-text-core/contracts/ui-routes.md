@@ -21,7 +21,7 @@
 
 - **Directory search bar**:
   - Rendered at the top of `ShellSidebar` above the DM list (always visible on desktop and on mobile list view).
-  - Native `<input type="search">` with accessible label (`aria-label="Search users"` and visible placeholder `"Search users by name or @username"`).
+  - Native `<input type="search">` with `maxLength={100}` (matching backend `q` max length `100`), accessible label (`aria-label="Search users"`), and visible placeholder `"Search users by name or @username"`.
   - Debounced query dispatch (`250ms`) to `GET /api/v1/users/search?q=<raw>`.
   - When trimmed input is empty `""`, whitespace-only, or lone `"@"`: do **not** call search with wildcard dump; show the user's real existing DM list (or calm `"No conversations yet"` empty state when 0 DMs exist).
   - When searching with `>= 1` non-whitespace searchable character (after stripping optional leading `@`):
@@ -111,12 +111,14 @@
 
 ---
 
-## 5. Intentional Existing Test Deltas (`002` Continuity)
+## 5. Intentional Existing Test Deltas & Seam Retirement (`002` Continuity)
 
 `002-responsive-app-shell`'s `frontend/tests/e2e/responsive-app-shell.spec.ts` and `frontend/tests/unit/app-shell.test.tsx` asserted Sprint 1 constraints that `003` intentionally evolves:
-1. `responsive-app-shell.spec.ts` line 106 asserted `input, textarea, select` count `0` → update in `003` to allow the directory search `<input type="search">` and active-DM composer `<textarea>`, while continuing to forbid prohibited controls (`file` inputs, attachment/call/voice/reaction/filter/new-group buttons).
-2. `responsive-app-shell.spec.ts` lines 290, 293, 308 asserted `"create a new group"` inside empty-state copy → update in `003` to match `A-006` directory-only guidance copy.
-3. All `001` tests (`accounts-and-sessions.spec.ts`, `accessibility.spec.ts`) asserting `"No conversations yet"` remain completely unaffected and green.
+1. `responsive-app-shell.spec.ts` line `106` asserted `input, textarea, select` count `0` → update in `003` to allow the directory search `<input type="search">` and active-DM composer `<textarea>`, while continuing to forbid prohibited controls (`file` inputs, attachment/call/voice/reaction/filter/new-group buttons).
+2. `responsive-app-shell.spec.ts` lines `293` and `308` asserted `"create a new group"` inside empty-state copy → update in `003` to match `A-006` directory-only guidance copy. Line `290` (`aside.locator("p", { hasText: /search the directory/i }).toHaveCount(0)`) remains unchanged and valid.
+3. `frontend/tests/unit/app-shell.test.tsx` lines `309` and `1179` asserted `queryByRole("searchbox").not.toBeInTheDocument()` → update in `003` to permit the active `DirectorySearch` input while still asserting zero prohibited controls.
+4. Consistent with `002`'s `contracts/conversation-data-seam.md` §3, `003` retires `VITE_ENABLE_SHELL_TEST_SEAM` (`window.__RTC_SHELL_TEST_CONVERSATIONS__` / `rtc:test-conversations-change`) from `conversation-data.tsx`, `frontend/.env.example`, and `.github/workflows/ci.yml`, updates `frontend/tests/unit/conversation-data.test.tsx`, and migrates `responsive-app-shell.spec.ts` `V-02`–`V-07` to real PostgreSQL-backed DMs.
+5. All `001` tests (`accounts-and-sessions.spec.ts`, `accessibility.spec.ts`) asserting `"No conversations yet"` remain completely unaffected and green.
 
 ---
 
