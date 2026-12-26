@@ -10,6 +10,10 @@ import type {
   UpdateDisplayNamePayload,
   UserProfile,
 } from "@/features/accounts/types";
+import {
+  CONVERSATIONS_QUERY_KEY,
+  DIRECTORY_SEARCH_QUERY_KEY,
+} from "@/features/conversations/api";
 import { apiRequest } from "@/lib/api-client";
 import {
   clearAuthSession,
@@ -124,6 +128,8 @@ export function useUpdateDisplayName() {
     onSuccess: (updatedUser) => {
       useAuthStore.getState().setUser(updatedUser);
       queryClient.setQueryData(CURRENT_USER_QUERY_KEY, updatedUser);
+      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: DIRECTORY_SEARCH_QUERY_KEY });
     },
   });
 }
