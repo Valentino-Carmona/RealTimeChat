@@ -5,6 +5,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import DM_OPEN_USER_RULE, RateLimiter
+from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.conversations.domain.entities import (
     ConversationSummary,
@@ -20,8 +22,14 @@ from app.modules.conversations.infrastructure.repository import (
 
 
 class ConversationsService:
-    def __init__(self, *, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        *,
+        session: AsyncSession,
+        rate_limiter: RateLimiter | None = None,
+    ) -> None:
         self._session = session
+        self._rate_limiter = rate_limiter
         self._repo = ConversationsRepository(session)
         self._accounts_repo = AccountsRepository(session)
 
@@ -39,6 +47,14 @@ class ConversationsService:
         current_user_id: UUID,
         raw_recipient_id: str,
     ) -> OpenDmResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"dm_open:user:{current_user_id}",
+                DM_OPEN_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
         recipient_id = parse_identifier(raw_recipient_id)
         low_id, high_id = canonical_dm_pair(current_user_id, recipient_id)
 

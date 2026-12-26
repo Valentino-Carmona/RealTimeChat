@@ -502,3 +502,43 @@ async def test_list_conversations_enforces_limit_cap_and_deterministic_order(
 
     zero_cap = await client.get("/api/v1/conversations?limit=0", headers=alice_headers)
     assert zero_cap.status_code == 422
+
+
+async def test_open_dm_enforces_per_user_rate_limit(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    from app.core.rate_limit import DM_OPEN_USER_RULE
+
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Rate",
+        username="alice_rate",
+        email="alice_rate@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Rate",
+        username="bob_rate",
+        email="bob_rate@example.com",
+    )
+    headers = _auth_headers(alice)
+
+    for _ in range(DM_OPEN_USER_RULE.max_attempts):
+        resp = await client.post(
+            "/api/v1/conversations/dm",
+            json={"recipient_id": bob["user"]["id"]},
+            headers=headers,
+        )
+        assert resp.status_code in {200, 201}
+
+    blocked = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": bob["user"]["id"]},
+        headers=headers,
+    )
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["code"] == "rate_limited"
+    assert int(blocked.headers["retry-after"]) >= 1

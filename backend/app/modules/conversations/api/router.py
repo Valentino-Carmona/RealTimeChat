@@ -5,7 +5,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.accounts.api.dependencies import get_current_user, get_db_session
+from app.core.rate_limit import RateLimiter
+from app.modules.accounts.api.dependencies import (
+    get_current_user,
+    get_db_session,
+    get_rate_limiter,
+)
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.conversations.api.schemas import (
     ConversationListResponse,
@@ -46,8 +51,9 @@ async def open_or_create_dm(
     response: Response,
     current_user: Annotated[UserAccount, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
 ) -> OpenDmResponse:
-    service = ConversationsService(session=session)
+    service = ConversationsService(session=session, rate_limiter=rate_limiter)
     result = await service.open_or_create_dm(
         current_user_id=current_user.id,
         raw_recipient_id=payload.recipient_id,
