@@ -1805,6 +1805,132 @@ describe("AppShell messaging feed and composer integration (Phase 6)", () => {
     expect(await screen.findByText("Hello Sofia!")).toBeInTheDocument();
     expect(composer).toHaveValue("");
   });
+
+  it("resets scroll to the bottom when switching between two cached conversations", async () => {
+    const user = userEvent.setup();
+    const dmConversations: readonly ConversationSummary[] = [
+      { id: "dm-a", title: "Alice Lane", partnerUsername: "alice_l", type: "dm" },
+      { id: "dm-b", title: "Bruno Vega", partnerUsername: "bruno_v", type: "dm" },
+    ];
+
+    const originalScrollHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollHeight",
+    );
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() {
+        return this.dataset?.testid === "message-feed-scroll" ? 1200 : 0;
+      },
+    });
+
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.includes("/api/v1/conversations/dm-a/messages")) {
+            return new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    id: "msg-a2",
+                    seq: 2,
+                    conversation_id: "dm-a",
+                    sender_id: "user-alice",
+                    sender_display_name: "Alice Lane",
+                    body: "Latest from Alice",
+                    created_at: "2026-12-21T14:05:00Z",
+                  },
+                  {
+                    id: "msg-a1",
+                    seq: 1,
+                    conversation_id: "dm-a",
+                    sender_id: "user-alice",
+                    sender_display_name: "Alice Lane",
+                    body: "Older from Alice",
+                    created_at: "2026-12-21T14:00:00Z",
+                  },
+                ],
+                has_more: false,
+                next_cursor: null,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          if (url.includes("/api/v1/conversations/dm-b/messages")) {
+            return new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    id: "msg-b2",
+                    seq: 4,
+                    conversation_id: "dm-b",
+                    sender_id: "user-bruno",
+                    sender_display_name: "Bruno Vega",
+                    body: "Latest from Bruno",
+                    created_at: "2026-12-21T15:05:00Z",
+                  },
+                  {
+                    id: "msg-b1",
+                    seq: 3,
+                    conversation_id: "dm-b",
+                    sender_id: "user-bruno",
+                    sender_display_name: "Bruno Vega",
+                    body: "Older from Bruno",
+                    created_at: "2026-12-21T15:00:00Z",
+                  },
+                ],
+                has_more: false,
+                next_cursor: null,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          return new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }),
+      );
+
+      renderShell({ initialEntry: "/conversations/dm-a", conversations: dmConversations, width: 1280 });
+
+      expect(await screen.findByText("Latest from Alice")).toBeInTheDocument();
+      const feedA = screen.getByTestId("message-feed-scroll");
+      expect(feedA.scrollTop).toBe(1200);
+
+      // Simulate user scrolling up in Alice's conversation.
+      feedA.scrollTop = 100;
+      fireEvent.scroll(feedA);
+      expect(feedA.scrollTop).toBe(100);
+
+      // Switch to Bruno's conversation (now both will be cached).
+      await user.click(screen.getByRole("button", { name: /Bruno Vega/i }));
+      expect(await screen.findByText("Latest from Bruno")).toBeInTheDocument();
+      const feedB = screen.getByTestId("message-feed-scroll");
+      expect(feedB).not.toBe(feedA);
+      expect(feedB.scrollTop).toBe(1200);
+
+      // Scroll up in Bruno's conversation too, then switch back to cached Alice.
+      feedB.scrollTop = 50;
+      fireEvent.scroll(feedB);
+
+      await user.click(screen.getByRole("button", { name: /Alice Lane/i }));
+      expect(await screen.findByText("Latest from Alice")).toBeInTheDocument();
+      const feedARevisited = screen.getByTestId("message-feed-scroll");
+      expect(feedARevisited).not.toBe(feedB);
+      expect(feedARevisited.scrollTop).toBe(1200);
+    } finally {
+      if (originalScrollHeight) {
+        Object.defineProperty(HTMLElement.prototype, "scrollHeight", originalScrollHeight);
+      } else {
+        delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+      }
+    }
+  });
 });
 
 describe("AppShell strict text-only media rejection (US5 - T054)", () => {
@@ -1936,6 +2062,53 @@ describe("AppShell strict text-only media rejection (US5 - T054)", () => {
     expect(composer).toHaveValue("Existing draft");
     const notice = screen.getByText("Only text messages are supported.");
     expect(notice.closest('[role="status"]')).not.toBeNull();
+  });
+
+  it("rejects non-text media pasted outside MessageComposer inside ConversationPanel", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShell({
+      initialEntry: "/conversations/dm-paste-panel",
+      conversations: [
+        { id: "dm-paste-panel", title: "Marco Diaz", partnerUsername: "marco_d", type: "dm" },
+      ],
+      width: 1280,
+    });
+
+    const panel = await screen.findByRole("main", { name: "Active conversation" });
+    const feed = await screen.findByTestId("message-feed-scroll");
+
+    const notPrevented = fireEvent.paste(feed, {
+      clipboardData: {
+        types: ["Files"],
+        files: [new File(["img"], "pasted.png", { type: "image/png" })],
+        items: [{ kind: "file", type: "image/png" }],
+        getData: () => "",
+      },
+    });
+
+    expect(notPrevented).toBe(false);
+    const notices = within(panel).getAllByText("Only text messages are supported.");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.closest('[role="status"]')).not.toBeNull();
+
+    const postCalls = fetchMock.mock.calls.filter(
+      ([, init]) => (init as RequestInit | undefined)?.method === "POST",
+    );
+    expect(postCalls).toHaveLength(0);
   });
 
   it("renders zero prohibited controls across sidebar, header, and active DM panel", async () => {

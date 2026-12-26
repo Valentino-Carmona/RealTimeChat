@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { type DragEvent, type ReactNode, type Ref, useEffect, useState } from "react";
+import { type ClipboardEvent, type DragEvent, type ReactNode, type Ref, useEffect, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { ConversationSummary } from "@/features/shell/conversation-data";
@@ -91,12 +91,23 @@ export function ConversationPanel({
     }
   }
 
+  function handlePaste(event: ClipboardEvent<HTMLElement>) {
+    if (event.defaultPrevented) {
+      return;
+    }
+    if (hasDisallowedTransferMedia(event.clipboardData)) {
+      event.preventDefault();
+      handleMediaRejected();
+    }
+  }
+
   return (
     <main
       aria-label="Active conversation"
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
+      onPaste={handlePaste}
       className="flex h-full min-w-0 flex-1 flex-col bg-background text-foreground"
     >
       <header className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2 md:px-4 md:py-3">

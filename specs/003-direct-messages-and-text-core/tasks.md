@@ -265,3 +265,12 @@
 - Strict TDD pairs: **18 `[RED]`** test tasks paired with **30 `[GREEN]`** implementation tasks (`T005→T006`, `T011→T012`, `T013→T014`, `T015→T016/T017`, `T018→T019`, `T020→T021`, `T022→T023..T028`, `T029→T030`, `T031→T032`, `T033→T034`, `T035→T036`, `T037→T038/T039`, `T039a→T040/T041`, `T042→T043`, `T044→T045..T048`, `T049→T050/T051`, `T052→T053`, `T054→T055`).
 - Zero new backend or frontend dependencies; zero new external services; zero speculative future-sprint tables or endpoints.
 - Do **not** skip any `Checkpoint` or weaken existing `001`/`002` assertions outside the documented `contracts/ui-routes.md` §5 deltas.
+
+
+---
+
+## Phase 9: Convergence
+**GitHub Issue**: [#49](https://github.com/Valentino-Carmona/RealTimeChat/issues/49)
+
+- [X] T060 Key `<MessageFeed>` by `activeConversation.id` in `frontend/src/features/shell/AppShell.tsx` (rendering it only when `activeConversation` is active) and add a unit test verifying switching between two cached conversations resets scroll to the newest messages at the bottom per FR-021 (partial)
+- [X] T061 Add panel-wide `onPaste` media rejection in `frontend/src/features/shell/components/ConversationPanel.tsx` (skipping events already handled by `MessageComposer` via `event.defaultPrevented`) and add a unit test verifying pasting non-text media outside the composer inside the conversation window displays `"Only text messages are supported."` per FR-027 (partial)
