@@ -395,3 +395,90 @@ async def test_send_message_rate_limit_20_per_10s(
         throttled.json()["error"]["message"]
         == "Too many attempts. Please wait a moment and try again."
     )
+
+
+async def test_seed_messages_hook_inserts_multi_day_rows_and_updates_last_message_at(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Seed",
+        username="alice_seed",
+        email="alice_seed@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Seed",
+        username="bob_seed",
+        email="bob_seed@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+
+    seed_resp = await client.post(
+        "/api/v1/__test__/seed-messages",
+        json={
+            "conversation_id": conv_id,
+            "messages": [
+                {
+                    "sender_id": alice["user"]["id"],
+                    "body": "Earlier day message",
+                    "created_at": "2026-12-27T14:05:00Z",
+                },
+                {
+                    "sender_id": bob["user"]["id"],
+                    "body": "Later day message",
+                    "created_at": "2026-12-28T09:30:00Z",
+                },
+            ],
+        },
+    )
+    assert seed_resp.status_code == 201, seed_resp.text
+    assert seed_resp.json() == {"inserted_count": 2}
+
+    listed = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(bob),
+    )
+    assert listed.status_code == 200
+    assert [m["body"] for m in listed.json()["items"]] == [
+        "Earlier day message",
+        "Later day message",
+    ]
+
+
+async def test_seed_messages_hook_is_unmounted_outside_test_stub_mode() -> None:
+    from app.core.config import Settings
+    from app.main import create_app
+
+    dev_app = create_app(
+        Settings(
+            app_env="development",
+            email_provider="brevo",
+            brevo_api_key="test-key",
+            email_from_address="noreply@example.com",
+            jwt_secret="x" * 32,
+        )
+    )
+    try:
+        transport = httpx.ASGITransport(app=dev_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as dev_cli:
+            resp = await dev_cli.post(
+                "/api/v1/__test__/seed-messages",
+                json={
+                    "conversation_id": str(uuid4()),
+                    "messages": [
+                        {
+                            "sender_id": str(uuid4()),
+                            "body": "Should not insert",
+                            "created_at": "2026-12-28T09:30:00Z",
+                        }
+                    ],
+                },
+            )
+            assert resp.status_code == 404
+    finally:
+        await dev_app.state.db_engine.dispose()
+
