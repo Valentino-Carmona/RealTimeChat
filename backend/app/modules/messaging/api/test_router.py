@@ -73,6 +73,7 @@ async def seed_messages(
                 last_message_at=func.greatest(
                     func.coalesce(ConversationModel.last_message_at, max_created_at),
                     max_created_at,
+                    ConversationModel.created_at,
                 )
             )
         )

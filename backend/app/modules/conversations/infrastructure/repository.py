@@ -55,34 +55,31 @@ class ConversationsRepository:
             conversation_id = existing_id
             created = False
 
-        caller_member_insert = pg_insert(ConversationMemberModel).values(
-            conversation_id=conversation_id,
-            user_id=caller_id,
-            joined_at=now_utc,
-            opened_at=now_utc,
-        )
-        caller_member_stmt = caller_member_insert.on_conflict_do_update(
-            index_elements=["conversation_id", "user_id"],
-            set_={
-                "opened_at": func.coalesce(
-                    ConversationMemberModel.opened_at,
-                    caller_member_insert.excluded.opened_at,
-                )
-            },
-        )
-        await self._session.execute(caller_member_stmt)
-
-        partner_member_stmt = (
-            pg_insert(ConversationMemberModel)
-            .values(
+        # Upsert member rows in canonical (low_id, high_id) order so concurrent
+        # symmetrical A->B and B->A calls never deadlock on opposing row locks.
+        for member_id in (low_id, high_id):
+            is_caller = member_id == caller_id
+            member_insert = pg_insert(ConversationMemberModel).values(
                 conversation_id=conversation_id,
-                user_id=partner_id,
+                user_id=member_id,
                 joined_at=now_utc,
-                opened_at=None,
+                opened_at=now_utc if is_caller else None,
             )
-            .on_conflict_do_nothing(index_elements=["conversation_id", "user_id"])
-        )
-        await self._session.execute(partner_member_stmt)
+            if is_caller:
+                member_stmt = member_insert.on_conflict_do_update(
+                    index_elements=["conversation_id", "user_id"],
+                    set_={
+                        "opened_at": func.coalesce(
+                            ConversationMemberModel.opened_at,
+                            member_insert.excluded.opened_at,
+                        )
+                    },
+                )
+            else:
+                member_stmt = member_insert.on_conflict_do_nothing(
+                    index_elements=["conversation_id", "user_id"]
+                )
+            await self._session.execute(member_stmt)
 
         return conversation_id, created
 
