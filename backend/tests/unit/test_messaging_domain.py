@@ -67,6 +67,16 @@ def test_validate_message_body_trims_before_length_check() -> None:
     assert validate_message_body(body) == "a" * 2000
 
 
+@pytest.mark.parametrize("raw", ["\x00", "hello\x00world", "\x00abc", "abc\x00"])
+def test_validate_message_body_rejects_nul_byte(raw: str) -> None:
+    with pytest.raises(MessageValidationError) as exc_info:
+        validate_message_body(raw)
+    err = exc_info.value
+    assert err.status_code == 422
+    assert err.code == "validation_error"
+    assert err.field_errors == {"body": ["Message contains invalid characters."]}
+
+
 def test_cursor_round_trip_preserves_utc_timestamp_and_seq() -> None:
     ts = datetime(2026, 12, 26, 14, 5, 12, 345678, tzinfo=UTC)
     token = encode_message_cursor(ts, 42)

@@ -8,6 +8,7 @@ from app.modules.accounts.domain.entities import (
     escape_like_literal,
     normalize_directory_query,
 )
+from app.modules.accounts.domain.errors import AccountValidationError
 
 
 class TestDirectorySearchNormalization:
@@ -17,6 +18,14 @@ class TestDirectorySearchNormalization:
     @pytest.mark.parametrize("raw", ["", "   ", "\t\n  ", "@", "  @  "])
     def test_empty_whitespace_or_lone_at_returns_none(self, raw: str) -> None:
         assert normalize_directory_query(raw) is None
+
+    @pytest.mark.parametrize("raw", ["\x00", "a\x00b", "@alice\x00"])
+    def test_nul_byte_raises_validation_error(self, raw: str) -> None:
+        with pytest.raises(AccountValidationError) as exc_info:
+            normalize_directory_query(raw)
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.code == "validation_error"
+        assert exc_info.value.field_errors == {"q": ["Search query contains invalid characters."]}
 
     def test_trims_outer_whitespace_and_preserves_internal_spaces(self) -> None:
         normalized = normalize_directory_query("  Marco  Diaz  ")

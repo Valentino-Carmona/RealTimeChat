@@ -6,6 +6,8 @@ MAX_MESSAGE_LENGTH = 2000
 
 
 def validate_message_body(raw_body: str) -> str:
+    if "\x00" in raw_body:
+        raise MessageValidationError({"body": ["Message contains invalid characters."]})
     body = raw_body.strip()
     if len(body) == 0:
         raise MessageValidationError({"body": ["Message cannot be empty."]})
