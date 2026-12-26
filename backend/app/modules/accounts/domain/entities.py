@@ -10,6 +10,46 @@ SessionStatus = Literal["active", "revoked", "expired"]
 RevocationReason = Literal["logout", "password_reset", "token_reuse"]
 ResetTokenStatus = Literal["active", "used", "superseded", "expired"]
 
+MAX_DIRECTORY_RESULTS = 20
+
+
+@dataclass(frozen=True, slots=True)
+class DirectoryUserEntry:
+    id: UUID
+    display_name: str
+    username: str
+
+
+@dataclass(frozen=True, slots=True)
+class NormalizedDirectoryQuery:
+    term: str
+    username_only: bool
+    like_pattern: str
+
+
+def escape_like_literal(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def normalize_directory_query(raw: str) -> NormalizedDirectoryQuery | None:
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    if trimmed.startswith("@"):
+        username_only = True
+        match_text = trimmed[1:]
+    else:
+        username_only = False
+        match_text = trimmed
+    if not match_text:
+        return None
+    term = match_text.lower()
+    return NormalizedDirectoryQuery(
+        term=term,
+        username_only=username_only,
+        like_pattern=f"%{escape_like_literal(term)}%",
+    )
+
 
 @dataclass(frozen=True, slots=True)
 class UserAccount:
