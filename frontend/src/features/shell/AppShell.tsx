@@ -419,8 +419,8 @@ export function AppShell({
     </Button>
   );
 
-  const activeFeedElement =
-    activeConversation && messagesQuery.isLoading ? (
+  const activeFeedElement = activeConversation ? (
+    messagesQuery.isLoading ? (
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-8">
         <p role="status" className="text-sm text-muted-foreground">
           Loading messages...
@@ -428,6 +428,7 @@ export function AppShell({
       </div>
     ) : (
       <MessageFeed
+        key={activeConversation.id}
         conversationType="dm"
         currentUserId={user.id}
         items={feedItems}
@@ -436,7 +437,8 @@ export function AppShell({
         onLoadOlder={handleLoadOlderMessages}
         emptyPrompt="No messages yet. Say hello to start the conversation."
       />
-    );
+    )
+  ) : null;
 
   const activeComposerElement = activeConversation ? (
     <MessageComposer

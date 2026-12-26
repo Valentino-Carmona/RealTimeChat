@@ -272,5 +272,5 @@
 ## Phase 9: Convergence
 **GitHub Issue**: [#49](https://github.com/Valentino-Carmona/RealTimeChat/issues/49)
 
-- [ ] T060 Key `<MessageFeed>` by `activeConversation.id` in `frontend/src/features/shell/AppShell.tsx` (rendering it only when `activeConversation` is active) and add a unit test verifying switching between two cached conversations resets scroll to the newest messages at the bottom per FR-021 (partial)
+- [X] T060 Key `<MessageFeed>` by `activeConversation.id` in `frontend/src/features/shell/AppShell.tsx` (rendering it only when `activeConversation` is active) and add a unit test verifying switching between two cached conversations resets scroll to the newest messages at the bottom per FR-021 (partial)
 - [ ] T061 Add panel-wide `onPaste` media rejection in `frontend/src/features/shell/components/ConversationPanel.tsx` (skipping events already handled by `MessageComposer` via `event.defaultPrevented`) and add a unit test verifying pasting non-text media outside the composer inside the conversation window displays `"Only text messages are supported."` per FR-027 (partial)
