@@ -7,6 +7,9 @@ from datetime import UTC, datetime
 
 from app.modules.messaging.domain.errors import MessageValidationError
 
+MAX_BIGINT_SEQ = (1 << 63) - 1
+MAX_CURSOR_LENGTH = 256
+
 
 def encode_message_cursor(created_at: datetime, seq: int) -> str:
     if created_at.tzinfo is None:
@@ -18,7 +21,7 @@ def encode_message_cursor(created_at: datetime, seq: int) -> str:
 
 
 def decode_message_cursor(token: str) -> tuple[datetime, int]:
-    if not token or not isinstance(token, str):
+    if not token or not isinstance(token, str) or len(token) > MAX_CURSOR_LENGTH:
         raise MessageValidationError({"before": ["Invalid pagination cursor."]})
 
     padded = token + "=" * (-len(token) % 4)
@@ -36,7 +39,12 @@ def decode_message_cursor(token: str) -> tuple[datetime, int]:
 
     if not isinstance(raw_created_at, str):
         raise MessageValidationError({"before": ["Invalid pagination cursor."]})
-    if not isinstance(raw_seq, int) or isinstance(raw_seq, bool) or raw_seq < 1:
+    if (
+        not isinstance(raw_seq, int)
+        or isinstance(raw_seq, bool)
+        or raw_seq < 1
+        or raw_seq > MAX_BIGINT_SEQ
+    ):
         raise MessageValidationError({"before": ["Invalid pagination cursor."]})
 
     try:
