@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthBootstrap } from "@/app/App";
 import { AppRouter } from "@/app/router";
 import { CURRENT_USER_QUERY_KEY } from "@/features/accounts/api";
+import { useDraftStore } from "@/features/messaging/draft-store";
 import { HomePage, type HomePageProps } from "@/features/accounts/pages/HomePage";
 import { AppShell } from "@/features/shell/AppShell";
 import {
@@ -649,6 +650,7 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
 
     // Sibling-tab BroadcastChannel sign out with AuthBootstrap mounted
     useAuthStore.getState().setSession(BASE_SESSION);
+    useDraftStore.getState().setDraft("conv-1", "Unsent sibling draft");
     renderAppRouter({ initialEntry: "/conversations/conv-1", withBootstrap: true });
     await waitFor(() => {
       expect(screen.getByRole("heading", { level: 1, name: "Maya Chen" })).toBeInTheDocument();
@@ -664,6 +666,7 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
     });
     expect(screen.queryByText("Maya Chen")).not.toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(useDraftStore.getState().getDraft("conv-1")).toBe("");
     peerChannel.close();
   });
 
