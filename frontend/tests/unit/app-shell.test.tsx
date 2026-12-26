@@ -1804,3 +1804,174 @@ describe("AppShell messaging feed and composer integration (Phase 6)", () => {
     expect(composer).toHaveValue("");
   });
 });
+
+describe("AppShell strict text-only media rejection (US5 - T054)", () => {
+  beforeEach(() => {
+    setViewportWidth(1280);
+    useAuthStore.getState().setSession(BASE_SESSION);
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAuthStore.getState().reset();
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects dragged and dropped single or multiple media files anywhere in ConversationPanel with one dismissible polite notice", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShell({
+      initialEntry: "/conversations/dm-media",
+      conversations: [{ id: "dm-media", title: "Marco Diaz", partnerUsername: "marco_d", type: "dm" }],
+      width: 1280,
+    });
+
+    const panel = await screen.findByRole("main", { name: "Active conversation" });
+    const composer = screen.getByRole("textbox", { name: "Message" });
+
+    const cases = [
+      { target: panel, files: [new File(["img"], "photo.png", { type: "image/png" })] },
+      { target: composer, files: [new File(["doc"], "notes.pdf", { type: "application/pdf" })] },
+      { target: panel, files: [new File(["aud"], "clip.mp3", { type: "audio/mpeg" })] },
+      { target: panel, files: [new File(["vid"], "movie.mp4", { type: "video/mp4" })] },
+      {
+        target: panel,
+        files: [
+          new File(["a"], "one.png", { type: "image/png" }),
+          new File(["b"], "two.pdf", { type: "application/pdf" }),
+        ],
+      },
+    ];
+
+    for (const testCase of cases) {
+      const dataTransfer = {
+        types: ["Files"],
+        files: testCase.files,
+        items: testCase.files.map((file) => ({ kind: "file", type: file.type })),
+      };
+
+      const dragOverNotPrevented = fireEvent.dragOver(testCase.target, { dataTransfer });
+      expect(dragOverNotPrevented).toBe(false);
+
+      const dropNotPrevented = fireEvent.drop(testCase.target, { dataTransfer });
+      expect(dropNotPrevented).toBe(false);
+
+      const notices = screen.getAllByText("Only text messages are supported.");
+      expect(notices).toHaveLength(1);
+      expect(notices[0]!.closest('[role="status"]')).not.toBeNull();
+    }
+
+    // Zero POST uploads/messages occurred.
+    const postCalls = fetchMock.mock.calls.filter(
+      ([, init]) => (init as RequestInit | undefined)?.method === "POST",
+    );
+    expect(postCalls).toHaveLength(0);
+
+    // Dismissible notice clears cleanly.
+    const dismissButton = screen.getByRole("button", { name: "Dismiss notice" });
+    expect(dismissButton.className).toContain("min-h-11");
+    expect(dismissButton.className).toContain("min-w-11");
+    await user.click(dismissButton);
+    expect(screen.queryByText("Only text messages are supported.")).not.toBeInTheDocument();
+  });
+
+  it("shows the single dismissible polite notice when pasting media into MessageComposer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages")) {
+          return new Response(
+            JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    renderShell({
+      initialEntry: "/conversations/dm-paste-shell",
+      conversations: [
+        { id: "dm-paste-shell", title: "Sofia Rios", partnerUsername: "Sofia_2026", type: "dm" },
+      ],
+      width: 1280,
+    });
+
+    const composer = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(composer, { target: { value: "Existing draft" } });
+
+    const notPrevented = fireEvent.paste(composer, {
+      clipboardData: {
+        files: [new File(["img"], "shot.png", { type: "image/png" })],
+        items: [
+          { kind: "string", type: "text/plain" },
+          { kind: "file", type: "image/png" },
+        ],
+        getData: (type: string) => (type === "text/plain" ? "extra" : ""),
+      },
+    });
+
+    expect(notPrevented).toBe(false);
+    expect(composer).toHaveValue("Existing draft");
+    const notice = screen.getByText("Only text messages are supported.");
+    expect(notice.closest('[role="status"]')).not.toBeNull();
+  });
+
+  it("renders zero prohibited controls across sidebar, header, and active DM panel", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages")) {
+          return new Response(
+            JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    const { container } = renderShell({
+      initialEntry: "/conversations/dm-clean",
+      conversations: [{ id: "dm-clean", title: "Marco Diaz", partnerUsername: "marco_d", type: "dm" }],
+      width: 1280,
+    });
+
+    await screen.findByRole("main", { name: "Active conversation" });
+
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: /^all$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /direct messages/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^groups$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^unread$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: /attach|upload|image|photo|file|voice|record|audio|sticker|gif|call|video|reaction|emoji|pin|disappear|reply|thread|bold|italic|format/i,
+      }),
+    ).not.toBeInTheDocument();
+  });
+});
