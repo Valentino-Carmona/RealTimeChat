@@ -51,9 +51,7 @@ class MessagingService:
             before=decoded_before,
         )
         next_cursor = (
-            encode_message_cursor(items[0].created_at, items[0].seq)
-            if has_more and items
-            else None
+            encode_message_cursor(items[0].created_at, items[0].seq) if has_more and items else None
         )
         return MessagePage(items=items, has_more=has_more, next_cursor=next_cursor)
 

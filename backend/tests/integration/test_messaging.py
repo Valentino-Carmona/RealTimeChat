@@ -481,4 +481,3 @@ async def test_seed_messages_hook_is_unmounted_outside_test_stub_mode() -> None:
             assert resp.status_code == 404
     finally:
         await dev_app.state.db_engine.dispose()
-

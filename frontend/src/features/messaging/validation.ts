@@ -22,11 +22,7 @@ export interface CappedPasteResult {
 const numberFormatter = new Intl.NumberFormat("en-US");
 
 export function countCodePoints(text: string): number {
-  let count = 0;
-  for (const _char of text) {
-    count += 1;
-  }
-  return count;
+  return Array.from(text).length;
 }
 
 export function sliceCodePoints(text: string, maxCodePoints: number): string {
