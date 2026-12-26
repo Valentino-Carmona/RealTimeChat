@@ -26,11 +26,17 @@ class MessagingService:
         *,
         session: AsyncSession,
         rate_limiter: RateLimiter | None = None,
+        repo: MessagingRepository | None = None,
+        conversations_service: ConversationsService | None = None,
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
-        self._repo = MessagingRepository(session)
-        self._conversations = ConversationsService(session=session)
+        self._repo = repo if repo is not None else MessagingRepository(session)
+        self._conversations = (
+            conversations_service
+            if conversations_service is not None
+            else ConversationsService(session=session)
+        )
 
     async def list_messages(
         self,

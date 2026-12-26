@@ -27,11 +27,15 @@ class ConversationsService:
         *,
         session: AsyncSession,
         rate_limiter: RateLimiter | None = None,
+        repo: ConversationsRepository | None = None,
+        accounts_repo: AccountsRepository | None = None,
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
-        self._repo = ConversationsRepository(session)
-        self._accounts_repo = AccountsRepository(session)
+        self._repo = repo if repo is not None else ConversationsRepository(session)
+        self._accounts_repo = (
+            accounts_repo if accounts_repo is not None else AccountsRepository(session)
+        )
 
     async def list_visible_dms(
         self,
