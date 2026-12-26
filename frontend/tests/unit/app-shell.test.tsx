@@ -2064,6 +2064,53 @@ describe("AppShell strict text-only media rejection (US5 - T054)", () => {
     expect(notice.closest('[role="status"]')).not.toBeNull();
   });
 
+  it("rejects non-text media pasted outside MessageComposer inside ConversationPanel", async () => {
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShell({
+      initialEntry: "/conversations/dm-paste-panel",
+      conversations: [
+        { id: "dm-paste-panel", title: "Marco Diaz", partnerUsername: "marco_d", type: "dm" },
+      ],
+      width: 1280,
+    });
+
+    const panel = await screen.findByRole("main", { name: "Active conversation" });
+    const feed = await screen.findByTestId("message-feed-scroll");
+
+    const notPrevented = fireEvent.paste(feed, {
+      clipboardData: {
+        types: ["Files"],
+        files: [new File(["img"], "pasted.png", { type: "image/png" })],
+        items: [{ kind: "file", type: "image/png" }],
+        getData: () => "",
+      },
+    });
+
+    expect(notPrevented).toBe(false);
+    const notices = within(panel).getAllByText("Only text messages are supported.");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.closest('[role="status"]')).not.toBeNull();
+
+    const postCalls = fetchMock.mock.calls.filter(
+      ([, init]) => (init as RequestInit | undefined)?.method === "POST",
+    );
+    expect(postCalls).toHaveLength(0);
+  });
+
   it("renders zero prohibited controls across sidebar, header, and active DM panel", async () => {
     vi.stubGlobal(
       "fetch",
