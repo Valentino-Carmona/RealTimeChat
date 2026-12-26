@@ -191,7 +191,7 @@
 ### Pair 1: Atomic clipboard paste media rejection
 
 - [X] T052 [P] [US5] [RED] Extend `frontend/tests/unit/message-composer.test.tsx` with failing tests verifying image-only paste calls `preventDefault()`, leaves draft unchanged, and invokes `onMediaRejected`; mixed text+image paste over existing non-empty draft rejects the entire paste atomically without modifying the draft; pure text paste still inserts and caps at 2,000 code points; and zero prohibited inputs/buttons (file, attachment, voice, sticker, GIF, call, reaction, pin, disappearing, reply/thread, rich-text toolbar) exist in `MessageComposer` (depends on T039; covers FR-027, FR-028, INV-6, AC-5.1, AC-5.2, Edge Cases)
-- [ ] T053 [US5] [GREEN] Add `onPaste` media inspection (`clipboardData.files.length > 0` or any `clipboardData.items` with `kind === "file"`) inside `frontend/src/features/messaging/components/MessageComposer.tsx`, calling `event.preventDefault()` atomically before plain-text logic and invoking `onMediaRejected` (depends on T052; covers FR-027, FR-028, INV-6, R-08)
+- [X] T053 [US5] [GREEN] Add `onPaste` media inspection (`clipboardData.files.length > 0` or any `clipboardData.items` with `kind === "file"`) inside `frontend/src/features/messaging/components/MessageComposer.tsx`, calling `event.preventDefault()` atomically before plain-text logic and invoking `onMediaRejected` (depends on T052; covers FR-027, FR-028, INV-6, R-08)
 
 ### Pair 2: Panel-wide drag/drop rejection & prohibited-controls guard
 
