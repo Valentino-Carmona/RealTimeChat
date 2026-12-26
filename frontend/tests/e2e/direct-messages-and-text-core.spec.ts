@@ -320,7 +320,7 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
     const composer = pageA.getByRole("textbox", { name: "Message" });
     await composer.fill("Hello Bob!");
     await composer.press("Enter");
-    await expect(pageA.getByText("Hello Bob!")).toBeVisible();
+    await expect(pageA.getByRole("log", { name: "Messages" }).getByText("Hello Bob!")).toBeVisible();
 
     const bobListAfter = await request.get(`${API_BASE_URL}/api/v1/conversations`, {
       headers: { Authorization: `Bearer ${bob.access_token}` },
@@ -543,7 +543,7 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
     await page.locator(`button[data-conversation-id="${dm.conversation.id}"]`).click();
 
     await expect(page.getByText("21 December 2026")).toBeVisible();
-    await expect(page.getByText("Yesterday")).toBeVisible();
+    await expect(page.getByText("Yesterday", { exact: true })).toBeVisible();
     await expect(page.getByText("Today", { exact: true })).toBeVisible();
 
     const ownBubble = page.locator('[data-alignment="right"]').filter({ hasText: "Today second" });
@@ -608,7 +608,7 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
     await expect(composer).toHaveValue("Keep this draft");
 
     // Dismiss notice and test drag/drop onto feed panel with multiple files.
-    await page.getByRole("button", { name: "Dismiss media notice" }).click();
+    await page.getByRole("button", { name: "Dismiss notice" }).click();
     const dropResult = await dispatchDropEvent(page, 'main[aria-label="Active conversation"]', [
       { name: "a.png", type: "image/png", content: "a" },
       { name: "b.txt", type: "text/plain", content: "b" },

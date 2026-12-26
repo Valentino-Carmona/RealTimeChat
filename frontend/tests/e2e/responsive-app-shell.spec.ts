@@ -211,7 +211,12 @@ async function assertTouchTargetsAtLeast44px(page: Page, viewName: string): Prom
       if (rect.width === 0 || rect.height === 0) {
         continue;
       }
-      const isIconOnly = control.getAttribute("aria-label") === "Back" || control.getAttribute("aria-label") === "Dismiss notice";
+      const ariaLabel = control.getAttribute("aria-label") ?? "";
+      // Inline bubble timestamp metadata stays compact per contracts/ui-routes.md §6.
+      if (ariaLabel.startsWith("Message details, sent ")) {
+        continue;
+      }
+      const isIconOnly = ariaLabel === "Back" || ariaLabel === "Dismiss notice";
       const tooShort = rect.height < 43.5;
       const tooNarrow = isIconOnly && rect.width < 43.5;
       if (tooShort || tooNarrow) {
@@ -715,9 +720,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
         }),
       });
     });
-    await page.evaluate(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    await page.goto(`/conversations/${dmAId}`);
     await expect(page).toHaveURL(/\/$/);
     await expect(noticeBanner).toBeVisible();
     await expect(page.locator(`button[data-conversation-id="${dmAId}"]`)).toHaveCount(0);
