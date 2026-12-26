@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.rate_limit import (
+    DIRECTORY_SEARCH_USER_RULE,
     LOGIN_FAIL_KEY_RULE,
     LOGIN_IP_RULE,
     RECOVERY_CONFIRM_IP_RULE,
@@ -31,7 +32,12 @@ from app.modules.accounts.api.schemas import (
     UpdateDisplayNameRequest,
     UserProfile,
 )
-from app.modules.accounts.domain.entities import EmailMessage
+from app.modules.accounts.domain.entities import (
+    MAX_DIRECTORY_RESULTS,
+    DirectoryUserEntry,
+    EmailMessage,
+    normalize_directory_query,
+)
 from app.modules.accounts.domain.errors import (
     AccountConflictError,
     AccountValidationError,
@@ -584,3 +590,26 @@ class AccountsService:
 
         await self._session.commit()
         return UserProfile.from_entity(updated)
+
+    async def search_directory(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_query: str,
+    ) -> list[DirectoryUserEntry]:
+        decision = self._rate_limiter.check(
+            f"dir_search:user:{current_user_id}",
+            DIRECTORY_SEARCH_USER_RULE,
+        )
+        if not decision.allowed:
+            raise RateLimitedError(decision.retry_after_seconds)
+
+        normalized = normalize_directory_query(raw_query)
+        if normalized is None:
+            return []
+
+        return await self._repo.search_directory_users(
+            query=normalized,
+            exclude_user_id=current_user_id,
+            limit=MAX_DIRECTORY_RESULTS,
+        )

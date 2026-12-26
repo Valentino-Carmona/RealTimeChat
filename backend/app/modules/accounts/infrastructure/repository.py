@@ -4,11 +4,14 @@ from datetime import datetime
 from typing import cast
 from uuid import UUID
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.accounts.domain.entities import (
+    MAX_DIRECTORY_RESULTS,
     DeviceSession,
+    DirectoryUserEntry,
+    NormalizedDirectoryQuery,
     PasswordResetToken,
     RevocationReason,
     UserAccount,
@@ -71,6 +74,66 @@ class AccountsRepository:
         stmt = select(UserModel).where(UserModel.id == user_id)
         model = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_user_entity(model) if model is not None else None
+
+    async def get_users_by_ids(
+        self, user_ids: list[UUID] | set[UUID]
+    ) -> dict[UUID, DirectoryUserEntry]:
+        if not user_ids:
+            return {}
+        stmt = select(
+            UserModel.id,
+            UserModel.display_name,
+            UserModel.username,
+        ).where(UserModel.id.in_(user_ids))
+        rows = (await self._session.execute(stmt)).all()
+        return {
+            row.id: DirectoryUserEntry(
+                id=row.id,
+                display_name=row.display_name,
+                username=row.username,
+            )
+            for row in rows
+        }
+
+    async def search_directory_users(
+        self,
+        *,
+        query: NormalizedDirectoryQuery,
+        exclude_user_id: UUID,
+        limit: int = MAX_DIRECTORY_RESULTS,
+    ) -> list[DirectoryUserEntry]:
+        username_match = UserModel.username_normalized.like(query.like_pattern, escape="\\")
+        if query.username_only:
+            match_clause: ColumnElement[bool] = username_match
+        else:
+            display_name_match = func.lower(UserModel.display_name).like(
+                query.like_pattern, escape="\\"
+            )
+            match_clause = or_(username_match, display_name_match)
+
+        stmt = (
+            select(
+                UserModel.id,
+                UserModel.display_name,
+                UserModel.username,
+            )
+            .where(UserModel.id != exclude_user_id, match_clause)
+            .order_by(
+                func.lower(UserModel.display_name).asc(),
+                UserModel.username_normalized.asc(),
+                UserModel.id.asc(),
+            )
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [
+            DirectoryUserEntry(
+                id=row.id,
+                display_name=row.display_name,
+                username=row.username,
+            )
+            for row in rows
+        ]
 
     async def get_user_by_id_for_update(self, user_id: UUID) -> UserAccount | None:
         stmt = select(UserModel).where(UserModel.id == user_id).with_for_update()
