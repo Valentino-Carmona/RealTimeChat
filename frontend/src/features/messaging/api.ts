@@ -58,7 +58,7 @@ export function flattenMessagePages(
   // Pages are fetched newest-first; iterate from oldest page to newest page.
   for (let i = data.pages.length - 1; i >= 0; i -= 1) {
     const page = data.pages[i];
-    if (!page) {
+    if (!page || !Array.isArray(page.items)) {
       continue;
     }
     for (const item of page.items) {

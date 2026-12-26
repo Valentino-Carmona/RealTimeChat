@@ -677,12 +677,22 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
       display_name: "Jordan  Lee",
       updated_at: "2026-12-25T15:00:00Z",
     };
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(updatedUser), {
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+      return new Response(JSON.stringify(updatedUser), {
         status: 200,
         headers: { "Content-Type": "application/json" },
-      }),
-    );
+      });
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     useAuthStore.getState().setSession(BASE_SESSION);
@@ -1639,5 +1649,158 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
       expect(latest.pathname).toBe("/");
     });
     expect(await screen.findByText("That conversation is not available.")).toBeInTheDocument();
+  });
+});
+
+describe("AppShell messaging feed and composer integration (Phase 6)", () => {
+  beforeEach(() => {
+    setViewportWidth(1280);
+    useAuthStore.getState().setSession(BASE_SESSION);
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAuthStore.getState().reset();
+    vi.unstubAllGlobals();
+  });
+
+  it("displays partner @username below h1 on mobile while preserving h1 focus and Back restoration", async () => {
+    const user = userEvent.setup();
+    const dmConversations: readonly ConversationSummary[] = [
+      { id: "dm-1", title: "Marco Diaz", partnerUsername: "marco_d", type: "dm" },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages")) {
+          return new Response(
+            JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    renderShell({ initialEntry: "/", conversations: dmConversations, width: 390 });
+
+    const listButton = screen.getByRole("button", { name: /Marco Diaz/i });
+    await user.click(listButton);
+
+    const heading = await screen.findByRole("heading", { level: 1, name: "Marco Diaz" });
+    expect(heading).toHaveFocus();
+
+    const header = heading.closest("header");
+    expect(header).not.toBeNull();
+    expect(within(header!).getByText("@marco_d")).toBeInTheDocument();
+    expect(
+      await screen.findByText("No messages yet. Say hello to start the conversation."),
+    ).toBeInTheDocument();
+
+    const backButton = screen.getByRole("button", { name: "Back" });
+    await user.click(backButton);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Marco Diaz/i })).toHaveFocus();
+    });
+  });
+
+  it("renders real DM messages in MessageFeed, loads older messages, and sends a new message via MessageComposer", async () => {
+    const user = userEvent.setup();
+    const dmConversations: readonly ConversationSummary[] = [
+      { id: "dm-2", title: "Sofia Rios", partnerUsername: "Sofia_2026", type: "dm" },
+    ];
+
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/conversations/dm-2/messages") && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body)) as { body: string };
+        return new Response(
+          JSON.stringify({
+            id: "msg-3",
+            seq: 3,
+            conversation_id: "dm-2",
+            sender_id: BASE_USER.id,
+            sender_display_name: BASE_USER.display_name,
+            body: parsed.body,
+            created_at: new Date().toISOString(),
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (url.includes("/api/v1/conversations/dm-2/messages") && url.includes("before=cursor-1")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "msg-1",
+                seq: 1,
+                conversation_id: "dm-2",
+                sender_id: "user-sofia",
+                sender_display_name: "Sofia Rios",
+                body: "First older message",
+                created_at: "2026-12-20T12:00:00Z",
+              },
+            ],
+            has_more: false,
+            next_cursor: null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      if (url.includes("/api/v1/conversations/dm-2/messages")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "msg-2",
+                seq: 2,
+                conversation_id: "dm-2",
+                sender_id: "user-sofia",
+                sender_display_name: "Sofia Rios",
+                body: "Latest message from Sofia",
+                created_at: "2026-12-21T14:05:00Z",
+              },
+            ],
+            has_more: true,
+            next_cursor: "cursor-1",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderShell({ initialEntry: "/conversations/dm-2", conversations: dmConversations, width: 1280 });
+
+    expect(await screen.findByText("Latest message from Sofia")).toBeInTheDocument();
+    // DM bubbles omit sender display name even though the header shows it once.
+    const feedLog = screen.getByRole("log", { name: "Messages" });
+    expect(within(feedLog).queryByText("Sofia Rios")).not.toBeInTheDocument();
+
+    const loadOlder = screen.getByRole("button", { name: "Load older messages" });
+    await user.click(loadOlder);
+    expect(await screen.findByText("First older message")).toBeInTheDocument();
+
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await user.type(composer, "Hello Sofia!");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByText("Hello Sofia!")).toBeInTheDocument();
+    expect(composer).toHaveValue("");
   });
 });
