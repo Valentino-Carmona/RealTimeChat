@@ -119,7 +119,7 @@
 
 ### Pair 1: Backend messaging validators & keyset cursor codec
 
-- [ ] T029 [P] [US3] [RED] Write failing unit tests for `validate_message_body` (outer trim preserving internal spaces/newlines, `0`/spaces/tabs/newlines rejected, `1` code point & single emoji valid, exact `2000` code points incl. emojis valid, `2001` rejected, formatting symbols untouched) and `(created_at, seq)` base64url cursor encode/decode (valid round-trip, malformed/non-object/negative-seq/invalid-ISO rejected) in `backend/tests/unit/test_messaging_domain.py` (depends on T010; covers FR-014–FR-016, FR-019, FR-021, INV-4, INV-5, A-003, R-04, R-06)
+- [X] T029 [P] [US3] [RED] Write failing unit tests for `validate_message_body` (outer trim preserving internal spaces/newlines, `0`/spaces/tabs/newlines rejected, `1` code point & single emoji valid, exact `2000` code points incl. emojis valid, `2001` rejected, formatting symbols untouched) and `(created_at, seq)` base64url cursor encode/decode (valid round-trip, malformed/non-object/negative-seq/invalid-ISO rejected) in `backend/tests/unit/test_messaging_domain.py` (depends on T010; covers FR-014–FR-016, FR-019, FR-021, INV-4, INV-5, A-003, R-04, R-06)
 - [ ] T030 [US3] [GREEN] Create `backend/app/modules/messaging/domain/entities.py` (`MessageRecord`, `MessagePage`), `backend/app/modules/messaging/domain/errors.py` (`MessageValidationError`), `backend/app/modules/messaging/domain/validators.py` (`validate_message_body`), and `backend/app/modules/messaging/application/cursor.py` (`encode_message_cursor`, `decode_message_cursor`) (depends on T029; covers FR-014–FR-016, FR-019, FR-021, INV-4, INV-5, R-04, R-06)
 
 ### Pair 2: Backend messaging repository, service & REST endpoints
