@@ -1528,11 +1528,13 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
     expect((latest.state as { fromList?: boolean } | null)?.fromList).toBe(true);
     expect(searchInput).toHaveValue("");
 
-    const listNav = screen.getByRole("navigation", { name: "Conversation list" });
-    expect(within(listNav).getByRole("button", { name: /Marco Diaz/i })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    await waitFor(() => {
+      const listNav = screen.getByRole("navigation", { name: "Conversation list" });
+      expect(within(listNav).getByRole("button", { name: /Marco Diaz/i })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    });
   });
 
   it("shows loading wait state during initial conversations fetch, opens 200 direct link, and redirects 404 with notice", async () => {
