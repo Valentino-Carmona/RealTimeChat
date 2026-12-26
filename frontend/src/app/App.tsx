@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as React from "react";
 import { BrowserRouter } from "react-router-dom";
 import { AppRouter } from "@/app/router";
+import { useDraftStore } from "@/features/messaging/draft-store";
 import { refreshSessionSingleFlight } from "@/lib/api-client";
 import {
   clearAuthSession,
@@ -27,6 +28,7 @@ export function AuthBootstrap({ children, onSignedOut }: AuthBootstrapProps) {
 
     const unsubscribe = subscribeAuthSync({
       onSignedOut: () => {
+        useDraftStore.getState().clearAllDrafts();
         onSignedOutRef.current?.();
       },
     });
