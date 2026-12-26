@@ -39,6 +39,20 @@
   --info-border: #2563eb;
   --info-text: #1e40af;
 
+  --bubble-own: #d9f0e9;
+  --bubble-own-foreground: #0e2b25;
+  --bubble-own-meta: #2d584e;
+
+  --bubble-other: #ffffff;
+  --bubble-other-foreground: #111a17;
+  --bubble-other-meta: #43524d;
+
+  --notice-surface: #e8eeec;
+  --notice-foreground: #2e3d38;
+
+  --separator-surface: #e2ece9;
+  --separator-foreground: #1e3b34;
+
   --border: #c5d1cd;
   --input: #63736e;
   --ring: #0f6858;
@@ -86,6 +100,20 @@
   --info-border: #60a5fa;
   --info-text: #bfdbfe;
 
+  --bubble-own: #144d42;
+  --bubble-own-foreground: #eef6f4;
+  --bubble-own-meta: #b7dbd2;
+
+  --bubble-other: #1e2a26;
+  --bubble-other-foreground: #eef3f1;
+  --bubble-other-meta: #a7b8b3;
+
+  --notice-surface: #1b2824;
+  --notice-foreground: #c7d6d1;
+
+  --separator-surface: #1e2c28;
+  --separator-foreground: #dce7e3;
+
   --border: #33433e;
   --input: #7c8f89;
   --ring: #3dc9ac;
@@ -121,6 +149,16 @@
   --color-info-surface: var(--info-surface);
   --color-info-border: var(--info-border);
   --color-info-text: var(--info-text);
+  --color-bubble-own: var(--bubble-own);
+  --color-bubble-own-foreground: var(--bubble-own-foreground);
+  --color-bubble-own-meta: var(--bubble-own-meta);
+  --color-bubble-other: var(--bubble-other);
+  --color-bubble-other-foreground: var(--bubble-other-foreground);
+  --color-bubble-other-meta: var(--bubble-other-meta);
+  --color-notice-surface: var(--notice-surface);
+  --color-notice-foreground: var(--notice-foreground);
+  --color-separator-surface: var(--separator-surface);
+  --color-separator-foreground: var(--separator-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
