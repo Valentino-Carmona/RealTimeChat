@@ -1,5 +1,6 @@
+import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DirectorySearch } from "@/features/conversations/components/DirectorySearch";
 import type { DirectoryUserEntry } from "@/features/conversations/types";
@@ -52,6 +53,7 @@ describe("DirectorySearch", () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
   });
 
@@ -106,6 +108,7 @@ describe("DirectorySearch", () => {
           { id: "u2", display_name: "Maria Lopez", username: "mlopez" },
         ],
       });
+      await vi.runAllTimersAsync();
     });
 
     const marcoButton = screen.getByRole("button", { name: /Marco\s+Diaz/i });
@@ -129,7 +132,7 @@ describe("DirectorySearch", () => {
     fireEvent.change(input, { target: { value: "zzzzzz" } });
     await advanceDebounce(250);
     await act(async () => {
-      await Promise.resolve();
+      await vi.runAllTimersAsync();
     });
 
     expect(screen.getByRole("status")).toHaveTextContent("No users found.");
@@ -150,7 +153,7 @@ describe("DirectorySearch", () => {
     fireEvent.change(input, { target: { value: "mar" } });
     await advanceDebounce(250);
     await act(async () => {
-      await Promise.resolve();
+      await vi.runAllTimersAsync();
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -172,7 +175,7 @@ describe("DirectorySearch", () => {
     fireEvent.change(input, { target: { value: "mar" } });
     await advanceDebounce(250);
     await act(async () => {
-      await Promise.resolve();
+      await vi.runAllTimersAsync();
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -209,7 +212,7 @@ describe("DirectorySearch", () => {
     fireEvent.change(input, { target: { value: "@sofia" } });
     await advanceDebounce(250);
     await act(async () => {
-      await Promise.resolve();
+      await vi.runAllTimersAsync();
     });
 
     fireEvent.keyDown(input, { key: "Escape" });
