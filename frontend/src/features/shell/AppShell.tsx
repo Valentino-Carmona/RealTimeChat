@@ -95,14 +95,14 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
 
   const handleSelectConversation = useCallback(
     (nextConversationId: string) => {
-      if (activeConversation?.id === nextConversationId) {
+      if (activeConversationId === nextConversationId) {
         return;
       }
 
       setShowUnavailableNotice(false);
       const encodedId = encodeURIComponent(nextConversationId);
 
-      if (activeConversation === null) {
+      if (activeConversationId === null) {
         navigate(`/conversations/${encodedId}`, {
           state: { fromList: true } satisfies ShellLocationState,
         });
@@ -113,16 +113,16 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
         });
       }
     },
-    [activeConversation, fromList, navigate],
+    [activeConversationId, fromList, navigate],
   );
 
   const handleBackToList = useCallback(() => {
-    if (!activeConversation) {
+    if (activeConversationId === null) {
       return;
     }
 
     if (viewportMode === "mobile") {
-      pendingRestoreConversationIdRef.current = activeConversation.id;
+      pendingRestoreConversationIdRef.current = activeConversationId;
     } else {
       pendingRestoreConversationIdRef.current = null;
     }
@@ -132,7 +132,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
     } else {
       navigate("/", { replace: true });
     }
-  }, [activeConversation, fromList, navigate, viewportMode]);
+  }, [activeConversationId, fromList, navigate, viewportMode]);
 
   useEffect(() => {
     if (viewportMode === "desktop" && activeConversationId === null) {
@@ -192,7 +192,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
   }, [hasUnavailableFlag, location.key, location.pathname, navigate]);
 
   useEffect(() => {
-    if (!activeConversation) {
+    if (activeConversationId === null) {
       return;
     }
 
@@ -213,7 +213,7 @@ export function AppShell({ onSignOut, isSigningOut = false }: AppShellProps) {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [activeConversation, handleBackToList]);
+  }, [activeConversationId, handleBackToList]);
 
   if (!user) {
     return null;

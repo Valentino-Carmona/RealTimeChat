@@ -1332,4 +1332,46 @@ describe("AppShell calm empty states (T020)", () => {
 
     assertNoFakeOrProhibitedControls(document.body);
   });
+
+  it("does not re-subscribe the Escape keydown listener when active conversation object reference changes for the same id", () => {
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const firstList: readonly ConversationSummary[] = [{ id: "conv-1", title: "Maya Chen" }];
+    const secondList: readonly ConversationSummary[] = [{ id: "conv-1", title: "Maya Chen (Renamed)" }];
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/conversations/conv-1"]}>
+          <ConversationDataProvider value={firstList}>
+            <Routes>
+              <Route path="/conversations/:conversationId" element={<AppShell />} />
+            </Routes>
+          </ConversationDataProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const initialAdds = addSpy.mock.calls.filter(([type]) => type === "keydown").length;
+    const initialRemoves = removeSpy.mock.calls.filter(([type]) => type === "keydown").length;
+    expect(initialAdds).toBe(1);
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/conversations/conv-1"]}>
+          <ConversationDataProvider value={secondList}>
+            <Routes>
+              <Route path="/conversations/:conversationId" element={<AppShell />} />
+            </Routes>
+          </ConversationDataProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(addSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(initialAdds);
+    expect(removeSpy.mock.calls.filter(([type]) => type === "keydown").length).toBe(initialRemoves);
+  });
 });

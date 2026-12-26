@@ -284,6 +284,7 @@ async def test_refresh_rotates_token_and_extends_expires_at_by_30_days(
             update(DeviceSessionModel)
             .where(DeviceSessionModel.id == claims.session_id)
             .values(
+                created_at=past_activity,
                 last_activity_at=past_activity,
                 expires_at=past_activity + timedelta(days=30),
             )
@@ -376,7 +377,10 @@ async def test_refresh_previous_token_outside_15s_revokes_session_with_token_reu
         await session.execute(
             update(DeviceSessionModel)
             .where(DeviceSessionModel.id == claims.session_id)
-            .values(last_rotated_at=datetime.now(UTC) - timedelta(seconds=16))
+            .values(
+                created_at=datetime.now(UTC) - timedelta(seconds=30),
+                last_rotated_at=datetime.now(UTC) - timedelta(seconds=16),
+            )
         )
         await session.commit()
 
@@ -431,6 +435,7 @@ async def test_refresh_expired_idle_session_and_blank_token(
             update(DeviceSessionModel)
             .where(DeviceSessionModel.id == UUID(str(claims.session_id)))
             .values(
+                created_at=datetime.now(UTC) - timedelta(days=30),
                 last_activity_at=datetime.now(UTC) - timedelta(days=30),
                 expires_at=datetime.now(UTC),
             )

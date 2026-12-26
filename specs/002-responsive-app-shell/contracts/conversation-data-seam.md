@@ -40,7 +40,7 @@ export function useConversations(): readonly ConversationSummary[];
 - **Window property & event** (active ONLY when `VITE_ENABLE_SHELL_TEST_SEAM === "true"` and no `ConversationDataProvider` wraps the tree):
   - Property: `window.__RTC_SHELL_TEST_CONVERSATIONS__?: unknown`
   - Change notification event: `window.dispatchEvent(new CustomEvent("rtc:test-conversations-change"))`
-  - Input normalization: accepts an array of plain objects where `typeof item.id === "string" && item.id.trim().length > 0 && typeof item.title === "string" && item.title.trim().length > 0`, deduplicated by `id`. Any missing, non-array, or invalid value normalizes safely to `[]` (no thrown errors).
+  - Input normalization: accepts an array of plain objects (`Object.prototype` or `null` prototype; property reads wrapped in `try/catch`) where `typeof item.id === "string" && item.id.trim().length > 0` and `item.id` is URL-segment-safe (not `"."`, not `".."`, no `"/"`, and encodable with `encodeURIComponent`), and `typeof item.title === "string" && item.title.trim().length > 0`, deduplicated by `id`. Returned arrays and items are deeply frozen (`Object.freeze`). Any missing, non-array, throwing-getter, or invalid value normalizes safely to `[]` (no thrown errors).
   - Default when unset: `[]` (preserves 100% of `001` Playwright tests expecting zero conversations).
 
 ---

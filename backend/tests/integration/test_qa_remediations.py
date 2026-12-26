@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
+from uuid import UUID
 
 import httpx
 import jwt
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -22,7 +24,7 @@ from app.modules.accounts.application import service as service_module
 from app.modules.accounts.application.service import AccountsService
 from app.modules.accounts.domain.errors import InvalidOrExpiredResetTokenError
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
-from app.modules.accounts.infrastructure.models import DeviceSessionModel
+from app.modules.accounts.infrastructure.models import DeviceSessionModel, UserModel
 from app.modules.accounts.infrastructure.security import verify_password as original_verify
 
 
@@ -248,3 +250,92 @@ async def test_custom_access_token_ttl_propagates(
             assert claims["exp"] - claims["iat"] == 300
     finally:
         await custom_app.state.db_engine.dispose()
+
+
+async def test_register_rejects_non_ascii_email_u0130_with_422(
+    client: httpx.AsyncClient,
+) -> None:
+    resp = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Unicode Email",
+            "username": "unicode_email_u",
+            "email": "\u0130@example.com",
+            "password": "StrongPassword!2026",
+        },
+    )
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["error"]["code"] == "validation_error"
+    assert "email" in body["error"]["field_errors"]
+
+
+async def test_hardening_indexes_updated_at_trigger_and_temporal_checks(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    index_rows = (
+        (
+            await db_session.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE schemaname = 'public' AND indexname IN ("
+                    "'idx_device_sessions_user_id',"
+                    "'idx_device_sessions_expires_at',"
+                    "'idx_password_reset_tokens_user_id',"
+                    "'idx_password_reset_tokens_expires_at'"
+                    ")"
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert set(index_rows) == {
+        "idx_device_sessions_user_id",
+        "idx_device_sessions_expires_at",
+        "idx_password_reset_tokens_user_id",
+        "idx_password_reset_tokens_expires_at",
+    }
+
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Trigger User",
+            "username": "trigger_user",
+            "email": "trigger@example.com",
+            "password": "StrongPassword!2026",
+        },
+    )
+    assert reg.status_code == 201
+    user_id = UUID(reg.json()["user"]["id"])
+
+    user_row = (
+        await db_session.execute(select(UserModel).where(UserModel.id == user_id))
+    ).scalar_one()
+    initial_updated_at = user_row.updated_at
+
+    await asyncio.sleep(0.02)
+    await db_session.execute(
+        update(UserModel).where(UserModel.id == user_id).values(display_name="Trigger Updated")
+    )
+    await db_session.commit()
+    db_session.expire_all()
+
+    refreshed = (
+        await db_session.execute(select(UserModel).where(UserModel.id == user_id))
+    ).scalar_one()
+    assert refreshed.updated_at > initial_updated_at
+
+    now = datetime.now(UTC)
+    bad_session = DeviceSessionModel(
+        user_id=user_id,
+        refresh_token_hash="a" * 64,
+        created_at=now,
+        last_activity_at=now,
+        expires_at=now - timedelta(minutes=1),
+    )
+    db_session.add(bad_session)
+    with pytest.raises(IntegrityError):
+        await db_session.flush()
+    await db_session.rollback()

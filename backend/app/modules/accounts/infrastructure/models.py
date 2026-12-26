@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -45,6 +46,10 @@ class UserModel(Base):
             "char_length(email) BETWEEN 3 AND 254",
             name="ck_users_email_len",
         ),
+        CheckConstraint(
+            "updated_at >= created_at",
+            name="ck_users_updated_after_created",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -67,6 +72,7 @@ class UserModel(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=text("now()"),
+        onupdate=func.now(),
     )
 
 
@@ -84,6 +90,8 @@ class DeviceSessionModel(Base):
             "user_id",
             postgresql_where=text("revoked_at IS NULL"),
         ),
+        Index("idx_device_sessions_user_id", "user_id"),
+        Index("idx_device_sessions_expires_at", "expires_at"),
         CheckConstraint(
             "revocation_reason IS NULL OR "
             "revocation_reason IN ('logout', 'password_reset', 'token_reuse')",
@@ -92,6 +100,22 @@ class DeviceSessionModel(Base):
         CheckConstraint(
             "(revoked_at IS NULL) = (revocation_reason IS NULL)",
             name="ck_device_sessions_revoked_consistency",
+        ),
+        CheckConstraint(
+            "expires_at > created_at",
+            name="ck_device_sessions_expiry_after_create",
+        ),
+        CheckConstraint(
+            "last_activity_at >= created_at",
+            name="ck_device_sessions_last_activity_after_create",
+        ),
+        CheckConstraint(
+            "revoked_at IS NULL OR revoked_at >= created_at",
+            name="ck_device_sessions_revoked_after_create",
+        ),
+        CheckConstraint(
+            "last_rotated_at IS NULL OR last_rotated_at >= created_at",
+            name="ck_device_sessions_rotated_after_create",
         ),
     )
 
@@ -133,6 +157,8 @@ class PasswordResetTokenModel(Base):
             unique=True,
             postgresql_where=text("used_at IS NULL AND superseded_at IS NULL"),
         ),
+        Index("idx_password_reset_tokens_user_id", "user_id"),
+        Index("idx_password_reset_tokens_expires_at", "expires_at"),
         CheckConstraint(
             "expires_at > issued_at",
             name="ck_password_reset_tokens_expiry_after_issue",
@@ -140,6 +166,14 @@ class PasswordResetTokenModel(Base):
         CheckConstraint(
             "NOT (used_at IS NOT NULL AND superseded_at IS NOT NULL)",
             name="ck_password_reset_tokens_not_both_used_and_superseded",
+        ),
+        CheckConstraint(
+            "used_at IS NULL OR used_at >= issued_at",
+            name="ck_password_reset_tokens_used_after_issue",
+        ),
+        CheckConstraint(
+            "superseded_at IS NULL OR superseded_at >= issued_at",
+            name="ck_password_reset_tokens_superseded_after_issue",
         ),
     )
 

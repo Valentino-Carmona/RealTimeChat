@@ -2,7 +2,7 @@
 
 **Feature Branch**: `002-responsive-app-shell`  
 **Created**: 2026-12-25  
-**Status**: Draft  
+**Status**: Implemented  
 **Input**: User story `US-23` (3 SP) from `docs/user-stories/05-interface-navigation-and-sidebar.md` for RealTimeChat Sprint 1 (`002-responsive-app-shell`), governed by `.specify/memory/constitution.md` (v1.1.0) and continuing `specs/001-accounts-and-sessions/spec.md`.
 
 ---

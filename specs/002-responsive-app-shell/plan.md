@@ -172,6 +172,7 @@ RealTimeChat/
     │   │           └── ConversationPanel.tsx # Active conversation header (mobile ← Back + focusable <h1>) + open body seam for 003
     └── tests/
         ├── unit/
+        │   ├── conversation-data.test.tsx
         │   ├── use-viewport-mode.test.tsx
         │   └── app-shell.test.tsx       # Desktop/mobile duality, history stack, unavailable notice, Escape, focus, zero fake controls
         └── e2e/

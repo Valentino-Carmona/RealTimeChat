@@ -153,4 +153,44 @@ describe("ConversationDataProvider and useConversations", () => {
     unmount();
     expect(removeEventListenerSpy).toHaveBeenCalledWith(SEAM_EVENT_NAME, expect.any(Function));
   });
+
+  it("rejects URL-unsafe ids, non-plain objects, throwing getters, and freezes normalized output", () => {
+    vi.stubEnv("VITE_ENABLE_SHELL_TEST_SEAM", "true");
+    const throwingItem = {};
+    Object.defineProperty(throwingItem, "id", {
+      enumerable: true,
+      get() {
+        throw new Error("hostile getter");
+      },
+    });
+    const dateLike = new Date();
+    Object.assign(dateLike, { id: "date-id", title: "Date Chat" });
+    const mapLike = new Map();
+    Object.assign(mapLike, { id: "map-id", title: "Map Chat" });
+    const nullProto = Object.create(null) as Record<string, unknown>;
+    nullProto.id = "null-proto-id";
+    nullProto.title = "Null Proto Chat";
+
+    setTestSeamConversations([
+      { id: ".", title: "Dot" },
+      { id: "..", title: "DotDot" },
+      { id: "a/b", title: "Slash" },
+      { id: "\uD800", title: "Lone Surrogate" },
+      dateLike,
+      mapLike,
+      throwingItem,
+      nullProto,
+      { id: "safe-id", title: "Safe Chat" },
+    ]);
+
+    const { result } = renderHook(() => useConversations());
+
+    expect(result.current).toEqual([
+      { id: "null-proto-id", title: "Null Proto Chat" },
+      { id: "safe-id", title: "Safe Chat" },
+    ]);
+    expect(Object.isFrozen(result.current)).toBe(true);
+    expect(Object.isFrozen(result.current[0])).toBe(true);
+    expect(Object.isFrozen(result.current[1])).toBe(true);
+  });
 });
