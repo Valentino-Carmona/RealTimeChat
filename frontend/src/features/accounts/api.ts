@@ -14,6 +14,7 @@ import {
   CONVERSATIONS_QUERY_KEY,
   DIRECTORY_SEARCH_QUERY_KEY,
 } from "@/features/conversations/api";
+import { useDraftStore } from "@/features/messaging/draft-store";
 import { apiRequest } from "@/lib/api-client";
 import {
   clearAuthSession,
@@ -74,6 +75,7 @@ export function useLogout() {
     },
     onSettled: () => {
       clearAuthSession({ broadcast: true });
+      useDraftStore.getState().clearAllDrafts();
       queryClient.clear();
       navigate("/login", { replace: true });
     },
