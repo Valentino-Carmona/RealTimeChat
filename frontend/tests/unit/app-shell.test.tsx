@@ -677,12 +677,22 @@ describe("AppRouter integration, guards, SettingsPage round trip, and HomePage w
       display_name: "Jordan  Lee",
       updated_at: "2026-12-25T15:00:00Z",
     };
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(updatedUser), {
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/messages")) {
+        return new Response(
+          JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+      return new Response(JSON.stringify(updatedUser), {
         status: 200,
         headers: { "Content-Type": "application/json" },
-      }),
-    );
+      });
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     useAuthStore.getState().setSession(BASE_SESSION);
@@ -1651,7 +1661,7 @@ describe("AppShell messaging feed and composer integration (Phase 6)", () => {
 
   afterEach(() => {
     cleanup();
-    useAuthStore.getState().clearSession();
+    useAuthStore.getState().reset();
     vi.unstubAllGlobals();
   });
 
