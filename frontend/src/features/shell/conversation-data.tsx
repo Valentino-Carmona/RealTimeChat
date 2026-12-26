@@ -25,6 +25,26 @@ const TEST_SEAM_CHANGE_EVENT = "rtc:test-conversations-change";
 
 const ConversationDataContext = createContext<readonly ConversationSummary[] | null>(null);
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+function isUrlSafeSegmentId(id: string): boolean {
+  if (id === "." || id === ".." || id.includes("/")) {
+    return false;
+  }
+  try {
+    encodeURIComponent(id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeSeamConversations(raw: unknown): readonly ConversationSummary[] {
   if (!Array.isArray(raw)) {
     return EMPTY_CONVERSATIONS;
@@ -34,29 +54,38 @@ function normalizeSeamConversations(raw: unknown): readonly ConversationSummary[
   const normalized: ConversationSummary[] = [];
 
   for (const item of raw) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    if (!isPlainObject(item)) {
       continue;
     }
 
-    const candidate = item as { id?: unknown; title?: unknown };
+    let id: unknown;
+    let title: unknown;
+    try {
+      id = item.id;
+      title = item.title;
+    } catch {
+      continue;
+    }
+
     if (
-      typeof candidate.id !== "string" ||
-      candidate.id.trim().length === 0 ||
-      typeof candidate.title !== "string" ||
-      candidate.title.trim().length === 0
+      typeof id !== "string" ||
+      id.trim().length === 0 ||
+      !isUrlSafeSegmentId(id) ||
+      typeof title !== "string" ||
+      title.trim().length === 0
     ) {
       continue;
     }
 
-    if (seenIds.has(candidate.id)) {
+    if (seenIds.has(id)) {
       continue;
     }
 
-    seenIds.add(candidate.id);
-    normalized.push({ id: candidate.id, title: candidate.title });
+    seenIds.add(id);
+    normalized.push(Object.freeze({ id, title }));
   }
 
-  return normalized.length === 0 ? EMPTY_CONVERSATIONS : normalized;
+  return normalized.length === 0 ? EMPTY_CONVERSATIONS : Object.freeze(normalized);
 }
 
 function readTestSeamConversations(): readonly ConversationSummary[] {
