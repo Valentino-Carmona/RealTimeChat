@@ -19,7 +19,7 @@ Runnable end-to-end validation guide for `002-responsive-app-shell` (`US-23`, 3 
 Start PostgreSQL and ensure migrations are up to date (required for full E2E auth journeys):
 
 ```bash
-docker compose up -d postgres
+docker compose up -d db
 cd backend
 APP_ENV=test EMAIL_PROVIDER=stub \
   DATABASE_URL=postgresql+asyncpg://realtimechat:realtimechat@127.0.0.1:5432/realtimechat \
