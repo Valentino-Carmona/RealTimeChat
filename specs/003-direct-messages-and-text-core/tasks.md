@@ -38,7 +38,7 @@
 
 ### Pair 1: Log redaction & `Cache-Control: no-store` middleware coverage
 
-- [ ] T005 [RED] Write failing unit tests verifying `message_body` redaction in structured JSON logs and `Cache-Control: no-store` / `Pragma: no-cache` headers on `/api/v1/users/search` and `/api/v1/conversations*` in `backend/tests/unit/test_config_and_logging.py` (depends on T004; covers FR-001, INV-1, R-13)
+- [X] T005 [RED] Write failing unit tests verifying `message_body` redaction in structured JSON logs and `Cache-Control: no-store` / `Pragma: no-cache` headers on `/api/v1/users/search` and `/api/v1/conversations*` in `backend/tests/unit/test_config_and_logging.py` (depends on T004; covers FR-001, INV-1, R-13)
 - [ ] T006 [GREEN] Extend `_NO_STORE_PREFIXES` with `"/api/v1/users/search"` and `"/api/v1/conversations"` in `backend/app/main.py` (depends on T005; covers FR-001, INV-1, R-13)
 
 ### Database models, migration `0003` & test database cleanup
