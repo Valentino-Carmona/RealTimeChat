@@ -11,18 +11,18 @@ interface EmptyStateCopy {
 const EMPTY_STATE_COPY: Record<EmptyStateVariant, EmptyStateCopy> = {
   "desktop-zero": {
     heading: "Start a conversation",
-    description: "To start chatting, search the directory for a person or create a new group.",
+    description: "To start chatting, search for a person by name or @username in the sidebar.",
     showIcon: true,
   },
   "mobile-zero": {
     heading: "No conversations yet",
-    description: "To start chatting, search the directory for a person or create a new group.",
+    description: "Search for a person above to start a direct message.",
     showIcon: false,
   },
   "desktop-unselected": {
     heading: "Select a conversation",
     description:
-      "Select a conversation from the list, search the directory for a person, or create a new group.",
+      "Select a conversation from the list, or search for a person by name or @username.",
     showIcon: true,
   },
 };
