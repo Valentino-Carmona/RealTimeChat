@@ -11,6 +11,14 @@ import {
 } from "@/features/conversations/api";
 import { DirectorySearch } from "@/features/conversations/components/DirectorySearch";
 import type { DirectoryUserEntry } from "@/features/conversations/types";
+import {
+  flattenMessagePages,
+  useMessagesInfiniteQuery,
+  useSendMessage,
+} from "@/features/messaging/api";
+import { MessageComposer } from "@/features/messaging/components/MessageComposer";
+import { MessageFeed } from "@/features/messaging/components/MessageFeed";
+import { toUserMessageFeedItem } from "@/features/messaging/types";
 import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
 import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
 import { ShellSidebar } from "@/features/shell/components/ShellSidebar";
@@ -114,6 +122,29 @@ export function AppShell({
 
   const activeConversation = listConversation ?? detailConversation;
   const activeConversationId = activeConversation?.id ?? null;
+
+  const messagesQuery = useMessagesInfiniteQuery(activeConversationId, {
+    enabled: Boolean(user) && activeConversationId !== null,
+  });
+  const sendMessage = useSendMessage(activeConversationId ?? "");
+
+  const feedItems = flattenMessagePages(messagesQuery.data).map(toUserMessageFeedItem);
+
+  const handleSendMessage = useCallback(
+    async (body: string) => {
+      if (!activeConversationId) {
+        return;
+      }
+      await sendMessage.mutateAsync(body);
+    },
+    [activeConversationId, sendMessage],
+  );
+
+  const handleLoadOlderMessages = useCallback(() => {
+    if (messagesQuery.hasNextPage && !messagesQuery.isFetchingNextPage) {
+      void messagesQuery.fetchNextPage();
+    }
+  }, [messagesQuery]);
 
   const isResolvingConversation =
     Boolean(user) &&
@@ -375,6 +406,29 @@ export function AppShell({
     </Button>
   );
 
+  const activeFeedElement =
+    activeConversation && messagesQuery.isLoading ? (
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-8">
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading messages...
+        </p>
+      </div>
+    ) : (
+      <MessageFeed
+        conversationType="dm"
+        currentUserId={user.id}
+        items={feedItems}
+        hasMore={Boolean(messagesQuery.hasNextPage)}
+        isLoadingOlder={messagesQuery.isFetchingNextPage}
+        onLoadOlder={handleLoadOlderMessages}
+        emptyPrompt="No messages yet. Say hello to start the conversation."
+      />
+    );
+
+  const activeComposerElement = activeConversation ? (
+    <MessageComposer conversationId={activeConversation.id} onSend={handleSendMessage} />
+  ) : null;
+
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
       {isDesktop ? (
@@ -393,7 +447,11 @@ export function AppShell({
           />
 
           {activeConversation ? (
-            <ConversationPanel conversation={activeConversation} />
+            <ConversationPanel
+              conversation={activeConversation}
+              feed={activeFeedElement}
+              composer={activeComposerElement}
+            />
           ) : isResolvingConversation ? (
             loadingConversationPanel
           ) : (
@@ -413,6 +471,8 @@ export function AppShell({
           conversation={activeConversation}
           titleHeadingRef={titleHeadingRef}
           backButton={mobileBackButton}
+          feed={activeFeedElement}
+          composer={activeComposerElement}
         />
       ) : isResolvingConversation ? (
         loadingConversationPanel
