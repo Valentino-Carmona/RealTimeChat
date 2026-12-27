@@ -1,0 +1,127 @@
+import type { DirectoryUserEntry } from "../conversations/types";
+
+export interface EventEnvelope<TType extends string, TPayload> {
+  v: 1;
+  type: TType;
+  event_id: string;
+  occurred_at: string;
+  payload: TPayload;
+}
+
+export interface PingClientFrame {
+  v: 1;
+  type: "ping";
+}
+
+export interface RealtimeConversationSummary {
+  id: string;
+  type: "dm" | "group";
+  title: string;
+  partner: DirectoryUserEntry | null;
+  created_at: string;
+  last_message_at: string | null;
+  effective_activity_at: string;
+  last_message_preview: string | null;
+  last_message_sender_id: string | null;
+  unread_count: number;
+  first_unread_seq: number | null;
+  last_read_seq: number | null;
+}
+
+export interface RealtimeMessagePayload {
+  id: string;
+  seq: number;
+  conversation_id: string;
+  sender_id: string;
+  sender_display_name: string;
+  body: string;
+  created_at: string;
+}
+
+export interface ConnectedPayload {
+  server_time: string;
+}
+
+export type PongPayload = Record<string, never>;
+
+export interface MessageCreatedPayload {
+  conversation: RealtimeConversationSummary;
+  message: RealtimeMessagePayload;
+}
+
+export interface ReadStateUpdatedPayload {
+  conversation_id: string;
+  last_read_seq: number | null;
+  unread_count: number;
+  first_unread_seq: number | null;
+  last_read_at: string | null;
+}
+
+export interface EditedMessageDetail {
+  id: string;
+  seq: number;
+  body: string;
+  edited_at: string;
+}
+
+export interface MessageEditedPayload {
+  conversation_id: string;
+  message: EditedMessageDetail;
+  affected_reply_ids: string[];
+  updated_preview: string | null;
+}
+
+export interface MessageDeletedPayload {
+  conversation_id: string;
+  message_id: string;
+  seq: number;
+  deleted_placeholder: string;
+  affected_reply_ids: string[];
+  updated_preview: string | null;
+}
+
+export type GroupUpdateAction =
+  | "renamed"
+  | "member_added"
+  | "member_removed"
+  | "role_promoted"
+  | "role_demoted"
+  | "member_left";
+
+export interface GroupSystemNotice {
+  id: string;
+  seq: number;
+  text: string;
+  created_at: string;
+}
+
+export interface GroupUpdatedPayload {
+  conversation_id: string;
+  action: GroupUpdateAction;
+  group_name: string;
+  read_only_for_viewer: boolean;
+  system_notice: GroupSystemNotice | null;
+  effective_activity_at: string;
+  affected_user_ids: string[];
+}
+
+export type ConnectedEvent = EventEnvelope<"connected", ConnectedPayload>;
+export type PongEvent = EventEnvelope<"pong", PongPayload>;
+export type MessageCreatedEvent = EventEnvelope<"message_created", MessageCreatedPayload>;
+export type ReadStateUpdatedEvent = EventEnvelope<"read_state_updated", ReadStateUpdatedPayload>;
+export type MessageEditedEvent = EventEnvelope<"message_edited", MessageEditedPayload>;
+export type MessageDeletedEvent = EventEnvelope<"message_deleted", MessageDeletedPayload>;
+export type GroupUpdatedEvent = EventEnvelope<"group_updated", GroupUpdatedPayload>;
+
+export type ActiveRealtimeServerEvent =
+  | ConnectedEvent
+  | PongEvent
+  | MessageCreatedEvent
+  | ReadStateUpdatedEvent;
+
+export type SeamRealtimeServerEvent =
+  | MessageEditedEvent
+  | MessageDeletedEvent
+  | GroupUpdatedEvent;
+
+export type RealtimeServerEvent = ActiveRealtimeServerEvent | SeamRealtimeServerEvent;
