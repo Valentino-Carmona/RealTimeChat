@@ -38,11 +38,11 @@ def ws_env(
         ws_ticket_store=ticket_store,
     )
     with TestClient(application) as tc:
-        tc.portal.call(_truncate_db, application.state.db_engine)
+        _call_portal(tc, _truncate_db, application.state.db_engine)
         try:
             yield application, tc, limiter
         finally:
-            tc.portal.call(_truncate_db, application.state.db_engine)
+            _call_portal(tc, _truncate_db, application.state.db_engine)
             email_sender.clear()
             limiter.reset_all()
 
@@ -50,6 +50,11 @@ def ws_env(
 async def _truncate_db(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
         await conn.execute(text(TRUNCATE_SQL))
+
+
+def _call_portal(tc: TestClient, func: Any, *args: Any) -> Any:
+    assert tc.portal is not None
+    return tc.portal.call(func, *args)
 
 
 def _register_user(
@@ -172,7 +177,7 @@ def test_ws_rejects_missing_unknown_expired_and_reused_tickets(
         ws_ticket_store=expired_store,
     )
     with TestClient(application) as tc:
-        tc.portal.call(_truncate_db, application.state.db_engine)
+        _call_portal(tc, _truncate_db, application.state.db_engine)
         alice = _register_user(
             tc,
             display_name="Alice",
@@ -180,14 +185,16 @@ def test_ws_rejects_missing_unknown_expired_and_reused_tickets(
             email="alice_exp@example.com",
         )
         expired_ticket = _issue_ticket(tc, alice["access_token"])
-        with pytest.raises(WebSocketDisconnect) as exc_expired:
-            with tc.websocket_connect(
+        with (
+            pytest.raises(WebSocketDisconnect) as exc_expired,
+            tc.websocket_connect(
                 f"/api/v1/ws?ticket={expired_ticket}",
                 headers={"origin": ALLOWED_ORIGIN},
-            ):
-                pass
+            ),
+        ):
+            pass
         assert exc_expired.value.code == 4401
-        tc.portal.call(_truncate_db, application.state.db_engine)
+        _call_portal(tc, _truncate_db, application.state.db_engine)
 
     # Verify missing, unknown, and reused tickets on a normal TTL store.
     normal_app = create_app(
@@ -197,7 +204,7 @@ def test_ws_rejects_missing_unknown_expired_and_reused_tickets(
         ws_ticket_store=InMemoryWsTicketStore(),
     )
     with TestClient(normal_app) as tc:
-        tc.portal.call(_truncate_db, normal_app.state.db_engine)
+        _call_portal(tc, _truncate_db, normal_app.state.db_engine)
         alice = _register_user(
             tc,
             display_name="Alice",
@@ -205,9 +212,11 @@ def test_ws_rejects_missing_unknown_expired_and_reused_tickets(
             email="alice_reuse@example.com",
         )
         for bad_path in ("/api/v1/ws", "/api/v1/ws?ticket=not-a-real-ticket"):
-            with pytest.raises(WebSocketDisconnect) as exc_bad:
-                with tc.websocket_connect(bad_path, headers={"origin": ALLOWED_ORIGIN}):
-                    pass
+            with (
+                pytest.raises(WebSocketDisconnect) as exc_bad,
+                tc.websocket_connect(bad_path, headers={"origin": ALLOWED_ORIGIN}),
+            ):
+                pass
             assert exc_bad.value.code == 4401
 
         ticket = _issue_ticket(tc, alice["access_token"])
@@ -217,14 +226,16 @@ def test_ws_rejects_missing_unknown_expired_and_reused_tickets(
         ) as ws:
             assert ws.receive_json()["type"] == "connected"
 
-        with pytest.raises(WebSocketDisconnect) as exc_reused:
-            with tc.websocket_connect(
+        with (
+            pytest.raises(WebSocketDisconnect) as exc_reused,
+            tc.websocket_connect(
                 f"/api/v1/ws?ticket={ticket}",
                 headers={"origin": ALLOWED_ORIGIN},
-            ):
-                pass
+            ),
+        ):
+            pass
         assert exc_reused.value.code == 4401
-        tc.portal.call(_truncate_db, normal_app.state.db_engine)
+        _call_portal(tc, _truncate_db, normal_app.state.db_engine)
 
 
 def test_ws_rejects_disallowed_origin_and_missing_origin_in_production(
@@ -239,12 +250,14 @@ def test_ws_rejects_disallowed_origin_and_missing_origin_in_production(
     )
     ticket = _issue_ticket(tc, alice["access_token"])
 
-    with pytest.raises(WebSocketDisconnect) as exc_origin:
-        with tc.websocket_connect(
+    with (
+        pytest.raises(WebSocketDisconnect) as exc_origin,
+        tc.websocket_connect(
             f"/api/v1/ws?ticket={ticket}",
             headers={"origin": "https://evil.example.com"},
-        ):
-            pass
+        ),
+    ):
+        pass
     assert exc_origin.value.code == 4403
 
     prod_settings = Settings(
@@ -260,9 +273,11 @@ def test_ws_rejects_disallowed_origin_and_missing_origin_in_production(
     )
     prod_app = create_app(prod_settings)
     with TestClient(prod_app) as prod_tc:
-        with pytest.raises(WebSocketDisconnect) as exc_missing:
-            with prod_tc.websocket_connect("/api/v1/ws?ticket=any"):
-                pass
+        with (
+            pytest.raises(WebSocketDisconnect) as exc_missing,
+            prod_tc.websocket_connect("/api/v1/ws?ticket=any"),
+        ):
+            pass
         assert exc_missing.value.code == 4403
 
 
@@ -284,12 +299,14 @@ def test_ws_rejects_session_revoked_between_ticket_and_upgrade(
     )
     assert logout_resp.status_code == 204
 
-    with pytest.raises(WebSocketDisconnect) as exc_revoked:
-        with tc.websocket_connect(
+    with (
+        pytest.raises(WebSocketDisconnect) as exc_revoked,
+        tc.websocket_connect(
             f"/api/v1/ws?ticket={ticket}",
             headers={"origin": ALLOWED_ORIGIN},
-        ):
-            pass
+        ),
+    ):
+        pass
     assert exc_revoked.value.code == 4401
 
 
@@ -375,7 +392,7 @@ def test_refresh_reuse_closes_socket_and_success_updates_expiry(
         new_expiry = broker._by_id[conn_id].session_expires_at
         assert new_expiry > old_expiry
 
-        tc.portal.call(_backdate_last_rotated_at, application.state.db_engine)
+        _call_portal(tc, _backdate_last_rotated_at, application.state.db_engine)
         reuse = tc.post("/api/v1/auth/refresh", json={"refresh_token": initial_refresh})
         assert reuse.status_code == 401
         assert broker.active_connection_count() == 0
@@ -638,9 +655,9 @@ def test_seam_events_dispatch_through_in_memory_broker(
             ),
         ).to_dict()
 
-        delivered_edit = tc.portal.call(broker.publish_to_user, alice_id, edited_evt)
-        delivered_delete = tc.portal.call(broker.publish_to_user, alice_id, deleted_evt)
-        delivered_group = tc.portal.call(broker.publish_to_user, alice_id, group_evt)
+        delivered_edit = _call_portal(tc, broker.publish_to_user, alice_id, edited_evt)
+        delivered_delete = _call_portal(tc, broker.publish_to_user, alice_id, deleted_evt)
+        delivered_group = _call_portal(tc, broker.publish_to_user, alice_id, group_evt)
         assert (delivered_edit, delivered_delete, delivered_group) == (1, 1, 1)
 
         assert ws_alice.receive_json()["type"] == "message_edited"
@@ -651,4 +668,3 @@ def test_seam_events_dispatch_through_in_memory_broker(
         assert bob_id != alice_id
         ws_bob.send_json({"v": 1, "type": "ping"})
         assert ws_bob.receive_json()["type"] == "pong"
-

@@ -123,12 +123,12 @@ function matchesFilter(
 }
 
 function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversationItem | null {
-  if (!conv.partner) {
+  if (conv.type !== "dm" || !conv.partner) {
     return null;
   }
   return {
     id: conv.id,
-    type: conv.type === "dm" ? "dm" : "dm",
+    type: "dm",
     partner: conv.partner,
     created_at: conv.created_at,
     last_message_at: conv.last_message_at,

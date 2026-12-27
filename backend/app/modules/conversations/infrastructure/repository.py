@@ -254,7 +254,9 @@ class ConversationsRepository:
         results: list[tuple[UUID, ConversationSummary]] = []
         for row in rows:
             effective_activity_at = (
-                row.last_message_at if row.last_message_at is not None else latest_message_created_at
+                row.last_message_at
+                if row.last_message_at is not None
+                else latest_message_created_at
             )
             summary = ConversationSummary(
                 id=row.conversation_id,

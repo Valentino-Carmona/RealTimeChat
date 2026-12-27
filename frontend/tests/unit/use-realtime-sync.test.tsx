@@ -74,6 +74,7 @@ describe("useRealtimeSync", () => {
         username: "alice",
         email: "alice@example.com",
         created_at: "2026-12-26T00:00:00Z",
+        updated_at: "2026-12-26T00:00:00Z",
       },
     });
   });
