@@ -3,13 +3,16 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.accounts.domain.entities import DirectoryUserEntry
 from app.modules.accounts.infrastructure.models import UserModel
-from app.modules.conversations.domain.entities import ConversationSummary
+from app.modules.conversations.domain.entities import (
+    ConversationSummary,
+    format_message_preview,
+)
 from app.modules.conversations.infrastructure.models import (
     ConversationMemberModel,
     ConversationModel,
@@ -199,3 +202,77 @@ class ConversationsRepository:
             ConversationMemberModel.user_id == user_id,
         )
         return (await self._session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def get_participant_summaries_for_message(
+        self,
+        *,
+        conversation_id: UUID,
+        latest_message_body: str,
+        latest_message_sender_id: UUID,
+        latest_message_created_at: datetime,
+    ) -> list[tuple[UUID, ConversationSummary]]:
+        """Return authoritative per-participant ConversationSummary rows for WS push.
+
+        Uses raw SQL against the messages table to avoid importing the messaging module
+        and preserve the acyclic DAG (messaging -> conversations -> realtime -> accounts).
+        """
+        preview = format_message_preview(latest_message_body)
+        stmt = text(
+            """
+            SELECT
+                cm.user_id AS viewer_id,
+                c.id AS conversation_id,
+                c.type AS conversation_type,
+                c.created_at AS created_at,
+                c.last_message_at AS last_message_at,
+                cm.last_read_seq AS last_read_seq,
+                u.id AS partner_id,
+                u.display_name AS partner_display_name,
+                u.username AS partner_username,
+                COALESCE(unread.unread_count, 0) AS unread_count,
+                unread.first_unread_seq AS first_unread_seq
+            FROM conversation_members cm
+            JOIN conversations c ON c.id = cm.conversation_id
+            JOIN users u ON u.id = CASE
+                WHEN c.dm_user_low_id = cm.user_id THEN c.dm_user_high_id
+                ELSE c.dm_user_low_id
+            END
+            LEFT JOIN LATERAL (
+                SELECT
+                    COUNT(*)::bigint AS unread_count,
+                    MIN(m.seq) AS first_unread_seq
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                  AND m.sender_id <> cm.user_id
+                  AND m.seq > COALESCE(cm.last_read_seq, 0)
+            ) unread ON TRUE
+            WHERE cm.conversation_id = :conversation_id
+              AND c.type = 'dm'
+            """
+        )
+        rows = (await self._session.execute(stmt, {"conversation_id": conversation_id})).all()
+        results: list[tuple[UUID, ConversationSummary]] = []
+        for row in rows:
+            effective_activity_at = (
+                row.last_message_at if row.last_message_at is not None else latest_message_created_at
+            )
+            summary = ConversationSummary(
+                id=row.conversation_id,
+                type="dm",
+                title=row.partner_display_name,
+                partner=DirectoryUserEntry(
+                    id=row.partner_id,
+                    display_name=row.partner_display_name,
+                    username=row.partner_username,
+                ),
+                created_at=row.created_at,
+                last_message_at=row.last_message_at,
+                effective_activity_at=effective_activity_at,
+                last_message_preview=preview,
+                last_message_sender_id=latest_message_sender_id,
+                unread_count=int(row.unread_count),
+                first_unread_seq=row.first_unread_seq,
+                last_read_seq=row.last_read_seq,
+            )
+            results.append((row.viewer_id, summary))
+        return results
