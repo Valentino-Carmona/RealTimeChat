@@ -22,6 +22,7 @@
 ---
 
 ## Phase 1: Setup (Shared Rate-Limit Rules & Type Definitions)
+**GitHub Issue**: [#74](https://github.com/Valentino-Carmona/RealTimeChat/issues/74)
 
 **Purpose**: Add shared rate-limit constants and frontend TypeScript contract types required before foundational TDD units begin.
 
@@ -31,6 +32,7 @@
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
+**GitHub Issue**: [#75](https://github.com/Valentino-Carmona/RealTimeChat/issues/75)
 
 **Purpose**: Database migration `0007_dm_hide_and_clear`, domain entities and `v: 1` control events, and the shared zero-dependency WCAG 2.2 AA action menu primitive.
 
@@ -56,6 +58,7 @@
 ---
 
 ## Phase 3: User Story 1 - Clear a direct message on one's own side (Priority: P1) - MVP
+**GitHub Issue**: [#76](https://github.com/Valentino-Carmona/RealTimeChat/issues/76)
 
 **Goal**: Deliver permanent, monotonic per-user direct message clearing with mandatory confirmation, strict partner isolation, empty sidebar preview at existing sort position/timestamp, zero unread count, reusable message-query visibility cutoff seam (for Sprint 5 `US-34`), unsent draft discard, and real-time multi-tab convergence. *(Source: `US-13`, 5 SP)*
 
@@ -82,6 +85,7 @@
 ---
 
 ## Phase 4: User Story 2 - Hide a direct message from the sidebar (Priority: P2)
+**GitHub Issue**: [#77](https://github.com/Valentino-Carmona/RealTimeChat/issues/77)
 
 **Goal**: Deliver non-destructive per-user DM hiding from both sidebar row action menus and the open DM header menu, clean active-view closure without spurious unavailable notices, unsent draft discard, preserved read/unread state and clear cutoffs, search/direct-link reopen with live `dm_unhidden` convergence, and automatic incoming-message reappearance at the top of the sidebar. *(Source: `US-12`, 2 SP)*
 
@@ -104,6 +108,7 @@
 ---
 
 ## Phase 5: Polish & Cross-Cutting Concerns
+**GitHub Issue**: [#78](https://github.com/Valentino-Carmona/RealTimeChat/issues/78)
 
 **Purpose**: Full Playwright E2E coverage across desktop, mobile `320px`, and multi-tab sessions (`V-01`–`V-08`), plus full CI quality-gate verification against `quickstart.md`.
 
