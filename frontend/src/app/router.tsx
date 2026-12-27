@@ -6,7 +6,11 @@ import { LoginPage } from "@/features/accounts/pages/LoginPage";
 import { RegisterPage } from "@/features/accounts/pages/RegisterPage";
 import { ResetPasswordPage } from "@/features/accounts/pages/ResetPasswordPage";
 import { SettingsPage } from "@/features/accounts/pages/SettingsPage";
-import { toConversationSummary, useConversationsQuery } from "@/features/conversations/api";
+import {
+  flattenConversationPages,
+  toConversationSummary,
+  useConversationsInfiniteQuery,
+} from "@/features/conversations/api";
 import { useRealtimeSync } from "@/features/realtime/use-realtime-sync";
 import { AppShell, type ShellLocationState } from "@/features/shell/AppShell";
 import {
@@ -16,15 +20,27 @@ import {
 import { useAuthStore } from "@/lib/auth-store";
 
 function RealConversationsShell() {
-  const query = useConversationsQuery();
+  const query = useConversationsInfiniteQuery("all");
   const conversations = useMemo(
-    () => (query.data?.items ?? []).map(toConversationSummary),
+    () => flattenConversationPages(query.data).map(toConversationSummary),
     [query.data],
   );
 
+  const handleLoadMore = () => {
+    if (query.hasNextPage && !query.isFetchingNextPage) {
+      void query.fetchNextPage();
+    }
+  };
+
   return (
     <ConversationDataProvider value={conversations}>
-      <AppShell isConversationsLoading={query.isLoading} enableDetailLookup />
+      <AppShell
+        isConversationsLoading={query.isLoading}
+        enableDetailLookup
+        hasMoreConversations={Boolean(query.hasNextPage)}
+        isFetchingNextPage={query.isFetchingNextPage}
+        onLoadMoreConversations={handleLoadMore}
+      />
     </ConversationDataProvider>
   );
 }
