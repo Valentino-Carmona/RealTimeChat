@@ -1,5 +1,8 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
-import { CONVERSATIONS_QUERY_KEY } from "@/features/conversations/api";
+import {
+  CONVERSATIONS_QUERY_KEY,
+  applyConversationClearedToCaches,
+} from "@/features/conversations/api";
 import type {
   ConversationListResponse,
   ConversationSummaryResponse,
@@ -22,6 +25,7 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   "pong",
   "message_created",
   "read_state_updated",
+  "dm_cleared",
   "message_edited",
   "message_deleted",
   "group_updated",
@@ -93,6 +97,13 @@ function hasValidPayload(type: string, payload: unknown): boolean {
     case "read_state_updated":
       return (
         isNonEmptyString(payload.conversation_id) &&
+        typeof payload.unread_count === "number"
+      );
+    case "dm_cleared":
+      return (
+        isNonEmptyString(payload.conversation_id) &&
+        isNonEmptyString(payload.cleared_at) &&
+        typeof payload.cleared_before_seq === "number" &&
         typeof payload.unread_count === "number"
       );
     case "message_edited":
@@ -368,6 +379,9 @@ export function applyRealtimeServerEvent(
       return;
     case "read_state_updated":
       applyReadStateUpdated(queryClient, event);
+      return;
+    case "dm_cleared":
+      applyConversationClearedToCaches(queryClient, event.payload);
       return;
     case "connected":
     case "pong":
