@@ -22,6 +22,7 @@ from app.modules.conversations.api.schemas import (
     OpenDmResponse,
 )
 from app.modules.conversations.application.service import ConversationsService
+from app.modules.conversations.domain.entities import SidebarFilter
 from app.modules.conversations.infrastructure.repository import (
     DEFAULT_SIDEBAR_PAGE_SIZE,
     MAX_VISIBLE_DMS_LIMIT,
@@ -39,12 +40,14 @@ conversations_router = APIRouter(prefix="/api/v1/conversations", tags=["conversa
 async def list_conversations(
     current_user: Annotated[UserAccount, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    sidebar_filter: Annotated[SidebarFilter, Query(alias="filter")] = "all",
     limit: Annotated[int, Query(ge=1, le=MAX_VISIBLE_DMS_LIMIT)] = DEFAULT_SIDEBAR_PAGE_SIZE,
     cursor: Annotated[str | None, Query()] = None,
 ) -> ConversationListResponse:
     service = ConversationsService(session=session)
     page = await service.list_visible_dms(
         current_user_id=current_user.id,
+        sidebar_filter=sidebar_filter,
         limit=limit,
         cursor=cursor,
     )

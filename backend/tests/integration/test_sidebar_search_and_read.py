@@ -585,7 +585,8 @@ async def test_list_conversations_filter_all_dm_groups_and_unread_full_set(
         if idx == 1:
             await db_session.execute(
                 text(
-                    "UPDATE conversations SET created_at = :ts, last_message_at = NULL WHERE id = :id"
+                    "UPDATE conversations SET created_at = :ts, last_message_at = NULL "
+                    "WHERE id = :id"
                 ),
                 {"ts": ts, "id": UUID(cid)},
             )

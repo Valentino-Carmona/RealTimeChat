@@ -130,7 +130,7 @@
 ### Backend: Full-Set Quick Filter Query Parameter
 
 - [X] T035 [US3] [RED] Write failing integration tests for `GET /api/v1/conversations?filter=all|dm|groups|unread` (strict filtering over full authorized set incl. unread row beyond page 1, `groups` returning empty page with zero synthetic rows, DESC activity ordering preserved, invalid `filter` returning `422`) in `backend/tests/integration/test_sidebar_search_and_read.py` (depends on T028; covers FR-013, FR-014, FR-016, FR-033, INV-4, INV-7, SC-004, R-06)
-- [ ] T036 [US3] [GREEN] Implement SQL `filter` predicate (`all`, `dm`, `groups`, `unread`) in `backend/app/modules/conversations/infrastructure/repository.py`, service layer in `backend/app/modules/conversations/application/service.py`, and query parameter validation in `backend/app/modules/conversations/api/router.py` to pass T035 (depends on T035; covers FR-013, FR-014, FR-016, INV-4, INV-7, R-06)
+- [X] T036 [US3] [GREEN] Implement SQL `filter` predicate (`all`, `dm`, `groups`, `unread`) in `backend/app/modules/conversations/infrastructure/repository.py`, service layer in `backend/app/modules/conversations/application/service.py`, and query parameter validation in `backend/app/modules/conversations/api/router.py` to pass T035 (depends on T035; covers FR-013, FR-014, FR-016, INV-4, INV-7, R-06)
 
 ### Frontend: `SidebarFilterTabs`, Empty States & Reset Lifecycle
 
