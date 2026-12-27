@@ -291,3 +291,139 @@ def test_ws_rejects_session_revoked_between_ticket_and_upgrade(
         ):
             pass
     assert exc_revoked.value.code == 4401
+
+
+async def _backdate_last_rotated_at(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE device_sessions SET last_rotated_at = now() - interval '60 seconds' "
+                "WHERE last_rotated_at IS NOT NULL"
+            )
+        )
+
+
+def _extract_reset_token(tc: TestClient) -> str:
+    import re
+
+    outbox = tc.get("/api/v1/__test__/outbox").json()
+    for message in reversed(outbox):
+        body = f"{message.get('text_content', '')} {message.get('html_content', '')}"
+        match = re.search(r"token=([A-Za-z0-9\-_]+)", body)
+        if match:
+            return match.group(1)
+    raise AssertionError("No password recovery token found in test outbox")
+
+
+def test_logout_immediately_closes_active_websocket_with_4401(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    application, tc, _ = ws_env
+    alice = _register_user(
+        tc,
+        display_name="Alice",
+        username="alice_logout",
+        email="alice_logout@example.com",
+    )
+    ticket = _issue_ticket(tc, alice["access_token"])
+
+    with tc.websocket_connect(
+        f"/api/v1/ws?ticket={ticket}",
+        headers={"origin": ALLOWED_ORIGIN},
+    ) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        logout_resp = tc.post(
+            "/api/v1/auth/logout",
+            headers=_auth_headers(alice["access_token"]),
+        )
+        assert logout_resp.status_code == 204
+        assert application.state.realtime_broker.active_connection_count() == 0
+
+        with pytest.raises(WebSocketDisconnect) as exc_close:
+            ws.receive_json()
+        assert exc_close.value.code == 4401
+
+    assert application.state.realtime_broker.active_connection_count() == 0
+
+
+def test_refresh_reuse_closes_socket_and_success_updates_expiry(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    application, tc, _ = ws_env
+    alice = _register_user(
+        tc,
+        display_name="Alice",
+        username="alice_refresh",
+        email="alice_refresh@example.com",
+    )
+    initial_refresh = alice["refresh_token"]
+    ticket = _issue_ticket(tc, alice["access_token"])
+
+    with tc.websocket_connect(
+        f"/api/v1/ws?ticket={ticket}",
+        headers={"origin": ALLOWED_ORIGIN},
+    ) as ws:
+        assert ws.receive_json()["type"] == "connected"
+        broker = application.state.realtime_broker
+        conn_id = next(iter(broker._by_id))
+        old_expiry = broker._by_id[conn_id].session_expires_at
+
+        rotated = tc.post("/api/v1/auth/refresh", json={"refresh_token": initial_refresh})
+        assert rotated.status_code == 200
+        new_expiry = broker._by_id[conn_id].session_expires_at
+        assert new_expiry > old_expiry
+
+        tc.portal.call(_backdate_last_rotated_at, application.state.db_engine)
+        reuse = tc.post("/api/v1/auth/refresh", json={"refresh_token": initial_refresh})
+        assert reuse.status_code == 401
+        assert broker.active_connection_count() == 0
+
+        with pytest.raises(WebSocketDisconnect) as exc_close:
+            ws.receive_json()
+        assert exc_close.value.code == 4401
+
+    assert application.state.realtime_broker.active_connection_count() == 0
+
+
+def test_password_recovery_confirm_closes_all_user_websockets(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    application, tc, _ = ws_env
+    alice = _register_user(
+        tc,
+        display_name="Alice",
+        username="alice_pwreset",
+        email="alice_pwreset@example.com",
+    )
+    ticket = _issue_ticket(tc, alice["access_token"])
+
+    with tc.websocket_connect(
+        f"/api/v1/ws?ticket={ticket}",
+        headers={"origin": ALLOWED_ORIGIN},
+    ) as ws:
+        assert ws.receive_json()["type"] == "connected"
+
+        req_resp = tc.post(
+            "/api/v1/auth/password-recovery/request",
+            json={"email": "alice_pwreset@example.com"},
+        )
+        assert req_resp.status_code == 202
+        reset_token = _extract_reset_token(tc)
+
+        confirm_resp = tc.post(
+            "/api/v1/auth/password-recovery/confirm",
+            json={
+                "token": reset_token,
+                "new_password": "NewStrongPassword456!",
+                "confirm_password": "NewStrongPassword456!",
+            },
+        )
+        assert confirm_resp.status_code == 200
+        assert application.state.realtime_broker.active_connection_count() == 0
+
+        with pytest.raises(WebSocketDisconnect) as exc_close:
+            ws.receive_json()
+        assert exc_close.value.code == 4401
+
+    assert application.state.realtime_broker.active_connection_count() == 0
+
