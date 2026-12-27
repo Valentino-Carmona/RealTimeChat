@@ -363,11 +363,13 @@ async def test_clear_dm_auth_not_found_and_rate_limit(
         assert r.status_code == 404, r.text
         assert r.json()["error"]["code"] == "conversation_unavailable"
 
-    # Rate limit: 10 / 60s per user
+    # Rate limit: 10 / 60s per user (use Bob who has zero prior /clear calls in this test)
     for _ in range(CONVERSATION_CLEAR_USER_RULE.max_attempts):
-        ok = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+        ok = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=_auth_headers(bob))
         assert ok.status_code == 200, ok.text
-    throttled = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+    throttled = await client.post(
+        f"/api/v1/conversations/{conv_id}/clear", headers=_auth_headers(bob)
+    )
     assert throttled.status_code == 429, throttled.text
     assert throttled.json()["error"]["code"] == "rate_limited"
     assert int(throttled.headers.get("retry-after", "0")) >= 1
