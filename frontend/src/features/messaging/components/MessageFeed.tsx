@@ -59,14 +59,12 @@ export function MessageFeed({
   const didInitialScrollRef = useRef(false);
   const prevFirstItemIdRef = useRef<string | null>(null);
   const prevLastItemIdRef = useRef<string | null>(null);
-  const prevLastIndexRef = useRef<number>(-1);
   const prevScrollHeightRef = useRef<number>(0);
   const prevScrollTopRef = useRef<number>(0);
 
   // Visit-scoped read tracking state (captured once per mount; keyed by conversationId in AppShell).
   const visitFirstUnreadSeqRef = useRef<number | null>(initialFirstUnreadSeq);
   const visitUnreadCountRef = useRef<number>(initialUnreadCount);
-  const dividerDismissedRef = useRef<boolean>(false);
   const hasMarkedInitialUnreadRef = useRef<boolean>(false);
   const unreadObserverFiredRef = useRef<boolean>(false);
   const highestSeenBottomSeqRef = useRef<number | null>(null);
@@ -211,7 +209,6 @@ export function MessageFeed({
       return;
     }
     prevOwnSendSignalRef.current = ownSendSignal;
-    dividerDismissedRef.current = true;
     setDividerDismissed(true);
     pendingNewCountRef.current = 0;
     setPendingNewCount(0);
@@ -238,7 +235,6 @@ export function MessageFeed({
       didInitialScrollRef.current = false;
       prevFirstItemIdRef.current = null;
       prevLastItemIdRef.current = null;
-      prevLastIndexRef.current = -1;
       prevScrollHeightRef.current = el.scrollHeight;
       prevScrollTopRef.current = el.scrollTop;
       return;
@@ -279,7 +275,6 @@ export function MessageFeed({
       const isOwnLast = lastItem?.kind === "user_message" && lastItem.senderId === currentUserId;
 
       if (isOwnLast) {
-        dividerDismissedRef.current = true;
         setDividerDismissed(true);
         pendingNewCountRef.current = 0;
         setPendingNewCount(0);
@@ -322,7 +317,6 @@ export function MessageFeed({
 
     prevFirstItemIdRef.current = firstItemId;
     prevLastItemIdRef.current = lastItemId;
-    prevLastIndexRef.current = items.length - 1;
     prevScrollHeightRef.current = el.scrollHeight;
     prevScrollTopRef.current = el.scrollTop;
   }, [
