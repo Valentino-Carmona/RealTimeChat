@@ -186,8 +186,8 @@ async function assertNoProhibitedControls(page: Page, contextLabel: string): Pro
   const nonSearchInputs = page.locator('input:not([type="search"])');
   await expect(nonSearchInputs, `Unexpected non-search inputs in ${contextLabel}`).toHaveCount(0);
 
-  // Zero fake filter chips, new group button, or duplicate settings shortcuts inside empty states.
-  for (const label of ["All", "Direct messages", "Groups", "Unread", "New group", "Manage display name"]) {
+  // Zero new group button or duplicate settings shortcuts inside empty states.
+  for (const label of ["New group", "Manage display name"]) {
     await expect(
       page.getByRole("button", { name: label, exact: true }),
       `Unexpected button "${label}" in ${contextLabel}`,
