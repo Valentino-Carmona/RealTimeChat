@@ -505,3 +505,138 @@ def test_clear_dm_broadcasts_dm_cleared_only_to_acting_user(
         bob_ws.send_json({"v": 1, "type": "ping"})
         bob_evt = bob_ws.receive_json()
         assert bob_evt["type"] == "pong"
+
+
+@pytest.mark.asyncio
+async def test_messages_endpoint_enforces_clear_cutoff_pagination_and_fresh_messages(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_msg_cut",
+        email="alice_msg_cut@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_msg_cut",
+        email="bob_msg_cut@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    dm = await _open_dm(client, alice_h, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    # Exchange 10 messages so pagination has a real pre-clear cursor.
+    for i in range(1, 11):
+        sender_h = alice_h if i % 2 == 1 else bob_h
+        await _send_message(client, sender_h, conv_id, f"Old message {i}")
+
+    pre_clear_page = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=5",
+        headers=alice_h,
+    )
+    assert pre_clear_page.status_code == 200
+    pre_clear_body = pre_clear_page.json()
+    assert pre_clear_body["has_more"] is True
+    stale_before_cursor = pre_clear_body["next_cursor"]
+    assert stale_before_cursor is not None
+
+    # Alice clears the DM.
+    clear_resp = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+    assert clear_resp.status_code == 200
+
+    # Initial load for Alice is completely empty.
+    alice_after = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=50",
+        headers=alice_h,
+    )
+    assert alice_after.status_code == 200
+    assert alice_after.json() == {"items": [], "has_more": False, "next_cursor": None}
+
+    # Stale pre-clear pagination cursor still returns zero pre-clear messages for Alice.
+    alice_stale_page = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=50&before={stale_before_cursor}",
+        headers=alice_h,
+    )
+    assert alice_stale_page.status_code == 200
+    assert alice_stale_page.json() == {"items": [], "has_more": False, "next_cursor": None}
+
+    # Bob still sees all 10 messages.
+    bob_all = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=50",
+        headers=bob_h,
+    )
+    assert bob_all.status_code == 200
+    assert len(bob_all.json()["items"]) == 10
+
+    # Sign out Alice and sign in again to verify durability.
+    await client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": alice["refresh_token"]},
+        headers=alice_h,
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "alice_msg_cut", "password": "ValidPass123!"},
+    )
+    assert login_resp.status_code == 200, login_resp.text
+    alice_h2 = _auth_headers(login_resp.json())
+
+    alice_relogin = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=50",
+        headers=alice_h2,
+    )
+    assert alice_relogin.status_code == 200
+    assert alice_relogin.json() == {"items": [], "has_more": False, "next_cursor": None}
+
+    # Fresh messages from Alice and Bob appear as the very first messages on Alice's side
+    # while continuing the full thread on Bob's side.
+    await _send_message(client, alice_h2, conv_id, "Fresh 1 from Alice")
+    await _send_message(client, bob_h, conv_id, "Fresh 2 from Bob")
+
+    alice_fresh = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=50",
+        headers=alice_h2,
+    )
+    assert alice_fresh.status_code == 200
+    assert [m["body"] for m in alice_fresh.json()["items"]] == [
+        "Fresh 1 from Alice",
+        "Fresh 2 from Bob",
+    ]
+    assert alice_fresh.json()["has_more"] is False
+
+    bob_continued = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=50",
+        headers=bob_h,
+    )
+    assert bob_continued.status_code == 200
+    bob_bodies = [m["body"] for m in bob_continued.json()["items"]]
+    assert len(bob_bodies) == 12
+    assert bob_bodies[-2:] == ["Fresh 1 from Alice", "Fresh 2 from Bob"]
+
+    # Simulate a future cleared_at (clock skew) and verify a newly sent message is still visible
+    # because create_message_and_touch_conversation clamps effective_created_at under lock.
+    future_cutoff = datetime.now(UTC) + timedelta(seconds=30)
+    await db_session.execute(
+        text(
+            "UPDATE conversation_members SET cleared_at = :ts, cleared_before_seq = 12 "
+            "WHERE conversation_id = :cid AND user_id = :uid"
+        ),
+        {"ts": future_cutoff, "cid": UUID(conv_id), "uid": UUID(_user_id(alice))},
+    )
+    await db_session.commit()
+
+    await _send_message(client, bob_h, conv_id, "Post-skew fresh message")
+    alice_post_skew = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=50",
+        headers=alice_h2,
+    )
+    assert alice_post_skew.status_code == 200
+    assert [m["body"] for m in alice_post_skew.json()["items"]] == ["Post-skew fresh message"]
+
