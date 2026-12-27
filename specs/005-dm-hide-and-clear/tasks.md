@@ -45,7 +45,7 @@
 
 ### Backend Domain Entities, `v: 1` Control Events & Rate-Limit Rules
 
-- [ ] T005 [P] [RED] Write failing unit tests for `v: 1` control event serialization (`dm_hidden`, `dm_unhidden`, `dm_cleared` with UTC timestamps), new domain entities (`ParticipantVisibility`, `HideConversationResult`, `ClearConversationResult`, `ConversationSummary.is_hidden`, `OpenDmResult.unhidden`), and `CONVERSATION_HIDE_USER_RULE` / `CONVERSATION_CLEAR_USER_RULE` thresholds in `backend/tests/unit/test_dm_hide_and_clear_domain.py` (depends on T001; covers FR-018, FR-020, INV-6, INV-7, R-04, R-05)
+- [X] T005 [P] [RED] Write failing unit tests for `v: 1` control event serialization (`dm_hidden`, `dm_unhidden`, `dm_cleared` with UTC timestamps), new domain entities (`ParticipantVisibility`, `HideConversationResult`, `ClearConversationResult`, `ConversationSummary.is_hidden`, `OpenDmResult.unhidden`), and `CONVERSATION_HIDE_USER_RULE` / `CONVERSATION_CLEAR_USER_RULE` thresholds in `backend/tests/unit/test_dm_hide_and_clear_domain.py` (depends on T001; covers FR-018, FR-020, INV-6, INV-7, R-04, R-05)
 - [ ] T006 [GREEN] Add `dm_hidden`, `dm_unhidden`, and `dm_cleared` event types/payloads in `backend/app/modules/realtime/domain/events.py` and extend `backend/app/modules/conversations/domain/entities.py` (`is_hidden`, `unhidden`, `ParticipantVisibility`, `HideConversationResult`, `ClearConversationResult`) to pass T005 (depends on T005; covers FR-018, FR-020, INV-6, INV-7, R-04)
 
 ### Frontend Shared Zero-Dependency WCAG 2.2 AA Action Menu Primitive
