@@ -306,8 +306,10 @@ describe("AppShell desktop split layout (T007)", () => {
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
-    // Directory search (003) and quick filters (004) are active; zero other fake/prohibited controls remain (INV-5 / FR-028)
-    expect(within(sidebar).getByRole("searchbox", { name: "Search users" })).toBeInTheDocument();
+    // Combined sidebar search and quick filters (004) are active; zero other fake/prohibited controls remain (INV-5 / FR-028)
+    expect(
+      within(sidebar).getByRole("searchbox", { name: "Search conversations and users" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
@@ -1388,10 +1390,11 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
       "fetch",
       vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.includes("/api/v1/users/search")) {
+        if (url.includes("/api/v1/search")) {
           return new Response(
             JSON.stringify({
-              items: [
+              conversations: [],
+              users: [
                 {
                   id: "user-marco",
                   display_name: "Marco Diaz",
@@ -1422,7 +1425,9 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
     });
 
     const sidebar = screen.getByRole("complementary", { name: "Conversations" });
-    const searchInput = within(sidebar).getByRole("searchbox", { name: "Search users" });
+    const searchInput = within(sidebar).getByRole("searchbox", {
+      name: "Search conversations and users",
+    });
     expect(within(sidebar).getByRole("button", { name: "Maya Chen" })).toBeInTheDocument();
     expect(within(sidebar).queryByText("@maya_c")).not.toBeInTheDocument();
     expect(within(sidebar).getByRole("navigation", { name: "Conversation list" })).toBeInTheDocument();
@@ -1441,10 +1446,11 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
     const user = userEvent.setup();
     const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes("/api/v1/users/search")) {
+      if (url.includes("/api/v1/search")) {
         return new Response(
           JSON.stringify({
-            items: [
+            conversations: [],
+            users: [
               {
                 id: "user-marco",
                 display_name: "Marco Diaz",
@@ -1506,7 +1512,9 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
       </QueryClientProvider>,
     );
 
-    const searchInput = await screen.findByRole("searchbox", { name: "Search users" });
+    const searchInput = await screen.findByRole("searchbox", {
+      name: "Search conversations and users",
+    });
     await user.type(searchInput, "mar");
 
     const marcoButton = await screen.findByRole("button", { name: /Marco Diaz/i });
