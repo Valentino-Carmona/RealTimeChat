@@ -429,3 +429,226 @@ def test_password_recovery_confirm_closes_all_user_websockets(
 
     assert application.state.realtime_broker.active_connection_count() == 0
 
+
+def test_send_message_publishes_targeted_message_created_to_all_participant_tabs(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _, tc, _ = ws_env
+    alice = _register_user(
+        tc,
+        display_name="Alice Vance",
+        username="alice_msg",
+        email="alice_msg@example.com",
+    )
+    bob = _register_user(
+        tc,
+        display_name="Bob Martin",
+        username="bob_msg",
+        email="bob_msg@example.com",
+    )
+    charlie = _register_user(
+        tc,
+        display_name="Charlie Outsider",
+        username="charlie_msg",
+        email="charlie_msg@example.com",
+    )
+
+    dm_resp = tc.post(
+        "/api/v1/conversations/dm",
+        headers=_auth_headers(alice["access_token"]),
+        json={"recipient_id": bob["user"]["id"]},
+    )
+    assert dm_resp.status_code in (200, 201), dm_resp.text
+    conv_id = dm_resp.json()["conversation"]["id"]
+
+    # Confirm 0-message DM is initially hidden from Bob (003 INV-3).
+    bob_list_before = tc.get(
+        "/api/v1/conversations",
+        headers=_auth_headers(bob["access_token"]),
+    )
+    assert bob_list_before.status_code == 200
+    assert bob_list_before.json()["items"] == []
+
+    alice_ticket = _issue_ticket(tc, alice["access_token"])
+    bob_ticket_1 = _issue_ticket(tc, bob["access_token"])
+    bob_ticket_2 = _issue_ticket(tc, bob["access_token"])
+    charlie_ticket = _issue_ticket(tc, charlie["access_token"])
+    secret_body = "super-confidential-message-body-9f8e7d"
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_ticket}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_ticket_1}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as ws_bob_1,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_ticket_2}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as ws_bob_2,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={charlie_ticket}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as ws_charlie,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob_1.receive_json()["type"] == "connected"
+        assert ws_bob_2.receive_json()["type"] == "connected"
+        assert ws_charlie.receive_json()["type"] == "connected"
+
+        caplog.clear()
+        send_resp = tc.post(
+            f"/api/v1/conversations/{conv_id}/messages",
+            headers=_auth_headers(alice["access_token"]),
+            json={"body": secret_body},
+        )
+        assert send_resp.status_code == 201, send_resp.text
+        created_msg = send_resp.json()
+
+        # Verify message body never appears in structured logs.
+        for record in caplog.records:
+            assert secret_body not in record.getMessage()
+            assert secret_body not in str(record.__dict__)
+
+        # Send a ping so RED fails immediately with "pong" instead of blocking.
+        ws_alice.send_json({"v": 1, "type": "ping"})
+        alice_event = ws_alice.receive_json()
+        assert alice_event["type"] == "message_created"
+        bob1_event = ws_bob_1.receive_json()
+        bob2_event = ws_bob_2.receive_json()
+
+        for evt in (alice_event, bob1_event, bob2_event):
+            assert evt["v"] == 1
+            assert evt["type"] == "message_created"
+            assert evt["payload"]["message"]["id"] == created_msg["id"]
+            assert evt["payload"]["message"]["body"] == secret_body
+            assert evt["payload"]["message"]["sender_id"] == alice["user"]["id"]
+            assert evt["payload"]["message"]["sender_display_name"] == "Alice Vance"
+            assert evt["payload"]["conversation"]["id"] == conv_id
+            assert evt["payload"]["conversation"]["last_message_preview"] == secret_body
+            assert evt["payload"]["conversation"]["last_message_sender_id"] == alice["user"]["id"]
+
+        # Sender sees unread_count=0 and partner=Bob.
+        assert alice_event["payload"]["conversation"]["unread_count"] == 0
+        assert alice_event["payload"]["conversation"]["first_unread_seq"] is None
+        assert alice_event["payload"]["conversation"]["partner"]["id"] == bob["user"]["id"]
+
+        # Both of Bob's tabs see unread_count=1 and partner=Alice (0->1 DM reveal).
+        for bob_evt in (bob1_event, bob2_event):
+            assert bob_evt["payload"]["conversation"]["unread_count"] == 1
+            assert bob_evt["payload"]["conversation"]["first_unread_seq"] == created_msg["seq"]
+            assert bob_evt["payload"]["conversation"]["partner"]["id"] == alice["user"]["id"]
+
+        # Non-participant Charlie receives zero leakage.
+        ws_charlie.send_json({"v": 1, "type": "ping"})
+        charlie_reply = ws_charlie.receive_json()
+        assert charlie_reply["type"] == "pong"
+
+
+def test_seam_events_dispatch_through_in_memory_broker(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    from datetime import UTC, datetime
+    from uuid import UUID, uuid4
+
+    from app.modules.realtime.domain.events import (
+        GroupUpdatedPayload,
+        MessageDeletedPayload,
+        MessageEditedPayload,
+        SystemNoticePayload,
+        build_event_envelope,
+    )
+
+    application, tc, _ = ws_env
+    alice = _register_user(
+        tc,
+        display_name="Alice Seam",
+        username="alice_seam",
+        email="alice_seam@example.com",
+    )
+    bob = _register_user(
+        tc,
+        display_name="Bob Seam",
+        username="bob_seam",
+        email="bob_seam@example.com",
+    )
+    alice_id = UUID(alice["user"]["id"])
+    bob_id = UUID(bob["user"]["id"])
+    conv_id = uuid4()
+    msg_id = uuid4()
+    now = datetime.now(UTC)
+
+    alice_ticket = _issue_ticket(tc, alice["access_token"])
+    bob_ticket = _issue_ticket(tc, bob["access_token"])
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_ticket}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_ticket}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        broker = application.state.realtime_broker
+        edited_evt = build_event_envelope(
+            "message_edited",
+            MessageEditedPayload(
+                conversation_id=conv_id,
+                message_id=msg_id,
+                seq=1,
+                body="Edited text",
+                edited_at=now,
+                affected_reply_ids=[uuid4()],
+                updated_preview="Edited text",
+            ),
+        ).to_dict()
+        deleted_evt = build_event_envelope(
+            "message_deleted",
+            MessageDeletedPayload(
+                conversation_id=conv_id,
+                message_id=msg_id,
+                seq=1,
+                affected_reply_ids=[uuid4()],
+                updated_preview="This message was deleted",
+            ),
+        ).to_dict()
+        group_evt = build_event_envelope(
+            "group_updated",
+            GroupUpdatedPayload(
+                conversation_id=conv_id,
+                action="renamed",
+                group_name="Design Team",
+                read_only_for_viewer=False,
+                system_notice=SystemNoticePayload(
+                    id=uuid4(),
+                    seq=2,
+                    text="Alice renamed the group to Design Team",
+                    created_at=now,
+                ),
+                effective_activity_at=now,
+                affected_user_ids=[alice_id],
+            ),
+        ).to_dict()
+
+        delivered_edit = tc.portal.call(broker.publish_to_user, alice_id, edited_evt)
+        delivered_delete = tc.portal.call(broker.publish_to_user, alice_id, deleted_evt)
+        delivered_group = tc.portal.call(broker.publish_to_user, alice_id, group_evt)
+        assert (delivered_edit, delivered_delete, delivered_group) == (1, 1, 1)
+
+        assert ws_alice.receive_json()["type"] == "message_edited"
+        assert ws_alice.receive_json()["type"] == "message_deleted"
+        assert ws_alice.receive_json()["type"] == "group_updated"
+
+        # Bob received none of Alice's targeted seam events.
+        assert bob_id != alice_id
+        ws_bob.send_json({"v": 1, "type": "ping"})
+        assert ws_bob.receive_json()["type"] == "pong"
+
