@@ -61,7 +61,7 @@
 
 ### Dependency Wiring (`app.state` & Security Headers)
 
-- [ ] T015 [RED] Write failing integration test verifying `app.state.realtime_broker`, `app.state.ws_ticket_store`, and `Cache-Control: no-store` / `Pragma: no-cache` on `/api/v1/search` and `/api/v1/auth/ws-ticket` in `backend/tests/integration/test_app_bootstrap.py` (depends on T006, T010; covers FR-001, INV-1, R-01, R-02)
+- [X] T015 [RED] Write failing integration test verifying `app.state.realtime_broker`, `app.state.ws_ticket_store`, and `Cache-Control: no-store` / `Pragma: no-cache` on `/api/v1/search` and `/api/v1/auth/ws-ticket` in `backend/tests/integration/test_app_bootstrap.py` (depends on T006, T010; covers FR-001, INV-1, R-01, R-02)
 - [ ] T016 [GREEN] Instantiate `InMemoryRealtimeBroker` and `InMemoryWsTicketStore` on `app.state`, add `"/api/v1/search"` to `_NO_STORE_PREFIXES` in `backend/app/main.py`, and add `get_realtime_broker` / `get_session_disconnector` / `get_ws_ticket_store` dependencies in `backend/app/modules/accounts/api/dependencies.py` to pass T015 (depends on T015; covers FR-001, INV-1, R-01, R-02)
 
 **Checkpoint**: Foundational database schema, broker, ticket store, event contracts, cursor/preview primitives, and `app.state` wiring are green. User story phases can now execute.
