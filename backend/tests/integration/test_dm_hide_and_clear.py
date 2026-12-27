@@ -756,10 +756,7 @@ async def test_hide_dm_excludes_from_sidebar_and_search_preserves_unread_and_par
     # Only 1 DM exists between Alice and Bob in PostgreSQL.
     conv_count = (
         await db_session.execute(
-            text(
-                "SELECT COUNT(*) FROM conversations "
-                "WHERE type = 'dm' AND id = :cid"
-            ),
+            text("SELECT COUNT(*) FROM conversations WHERE type = 'dm' AND id = :cid"),
             {"cid": UUID(conv_ab_id)},
         )
     ).scalar_one()

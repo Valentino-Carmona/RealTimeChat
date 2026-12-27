@@ -88,6 +88,16 @@ class MessagingRepository:
             )
         )
 
+        # Automatically un-hide the DM for any participant who hid it (FR-016).
+        await self._session.execute(
+            update(ConversationMemberModel)
+            .where(
+                ConversationMemberModel.conversation_id == conversation_id,
+                ConversationMemberModel.is_hidden.is_(True),
+            )
+            .values(is_hidden=False)
+        )
+
         return MessageRecord(
             id=model.id,
             seq=model.seq,
