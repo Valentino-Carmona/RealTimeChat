@@ -7,7 +7,7 @@ import {
   parseRealtimeServerEvent,
 } from "@/features/realtime/event-handlers";
 import type { PingClientFrame } from "@/features/realtime/types";
-import { apiRequest, refreshSessionSingleFlight } from "@/lib/api-client";
+import { ApiError, apiRequest, refreshSessionSingleFlight } from "@/lib/api-client";
 import { clearAuthSession, useAuthStore } from "@/lib/auth-store";
 
 interface WsTicketResponse {
@@ -94,6 +94,27 @@ export function useRealtimeSync({
       }, waitMs);
     };
 
+    const handleUnauthorized = (): void => {
+      if (handledUnauthorizedOnce) {
+        clearAuthSession({ broadcast: false });
+        stopped = true;
+        return;
+      }
+      handledUnauthorizedOnce = true;
+      void refreshSessionSingleFlight().then((refreshed) => {
+        if (stopped) {
+          return;
+        }
+        if (refreshed) {
+          reconnectAttempt = 0;
+          void connect();
+        } else {
+          clearAuthSession({ broadcast: false });
+          stopped = true;
+        }
+      });
+    };
+
     const connect = async (): Promise<void> => {
       if (stopped) {
         return;
@@ -106,10 +127,15 @@ export function useRealtimeSync({
           skipRefresh: true,
         });
         ticket = response.ticket;
-      } catch {
-        if (!stopped) {
-          scheduleReconnect();
+      } catch (error) {
+        if (stopped) {
+          return;
         }
+        if (error instanceof ApiError && error.status === 401) {
+          handleUnauthorized();
+          return;
+        }
+        scheduleReconnect();
         return;
       }
 
@@ -171,24 +197,7 @@ export function useRealtimeSync({
           return;
         }
         if (closeEvent.code === WS_CLOSE_UNAUTHORIZED) {
-          if (handledUnauthorizedOnce) {
-            clearAuthSession({ broadcast: false });
-            stopped = true;
-            return;
-          }
-          handledUnauthorizedOnce = true;
-          void refreshSessionSingleFlight().then((refreshed) => {
-            if (stopped) {
-              return;
-            }
-            if (refreshed) {
-              reconnectAttempt = 0;
-              void connect();
-            } else {
-              clearAuthSession({ broadcast: false });
-              stopped = true;
-            }
-          });
+          handleUnauthorized();
           return;
         }
         scheduleReconnect();

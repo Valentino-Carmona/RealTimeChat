@@ -212,4 +212,99 @@ describe("useRealtimeSync", () => {
     expect(refreshSpy).not.toHaveBeenCalled();
     expect(FakeWebSocket.instances).toHaveLength(1);
   });
+
+  it("refreshes session once and retries ws-ticket on HTTP 401, stopping if 401 repeats or refresh fails", async () => {
+    const unauthorizedError = new apiClient.ApiError({
+      status: 401,
+      code: "unauthorized",
+      message: "Token expired",
+    });
+
+    // Case 1: 401 -> refresh succeeds -> retry ws-ticket succeeds and connects.
+    const apiSpy = vi
+      .spyOn(apiClient, "apiRequest")
+      .mockRejectedValueOnce(unauthorizedError)
+      .mockResolvedValueOnce({ ticket: "fresh-ticket", expires_in: 30 });
+    const refreshSpy = vi
+      .spyOn(apiClient, "refreshSessionSingleFlight")
+      .mockResolvedValueOnce(true);
+    const queryClient = new QueryClient();
+
+    const first = renderHook(() => useRealtimeSync({ activeConversationId: null }), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await flushMicrotasks();
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(apiSpy).toHaveBeenCalledTimes(2);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(FakeWebSocket.instances[0]!.url).toContain("ticket=fresh-ticket");
+    first.unmount();
+
+    // Case 2: 401 -> refresh fails -> clears auth session and stops reconnecting.
+    FakeWebSocket.instances = [];
+    apiSpy.mockReset().mockRejectedValue(unauthorizedError);
+    refreshSpy.mockReset().mockResolvedValueOnce(false);
+    useAuthStore.setState({ status: "authenticated", accessToken: "expired-jwt" });
+
+    const second = renderHook(() => useRealtimeSync({ activeConversationId: null }), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await flushMicrotasks();
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(useAuthStore.getState().status).toBe("unauthenticated");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(apiSpy).toHaveBeenCalledTimes(1);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    second.unmount();
+
+    // Case 3: 401 -> refresh succeeds -> 401 again -> clears auth session without looping.
+    FakeWebSocket.instances = [];
+    apiSpy.mockReset().mockRejectedValue(unauthorizedError);
+    refreshSpy.mockReset().mockResolvedValueOnce(true);
+    useAuthStore.setState({ status: "authenticated", accessToken: "stale-jwt" });
+
+    const third = renderHook(() => useRealtimeSync({ activeConversationId: null }), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await flushMicrotasks();
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(apiSpy).toHaveBeenCalledTimes(2);
+    expect(useAuthStore.getState().status).toBe("unauthenticated");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(apiSpy).toHaveBeenCalledTimes(2);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    third.unmount();
+  });
+
+  it("keeps backoff reconnect for non-401 ws-ticket errors without refreshing session", async () => {
+    const serverError = new apiClient.ApiError({
+      status: 503,
+      code: "service_unavailable",
+      message: "Temporarily unavailable",
+    });
+    const apiSpy = vi
+      .spyOn(apiClient, "apiRequest")
+      .mockRejectedValueOnce(serverError)
+      .mockResolvedValueOnce({ ticket: "recovered-ticket", expires_in: 30 });
+    const refreshSpy = vi.spyOn(apiClient, "refreshSessionSingleFlight");
+    const queryClient = new QueryClient();
+
+    const { unmount } = renderHook(() => useRealtimeSync({ activeConversationId: null }), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await flushMicrotasks();
+    expect(refreshSpy).not.toHaveBeenCalled();
+    expect(FakeWebSocket.instances).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(500);
+    await flushMicrotasks();
+    expect(apiSpy).toHaveBeenCalledTimes(2);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(FakeWebSocket.instances[0]!.url).toContain("ticket=recovered-ticket");
+    unmount();
+  });
 });

@@ -268,4 +268,4 @@
 ## Phase 9: Convergence
 **GitHub Issue**: [#69](https://github.com/Valentino-Carmona/RealTimeChat/issues/69)
 
-- [ ] T050 Handle HTTP 401 on `POST /api/v1/auth/ws-ticket` in `frontend/src/features/realtime/use-realtime-sync.ts` (and update `frontend/tests/unit/use-realtime-sync.test.tsx`) so expired access tokens refresh via `refreshSessionSingleFlight()` during transparent reconnect and revoked sessions clear auth instead of looping reconnects indefinitely per FR-002, FR-006, INV-1 (partial)
+- [X] T050 Handle HTTP 401 on `POST /api/v1/auth/ws-ticket` in `frontend/src/features/realtime/use-realtime-sync.ts` (and update `frontend/tests/unit/use-realtime-sync.test.tsx`) so expired access tokens refresh via `refreshSessionSingleFlight()` during transparent reconnect and revoked sessions clear auth instead of looping reconnects indefinitely per FR-002, FR-006, INV-1 (partial)
