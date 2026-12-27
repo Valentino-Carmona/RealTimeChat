@@ -22,6 +22,7 @@
 ---
 
 ## Phase 1: Setup (Shared Rate-Limit Rules, Config & Type Definitions)
+**GitHub Issue**: [#79](https://github.com/Valentino-Carmona/RealTimeChat/issues/79)
 
 **Purpose**: Add shared rate-limit constants, `Cache-Control: no-store` prefix, test-table cleanup, and frontend TypeScript contract types required before foundational TDD units begin.
 
@@ -31,6 +32,7 @@
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
+**GitHub Issue**: [#80](https://github.com/Valentino-Carmona/RealTimeChat/issues/80)
 
 **Purpose**: Database migration `0008_blocking_and_privacy`, `blocking` domain entities/errors/port, `v: 1` personal block-state events, and the shared zero-dependency WCAG 2.2 AA `PartnerProfilePopover`.
 
@@ -56,6 +58,7 @@
 ---
 
 ## Phase 3: User Story 1 - Block another user discreetly (Priority: P1) 🎯 MVP
+**GitHub Issue**: [#81](https://github.com/Valentino-Carmona/RealTimeChat/issues/81)
 
 **Goal**: Deliver discreet WhatsApp-style blocking from both DM header partner profile popover and DM header menu with mandatory confirmation modal, complete composer replacement with direct Unblock notice, unchanged sidebar row and preserved pre-block unread/history state, server-persisted isolated blocked-period sends (zero leakage to blocker), `005` Hide/Clear interoperability, mutual-blocking symmetry, acting-user-only multi-tab convergence, and authoritative `BlockingQueryPort` for downstream `007`/`008`/`010` closures. *(Source: `US-06`, 5 SP)*
 
@@ -82,6 +85,7 @@
 ---
 
 ## Phase 4: User Story 2 - Unblock a previously blocked user (Priority: P2)
+**GitHub Issue**: [#82](https://github.com/Valentino-Carmona/RealTimeChat/issues/82)
 
 **Goal**: Deliver direct unblocking (no extra confirmation modal) from the blocked DM notice, DM header menu, and partner profile popover, restoring normal messaging and cross-sprint eligibility without notifying the partner, with zero retroactive delivery of blocked-period attempts while preserving pre-block history and sender's own feed. *(Source: `US-09`, 3 SP)*
 
@@ -104,6 +108,7 @@
 ---
 
 ## Phase 5: User Story 3 - View and manage the blocked users list (Priority: P3)
+**GitHub Issue**: [#83](https://github.com/Valentino-Carmona/RealTimeChat/issues/83)
 
 **Goal**: Deliver the dedicated Blocked users section inside Account Settings listing all currently blocked contacts with live authoritative `display_name` (reflecting `US-04` updates), unchanged immutable `@username`, direct Unblock action, and a clear empty state when zero users are blocked. *(Source: `US-08`, 2 SP)*
 
@@ -124,6 +129,7 @@
 ---
 
 ## Phase 6: Polish & Cross-Cutting Concerns
+**GitHub Issue**: [#84](https://github.com/Valentino-Carmona/RealTimeChat/issues/84)
 
 **Purpose**: End-to-end Playwright verification across desktop, mobile `320px`, and multi-tab sessions (`V-01`–`V-09`), plus full CI quality-gate validation against `quickstart.md`.
 
