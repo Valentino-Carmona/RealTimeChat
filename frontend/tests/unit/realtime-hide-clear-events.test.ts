@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CONVERSATIONS_QUERY_KEY, getConversationsFilterKey } from "@/features/conversations/api";
 import type { ConversationListResponse, ConversationSummaryResponse } from "@/features/conversations/types";
 import { getMessagesQueryKey } from "@/features/messaging/api";
@@ -10,7 +10,7 @@ import {
   applyRealtimeServerEvent,
   parseRealtimeServerEvent,
 } from "@/features/realtime/event-handlers";
-import type { DmClearedEvent } from "@/features/realtime/types";
+import type { DmClearedEvent, DmHiddenEvent, DmUnhiddenEvent } from "@/features/realtime/types";
 import type { InfiniteData } from "@tanstack/react-query";
 
 function makeConversation(overrides: Partial<ConversationSummaryResponse> = {}): ConversationSummaryResponse {
@@ -255,5 +255,197 @@ describe("dm_cleared realtime event handler", () => {
       getMessagesQueryKey("conv-1"),
     );
     expect(msgsAfter?.pages).toEqual([{ items: [], has_more: false, next_cursor: null }]);
+  });
+});
+
+describe("dm_hidden and dm_unhidden realtime event handlers", () => {
+  beforeEach(() => {
+    useDraftStore.getState().clearAllDrafts();
+    useRealtimeControlStore.getState().reset();
+  });
+
+  it("parses valid v1 dm_hidden and dm_unhidden envelopes and rejects malformed ones", () => {
+    const validHidden = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "dm_hidden",
+        event_id: "evt-h-1",
+        occurred_at: "2026-12-27T12:05:00Z",
+        payload: { conversation_id: "conv-1" },
+      }),
+    );
+    expect(validHidden?.type).toBe("dm_hidden");
+
+    const invalidHidden = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "dm_hidden",
+        event_id: "evt-h-2",
+        occurred_at: "2026-12-27T12:05:00Z",
+        payload: { conversation_id: "" },
+      }),
+    );
+    expect(invalidHidden).toBeNull();
+
+    const validUnhidden = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "dm_unhidden",
+        event_id: "evt-u-1",
+        occurred_at: "2026-12-27T12:05:05Z",
+        payload: { conversation: makeConversation({ id: "conv-1" }) },
+      }),
+    );
+    expect(validUnhidden?.type).toBe("dm_unhidden");
+
+    const invalidUnhidden = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "dm_unhidden",
+        event_id: "evt-u-2",
+        occurred_at: "2026-12-27T12:05:05Z",
+        payload: { conversation: { id: "" } },
+      }),
+    );
+    expect(invalidUnhidden).toBeNull();
+  });
+
+  it("dm_hidden removes DM from all filter caches and detail cache, discards draft, and notifies control store", () => {
+    const queryClient = new QueryClient();
+    const convTarget = makeConversation({ id: "conv-1", unread_count: 3 });
+    const convOther = makeConversation({ id: "conv-2", unread_count: 1 });
+
+    for (const filter of ["all", "dm", "unread"] as const) {
+      queryClient.setQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+        getConversationsFilterKey(filter),
+        {
+          pages: [{ items: [convTarget, convOther], has_more: false, next_cursor: null }],
+          pageParams: [undefined],
+        },
+      );
+    }
+    queryClient.setQueryData([...CONVERSATIONS_QUERY_KEY, "detail", "conv-1"], convTarget);
+
+    useDraftStore.getState().setDraft("conv-1", "discard hidden draft");
+    useDraftStore.getState().setDraft("conv-2", "keep other draft");
+
+    const hiddenHandler = vi.fn();
+    useRealtimeControlStore.getState().registerHiddenHandler(hiddenHandler);
+
+    const event: DmHiddenEvent = {
+      v: 1,
+      type: "dm_hidden",
+      event_id: "evt-hide-1",
+      occurred_at: "2026-12-27T12:05:00Z",
+      payload: { conversation_id: "conv-1" },
+    };
+
+    applyRealtimeServerEvent(queryClient, event);
+
+    for (const filter of ["all", "dm", "unread"] as const) {
+      const after = queryClient.getQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+        getConversationsFilterKey(filter),
+      );
+      expect(after?.pages[0]?.items.map((i) => i.id)).toEqual(["conv-2"]);
+    }
+    expect(
+      queryClient.getQueryData([...CONVERSATIONS_QUERY_KEY, "detail", "conv-1"]),
+    ).toBeUndefined();
+    expect(useDraftStore.getState().getDraft("conv-1")).toBe("");
+    expect(useDraftStore.getState().getDraft("conv-2")).toBe("keep other draft");
+    expect(hiddenHandler).toHaveBeenCalledTimes(1);
+    expect(hiddenHandler).toHaveBeenCalledWith("conv-1");
+  });
+
+  it("dm_unhidden upserts DM with is_hidden=false sorted into matching caches without notifying hidden handler", () => {
+    const queryClient = new QueryClient();
+    const convOlder = makeConversation({
+      id: "conv-older",
+      effective_activity_at: "2026-12-27T11:00:00Z",
+      last_message_at: "2026-12-27T11:00:00Z",
+      unread_count: 0,
+    });
+    const convReopened = makeConversation({
+      id: "conv-1",
+      effective_activity_at: "2026-12-27T12:00:00Z",
+      last_message_at: "2026-12-27T12:00:00Z",
+      unread_count: 3,
+      first_unread_seq: 8,
+      last_read_seq: 7,
+      is_hidden: true,
+    });
+
+    queryClient.setQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+      getConversationsFilterKey("all"),
+      {
+        pages: [{ items: [convOlder], has_more: false, next_cursor: null }],
+        pageParams: [undefined],
+      },
+    );
+    queryClient.setQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+      getConversationsFilterKey("dm"),
+      {
+        pages: [{ items: [convOlder], has_more: false, next_cursor: null }],
+        pageParams: [undefined],
+      },
+    );
+    queryClient.setQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+      getConversationsFilterKey("unread"),
+      {
+        pages: [{ items: [], has_more: false, next_cursor: null }],
+        pageParams: [undefined],
+      },
+    );
+    queryClient.setQueryData([...CONVERSATIONS_QUERY_KEY, "detail", "conv-1"], convReopened);
+
+    const hiddenHandler = vi.fn();
+    useRealtimeControlStore.getState().registerHiddenHandler(hiddenHandler);
+
+    const event: DmUnhiddenEvent = {
+      v: 1,
+      type: "dm_unhidden",
+      event_id: "evt-unhide-1",
+      occurred_at: "2026-12-27T12:05:05Z",
+      payload: {
+        conversation: {
+          id: convReopened.id,
+          type: "dm",
+          title: convReopened.title ?? "Jordan Lee",
+          partner: convReopened.partner,
+          created_at: convReopened.created_at,
+          last_message_at: convReopened.last_message_at,
+          effective_activity_at: convReopened.effective_activity_at ?? convReopened.created_at,
+          last_message_preview: convReopened.last_message_preview ?? null,
+          last_message_sender_id: convReopened.last_message_sender_id ?? null,
+          unread_count: 3,
+          first_unread_seq: 8,
+          last_read_seq: 7,
+        },
+      },
+    };
+
+    applyRealtimeServerEvent(queryClient, event);
+
+    for (const filter of ["all", "dm"] as const) {
+      const after = queryClient.getQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+        getConversationsFilterKey(filter),
+      );
+      expect(after?.pages[0]?.items.map((i) => i.id)).toEqual(["conv-1", "conv-older"]);
+      expect(after?.pages[0]?.items[0]?.is_hidden).toBe(false);
+    }
+
+    const unreadAfter = queryClient.getQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+      getConversationsFilterKey("unread"),
+    );
+    expect(unreadAfter?.pages[0]?.items.map((i) => i.id)).toEqual(["conv-1"]);
+    expect(unreadAfter?.pages[0]?.items[0]?.is_hidden).toBe(false);
+
+    const detailAfter = queryClient.getQueryData<ConversationSummaryResponse>([
+      ...CONVERSATIONS_QUERY_KEY,
+      "detail",
+      "conv-1",
+    ]);
+    expect(detailAfter?.is_hidden).toBe(false);
+    expect(hiddenHandler).not.toHaveBeenCalled();
   });
 });
