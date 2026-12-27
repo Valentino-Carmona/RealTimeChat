@@ -218,4 +218,36 @@ describe("ShellSidebar rich conversation rows", () => {
     const updatedRow = screen.getByRole("button", { name: /New Display/i });
     expect(updatedRow.textContent).toContain("New  Display");
   });
+
+  it("triggers onLoadMoreConversations via IntersectionObserver sentinel when intersecting", () => {
+    const callbackRef: {
+      current: ((entries: Array<{ isIntersecting: boolean }>) => void) | null;
+    } = { current: null };
+    const disconnect = vi.fn();
+    const observe = vi.fn();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: (entries: Array<{ isIntersecting: boolean }>) => void) {
+          callbackRef.current = cb;
+        }
+        observe = observe;
+        disconnect = disconnect;
+      },
+    );
+
+    const { onLoadMore, unmount } = renderSidebar(
+      [{ id: "dm-1", title: "Alpha", type: "dm", unreadCount: 0 }],
+      { hasMoreConversations: true, isFetchingNextPage: false },
+    );
+
+    expect(observe).toHaveBeenCalledTimes(1);
+    callbackRef.current?.([{ isIntersecting: false }]);
+    expect(onLoadMore).not.toHaveBeenCalled();
+    callbackRef.current?.([{ isIntersecting: true }]);
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
 });

@@ -217,8 +217,8 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await signInViaUi(page, selfUser.user.username, password);
 
-    const searchInput = page.getByRole("searchbox", { name: "Search users" });
-    const resultsRegion = page.locator('[aria-label="User search results"]');
+    const searchInput = page.getByRole("searchbox", { name: "Search conversations and users" });
+    const resultsRegion = page.locator('[aria-label="Search results"]');
 
     // Partial match returns both Marco and Maria with zero friend-request buttons.
     await searchInput.fill(`mar${tag}`);
@@ -244,12 +244,12 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
       await expect(resultsRegion).toHaveCount(0);
     }
 
-    // Unmatched query and self-only query show "No users found."
+    // Unmatched query and self-only query show "No conversations or people matched your search."
     await searchInput.fill(`no_such_user_${tag}`);
-    await expect(resultsRegion.getByRole("status").filter({ hasText: "No users found." })).toBeVisible();
+    await expect(resultsRegion.getByRole("status").filter({ hasText: "No conversations or people matched your search." })).toBeVisible();
 
     await searchInput.fill(selfUser.user.username);
-    await expect(resultsRegion.getByRole("status").filter({ hasText: "No users found." })).toBeVisible();
+    await expect(resultsRegion.getByRole("status").filter({ hasText: "No conversations or people matched your search." })).toBeVisible();
   });
 
   test("V-02: enforces unique 1-on-1 DMs, pre-first-message visibility, concurrency safety, self-chat rejection, and 404 isolation", async ({
@@ -292,9 +292,9 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
     await pageA.setViewportSize({ width: 1280, height: 720 });
     await signInViaUi(pageA, alice.user.username, password);
 
-    const searchInput = pageA.getByRole("searchbox", { name: "Search users" });
+    const searchInput = pageA.getByRole("searchbox", { name: "Search conversations and users" });
     await searchInput.fill(bob.user.username);
-    await pageA.locator('[aria-label="User search results"]').getByRole("button").first().click();
+    await pageA.locator('[aria-label="Search results"]').getByRole("button").first().click();
 
     await expect(pageA).toHaveURL(/\/conversations\/[0-9a-f-]+$/);
     const dmId = pageA.url().split("/conversations/")[1]!;
@@ -347,7 +347,7 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
 
     // Reopening via directory after reload shows intact message and 0 duplicates.
     await pageA.reload();
-    await expect(pageA.getByText("Hello Bob!")).toBeVisible();
+    await expect(pageA.getByRole("log", { name: "Messages" }).getByText("Hello Bob!")).toBeVisible();
     await expect(pageA.locator(`button[data-conversation-id="${dmId}"]`)).toHaveCount(1);
 
     // Charlie navigating directly to Alice/Bob DM redirects to / with neutral notice.
@@ -645,7 +645,7 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
 
     // Zero prohibited controls anywhere in the shell or active DM panel.
     await expect(page.locator('input[type="file"]')).toHaveCount(0);
-    for (const label of ["All", "Direct messages", "Groups", "Unread", "New group", "Attach", "Record voice"]) {
+    for (const label of ["New group", "Attach", "Record voice"]) {
       await expect(page.getByRole("button", { name: label, exact: true })).toHaveCount(0);
     }
   });
@@ -730,7 +730,7 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
     await signInViaUi(page, alice.user.username, password);
     await page.locator(`button[data-conversation-id="${dm.conversation.id}"]`).click();
 
-    const searchInput = page.getByRole("searchbox", { name: "Search users" });
+    const searchInput = page.getByRole("searchbox", { name: "Search conversations and users" });
     const composer = page.getByRole("textbox", { name: "Message" });
     await composer.fill("Resize draft stays here");
 

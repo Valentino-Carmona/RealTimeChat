@@ -290,5 +290,94 @@ describe("realtime event handlers", () => {
     expect(groupState.effectiveActivityAt).toBe("2026-12-26T12:18:00Z");
     expect(groupState.systemNotices).toHaveLength(1);
     expect(groupState.systemNotices[0]?.text).toBe("Alice renamed the group to Design Team");
+
+    // Duplicate system notice and null updated_preview preserve existing state cleanly.
+    const dupGroupState = applyGroupUpdatedSeam(groupState, groupEvent);
+    expect(dupGroupState.systemNotices).toHaveLength(1);
+
+    const noPreviewEdit = applyMessageEditedSeam(editedState, {
+      ...editedEvent,
+      payload: { ...editedEvent.payload, updated_preview: null },
+    });
+    expect(noPreviewEdit.sidebarPreview).toBe("Edited text");
+
+    const noPreviewDelete = applyMessageDeletedSeam(deletedState, {
+      ...deletedEvent,
+      payload: { ...deletedEvent.payload, updated_preview: null },
+    });
+    expect(noPreviewDelete.sidebarPreview).toBe("This message was deleted");
+  });
+
+  it("ignores non-dm or missing-partner message_created payloads safely and handles flat read_state_updated", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<ConversationListResponse>(["conversations"], {
+      items: [
+        {
+          id: "conv-flat",
+          type: "dm",
+          title: "Flat",
+          partner: { id: "u-flat", display_name: "Flat", username: "flat" },
+          created_at: "2026-12-26T10:00:00Z",
+          last_message_at: "2026-12-26T10:00:00Z",
+          effective_activity_at: "2026-12-26T10:00:00Z",
+          last_message_preview: "Hi",
+          last_message_sender_id: "u-flat",
+          unread_count: 2,
+          first_unread_seq: 1,
+          last_read_seq: 0,
+        },
+      ],
+    });
+
+    // Group message_created without partner is safely ignored by DM cache reducer.
+    applyRealtimeServerEvent(queryClient, {
+      v: 1,
+      type: "message_created",
+      event_id: "evt-grp-msg",
+      occurred_at: "2026-12-26T12:20:00Z",
+      payload: {
+        conversation: {
+          id: "grp-1",
+          type: "group",
+          title: "Team",
+          partner: null,
+          created_at: "2026-12-26T10:00:00Z",
+          last_message_at: "2026-12-26T12:20:00Z",
+          effective_activity_at: "2026-12-26T12:20:00Z",
+          last_message_preview: "Yo",
+          last_message_sender_id: "u1",
+          unread_count: 1,
+          first_unread_seq: 1,
+          last_read_seq: 0,
+        },
+        message: {
+          id: "m-g1",
+          seq: 1,
+          conversation_id: "grp-1",
+          sender_id: "u1",
+          sender_display_name: "One",
+          body: "Yo",
+          created_at: "2026-12-26T12:20:00Z",
+        },
+      },
+    });
+
+    applyRealtimeServerEvent(queryClient, {
+      v: 1,
+      type: "read_state_updated",
+      event_id: "evt-flat-read",
+      occurred_at: "2026-12-26T12:21:00Z",
+      payload: {
+        conversation_id: "conv-flat",
+        last_read_seq: 2,
+        unread_count: 0,
+        first_unread_seq: null,
+        last_read_at: "2026-12-26T12:21:00Z",
+      },
+    });
+
+    expect(
+      queryClient.getQueryData<ConversationListResponse>(["conversations"])?.items[0]?.unread_count,
+    ).toBe(0);
   });
 });
