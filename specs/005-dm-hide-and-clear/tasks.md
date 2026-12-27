@@ -40,7 +40,7 @@
 
 ### Database Migration `0007_dm_hide_and_clear` & ORM Model
 
-- [ ] T003 [RED] Write failing PostgreSQL integration test verifying Alembic migration `0007_dm_hide_and_clear` (`down_revision = "0006_read_state_temporal_check"`, `conversation_members.is_hidden` default `FALSE`, `cleared_at`, `cleared_before_seq`, `ck_conversation_members_cleared_before_seq_nonneg`, `ck_conversation_members_cleared_pair`, `idx_conversation_members_user_visible`, and reversible downgrade/upgrade round-trip to `0006_read_state_temporal_check`) in `backend/tests/integration/test_migration_0007.py` (covers FR-006, FR-017, INV-2, INV-6, R-01)
+- [X] T003 [RED] Write failing PostgreSQL integration test verifying Alembic migration `0007_dm_hide_and_clear` (`down_revision = "0006_read_state_temporal_check"`, `conversation_members.is_hidden` default `FALSE`, `cleared_at`, `cleared_before_seq`, `ck_conversation_members_cleared_before_seq_nonneg`, `ck_conversation_members_cleared_pair`, `idx_conversation_members_user_visible`, and reversible downgrade/upgrade round-trip to `0006_read_state_temporal_check`) in `backend/tests/integration/test_migration_0007.py` (covers FR-006, FR-017, INV-2, INV-6, R-01)
 - [ ] T004 [GREEN] Create Alembic migration `backend/alembic/versions/0007_dm_hide_and_clear.py` (`down_revision = "0006_read_state_temporal_check"`) and update `ConversationMemberModel` in `backend/app/modules/conversations/infrastructure/models.py` to pass T003 (depends on T003; covers FR-006, FR-017, INV-2, INV-6, R-01)
 
 ### Backend Domain Entities, `v: 1` Control Events & Rate-Limit Rules
