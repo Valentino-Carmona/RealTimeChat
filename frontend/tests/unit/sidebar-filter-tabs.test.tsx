@@ -45,7 +45,16 @@ function setViewportWidth(width: number) {
     writable: true,
     value: width,
   });
-  window.dispatchEvent(new Event("resize"));
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(min-width: 768px)" ? width >= 768 : false,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(() => true),
+  }));
 }
 
 function renderSidebarWithFilter(
@@ -103,16 +112,16 @@ describe("SidebarFilterTabs", () => {
       "Unread",
     ]);
 
-    expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
-    expect(buttons[1].getAttribute("aria-pressed")).toBe("false");
-    expect(buttons[2].getAttribute("aria-pressed")).toBe("false");
-    expect(buttons[3].getAttribute("aria-pressed")).toBe("false");
+    expect(buttons[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(buttons[1]!.getAttribute("aria-pressed")).toBe("false");
+    expect(buttons[2]!.getAttribute("aria-pressed")).toBe("false");
+    expect(buttons[3]!.getAttribute("aria-pressed")).toBe("false");
 
     for (const button of buttons) {
       expect(button.className).toContain("min-h-11");
     }
 
-    fireEvent.click(buttons[3]);
+    fireEvent.click(buttons[3]!);
     expect(onChange).toHaveBeenCalledWith("unread");
   });
 });
@@ -169,7 +178,7 @@ describe("ShellSidebar tailored filter empty states and Groups seam", () => {
 
       const h1s = screen.getAllByRole("heading", { level: 1 });
       expect(h1s).toHaveLength(1);
-      expect(h1s[0].textContent).toBe(heading);
+      expect(h1s[0]!.textContent).toBe(heading);
       if (description) {
         expect(screen.getByText(description)).toBeTruthy();
       }
@@ -208,6 +217,7 @@ describe("AppShell quick filter lifecycle", () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     useAuthStore.setState({
       status: "unauthenticated",
       accessToken: null,

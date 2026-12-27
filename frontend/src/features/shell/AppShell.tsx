@@ -1,5 +1,5 @@
 import { ArrowLeft, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import {
   useOpenDm,
 } from "@/features/conversations/api";
 import { DirectorySearch } from "@/features/conversations/components/DirectorySearch";
-import type { DirectoryUserEntry } from "@/features/conversations/types";
+import type { DirectoryUserEntry, SidebarFilter } from "@/features/conversations/types";
 import {
   flattenMessagePages,
   useMessagesInfiniteQuery,
@@ -37,6 +37,8 @@ export interface AppShellProps {
   isSigningOut?: boolean;
   isConversationsLoading?: boolean;
   enableDetailLookup?: boolean;
+  activeFilter?: SidebarFilter;
+  onFilterChange?: (filter: SidebarFilter) => void;
   hasMoreConversations?: boolean;
   isFetchingNextPage?: boolean;
   onLoadMoreConversations?: () => void;
@@ -80,6 +82,8 @@ export function AppShell({
   isSigningOut = false,
   isConversationsLoading = false,
   enableDetailLookup = false,
+  activeFilter,
+  onFilterChange,
   hasMoreConversations = false,
   isFetchingNextPage = false,
   onLoadMoreConversations,
@@ -97,6 +101,23 @@ export function AppShell({
   const [showMediaRejectedNotice, setShowMediaRejectedNotice] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isDirectorySearchActive, setIsDirectorySearchActive] = useState(false);
+  const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
+  const isControlledFilter = onFilterChange !== undefined;
+  const effectiveFilter = isControlledFilter ? (activeFilter ?? "all") : internalFilter;
+  const handleFilterChange = onFilterChange ?? setInternalFilter;
+
+  const visibleConversations = useMemo(() => {
+    if (isControlledFilter || effectiveFilter === "all") {
+      return conversations;
+    }
+    if (effectiveFilter === "dm") {
+      return conversations.filter((conversation) => conversation.type !== "group");
+    }
+    if (effectiveFilter === "groups") {
+      return conversations.filter((conversation) => conversation.type === "group");
+    }
+    return conversations.filter((conversation) => (conversation.unreadCount ?? 0) > 0);
+  }, [conversations, effectiveFilter, isControlledFilter]);
   const handledNoticeKeyRef = useRef<string | null>(null);
   const pendingRestoreConversationIdRef = useRef<string | null>(null);
   const titleHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -460,7 +481,7 @@ export function AppShell({
         <>
           <ShellSidebar
             user={user}
-            conversations={conversations}
+            conversations={visibleConversations}
             activeConversationId={activeConversation?.id ?? null}
             viewportMode={viewportMode}
             isSigningOut={signingOut}
@@ -469,6 +490,8 @@ export function AppShell({
             notice={actionErrorNotice}
             directorySearch={directorySearchElement}
             isDirectorySearchActive={isDirectorySearchActive}
+            activeFilter={effectiveFilter}
+            onFilterChange={handleFilterChange}
             hasMoreConversations={hasMoreConversations}
             isFetchingNextPage={isFetchingNextPage}
             onLoadMoreConversations={onLoadMoreConversations}
@@ -513,7 +536,7 @@ export function AppShell({
       ) : (
         <ShellSidebar
           user={user}
-          conversations={conversations}
+          conversations={visibleConversations}
           activeConversationId={null}
           viewportMode={viewportMode}
           isSigningOut={signingOut}
@@ -524,6 +547,8 @@ export function AppShell({
           notice={sidebarNotice}
           directorySearch={directorySearchElement}
           isDirectorySearchActive={isDirectorySearchActive}
+          activeFilter={effectiveFilter}
+          onFilterChange={handleFilterChange}
           hasMoreConversations={hasMoreConversations}
           isFetchingNextPage={isFetchingNextPage}
           onLoadMoreConversations={onLoadMoreConversations}
