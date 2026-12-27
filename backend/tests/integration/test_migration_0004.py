@@ -152,6 +152,24 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
                         {"cid": conv_id, "u2": u2, "now_utc": now_utc},
                     )
 
+            # last_read_at earlier than joined_at must violate the temporal check constraint
+            with pytest.raises(IntegrityError):
+                async with conn.begin_nested():
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO conversation_members (
+                                conversation_id, user_id, joined_at, last_read_seq, last_read_at
+                            )
+                            VALUES (
+                                :cid, :u2, :now_utc, 1,
+                                CAST(:now_utc AS timestamptz) - interval '1 minute'
+                            )
+                            """
+                        ),
+                        {"cid": conv_id, "u2": u2, "now_utc": now_utc},
+                    )
+
             # Roll back seeded rows
             await conn.rollback()
 

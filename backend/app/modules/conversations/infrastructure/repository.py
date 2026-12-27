@@ -424,7 +424,8 @@ class ConversationsRepository:
                     UPDATE conversation_members
                     SET last_read_seq = GREATEST(COALESCE(last_read_seq, 0), :effective_seq),
                         last_read_at = CASE
-                            WHEN COALESCE(last_read_seq, 0) < :effective_seq THEN :now_utc
+                            WHEN COALESCE(last_read_seq, 0) < :effective_seq
+                                THEN GREATEST(:now_utc, joined_at)
                             ELSE last_read_at
                         END
                     WHERE conversation_id = :conversation_id
