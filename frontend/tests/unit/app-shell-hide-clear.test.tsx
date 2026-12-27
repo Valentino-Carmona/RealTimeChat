@@ -155,8 +155,10 @@ function renderShellWithCache({
         <ConversationDataProvider value={items.map(toConversationSummary)}>
           <MemoryRouter initialEntries={[initialPath]}>
             <Routes>
-              <Route path="/" element={<AppShell enableDetailLookup />} />
-              <Route path="/conversations/:conversationId" element={<AppShell enableDetailLookup />} />
+              <Route element={<AppShell enableDetailLookup />}>
+                <Route path="/" element={null} />
+                <Route path="/conversations/:conversationId" element={null} />
+              </Route>
             </Routes>
           </MemoryRouter>
         </ConversationDataProvider>
@@ -413,8 +415,10 @@ function renderReactiveShell({
         <ConversationDataProvider value={items.map(toConversationSummary)}>
           <MemoryRouter initialEntries={[initialPath]}>
             <Routes>
-              <Route path="/" element={<AppShell enableDetailLookup />} />
-              <Route path="/conversations/:conversationId" element={<AppShell enableDetailLookup />} />
+              <Route element={<AppShell enableDetailLookup />}>
+                <Route path="/" element={null} />
+                <Route path="/conversations/:conversationId" element={null} />
+              </Route>
             </Routes>
           </MemoryRouter>
         </ConversationDataProvider>
@@ -465,7 +469,7 @@ describe("AppShell hide conversation (US-12)", () => {
     useDraftStore.getState().setDraft("conv-1", "discard draft on hide");
     const { queryClient } = renderReactiveShell({ initialPath: "/", width: 1280 });
 
-    const rowBtn = screen.getByRole("button", { name: /Bob Chen/ });
+    const rowBtn = screen.getByRole("button", { name: /^Bob Chen/ });
     const actionsTrigger = screen.getByRole("button", {
       name: "Conversation actions for Bob Chen",
     });
@@ -644,7 +648,7 @@ describe("AppShell hide conversation (US-12)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Too many requests. Please try again later.",
     );
-    expect(screen.getByRole("button", { name: /Bob Chen/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Bob Chen/ })).toBeInTheDocument();
     expect(useDraftStore.getState().getDraft("conv-1")).toBe("keep draft on hide error");
 
     // Offline network failure fallback
@@ -657,7 +661,7 @@ describe("AppShell hide conversation (US-12)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not hide this chat. Please check your connection and try again.",
     );
-    expect(screen.getByRole("button", { name: /Bob Chen/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Bob Chen/ })).toBeInTheDocument();
     expect(useDraftStore.getState().getDraft("conv-1")).toBe("keep draft on hide error");
   });
 });
