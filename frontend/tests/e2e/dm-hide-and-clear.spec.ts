@@ -414,11 +414,11 @@ test.describe("Direct message hide and clear E2E journeys (V-01..V-08)", () => {
     expect(rowIdsAfter).toEqual([dm2.conversation.id, dm1.conversation.id]);
     const dm1RowA = pageA.locator(`button[data-conversation-id="${dm1.conversation.id}"]`);
     await expect(dm1RowA).not.toContainText(`DM1 old message 10 (${tag})`);
-    await pageA.getByRole("tab", { name: "Unread" }).click();
+    await pageA.getByRole("group", { name: "Filter conversations" }).getByRole("button", { name: "Unread", exact: true }).click();
     await expect(pageA.locator(`button[data-conversation-id="${dm1.conversation.id}"]`)).toHaveCount(
       0,
     );
-    await pageA.getByRole("tab", { name: "All" }).click();
+    await pageA.getByRole("group", { name: "Filter conversations" }).getByRole("button", { name: "All", exact: true }).click();
 
     // Bob is 100% unaffected
     await expect(pageB.getByText(`DM1 old message 1 (${tag})`)).toBeVisible();
@@ -519,8 +519,9 @@ test.describe("Direct message hide and clear E2E journeys (V-01..V-08)", () => {
     );
 
     // Excluded across all filters
+    const filterGroup = pageA.getByRole("group", { name: "Filter conversations" });
     for (const tabName of ["Direct messages", "Groups", "Unread", "All"]) {
-      await pageA.getByRole("tab", { name: tabName }).click();
+      await filterGroup.getByRole("button", { name: tabName, exact: true }).click();
       await expect(
         pageA.locator(`button[data-conversation-id="${dm.conversation.id}"]`),
       ).toHaveCount(0);
