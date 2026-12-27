@@ -193,4 +193,21 @@ describe("ConversationActionMenu", () => {
     fireEvent.click(trigger);
     expect(screen.queryByRole("menu")).toBeNull();
   });
+
+  it("notifies onOpenChange(false) when unmounted while open", () => {
+    const onOpenChange = vi.fn();
+    const { unmount } = render(
+      <ConversationActionMenu
+        triggerLabel="Conversation options"
+        onOpenChange={onOpenChange}
+        items={[{ id: "hide", label: "Hide chat", onSelect: vi.fn() }]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Conversation options" }));
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+
+    unmount();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
 });

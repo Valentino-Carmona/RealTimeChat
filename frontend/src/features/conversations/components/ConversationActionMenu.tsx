@@ -40,19 +40,31 @@ export function ConversationActionMenu({
   onOpenChange,
 }: ConversationActionMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const isOpenRef = useRef(false);
+  const onOpenChangeRef = useRef(onOpenChange);
   const menuId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const pendingFocusRef = useRef<"first" | "last" | null>(null);
 
-  const setOpenState = useCallback(
-    (next: boolean) => {
-      setIsOpen(next);
-      onOpenChange?.(next);
-    },
-    [onOpenChange],
-  );
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      if (isOpenRef.current) {
+        onOpenChangeRef.current?.(false);
+      }
+    };
+  }, []);
+
+  const setOpenState = useCallback((next: boolean) => {
+    isOpenRef.current = next;
+    setIsOpen(next);
+    onOpenChangeRef.current?.(next);
+  }, []);
 
   const closeMenu = useCallback(
     (restoreFocus: boolean) => {
