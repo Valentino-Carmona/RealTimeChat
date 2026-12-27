@@ -1,0 +1,394 @@
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import { CONVERSATIONS_QUERY_KEY } from "@/features/conversations/api";
+import type {
+  ConversationListResponse,
+  ConversationSummaryResponse,
+} from "@/features/conversations/types";
+import { getMessagesQueryKey } from "@/features/messaging/api";
+import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
+import type {
+  GroupSystemNotice,
+  GroupUpdatedEvent,
+  MessageCreatedEvent,
+  MessageDeletedEvent,
+  MessageEditedEvent,
+  ReadStateUpdatedEvent,
+  RealtimeConversationSummary,
+  RealtimeServerEvent,
+} from "@/features/realtime/types";
+
+const KNOWN_EVENT_TYPES = new Set<string>([
+  "connected",
+  "pong",
+  "message_created",
+  "read_state_updated",
+  "message_edited",
+  "message_deleted",
+  "group_updated",
+]);
+
+type ExtendedConversationItem = ConversationSummaryResponse & {
+  title?: string;
+  effective_activity_at?: string;
+  last_message_preview?: string | null;
+  last_message_sender_id?: string | null;
+  unread_count?: number;
+  first_unread_seq?: number | null;
+  last_read_seq?: number | null;
+};
+
+type CachedConversationList =
+  | ConversationListResponse
+  | InfiniteData<ConversationListResponse, string | undefined>;
+
+export interface SeamMessageItem {
+  id: string;
+  seq: number;
+  body: string;
+  editedAt: string | null;
+  isDeleted: boolean;
+  quotedMessageId?: string | null;
+  quotedPreview: string | null;
+}
+
+export interface SeamMessageFeedState {
+  messages: SeamMessageItem[];
+  sidebarPreview: string | null;
+}
+
+export interface SeamGroupState {
+  title: string;
+  readOnly: boolean;
+  systemNotices: GroupSystemNotice[];
+  effectiveActivityAt: string;
+}
+
+export function parseRealtimeServerEvent(raw: string): RealtimeServerEvent | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return null;
+  }
+  const candidate = parsed as Record<string, unknown>;
+  if (candidate.v !== 1 || typeof candidate.type !== "string") {
+    return null;
+  }
+  if (!KNOWN_EVENT_TYPES.has(candidate.type)) {
+    return null;
+  }
+  return candidate as unknown as RealtimeServerEvent;
+}
+
+function getEffectiveActivityMs(item: ExtendedConversationItem): number {
+  const ts = item.effective_activity_at ?? item.last_message_at ?? item.created_at;
+  const parsed = Date.parse(ts);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function sortByEffectiveActivity<T extends ExtendedConversationItem>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => {
+    const diff = getEffectiveActivityMs(b) - getEffectiveActivityMs(a);
+    if (diff !== 0) {
+      return diff;
+    }
+    return a.id.localeCompare(b.id);
+  });
+}
+
+function isInfiniteData(value: CachedConversationList): value is InfiniteData<ConversationListResponse, string | undefined> {
+  return "pages" in value && Array.isArray(value.pages);
+}
+
+function matchesFilter(
+  filter: string | undefined,
+  item: RealtimeConversationSummary,
+): boolean {
+  if (!filter || filter === "all") {
+    return true;
+  }
+  if (filter === "dm") {
+    return item.type === "dm";
+  }
+  if (filter === "groups") {
+    return item.type === "group";
+  }
+  if (filter === "unread") {
+    return item.unread_count > 0;
+  }
+  return true;
+}
+
+function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversationItem | null {
+  if (conv.type !== "dm" || !conv.partner) {
+    return null;
+  }
+  return {
+    id: conv.id,
+    type: "dm",
+    partner: conv.partner,
+    created_at: conv.created_at,
+    last_message_at: conv.last_message_at,
+    title: conv.title,
+    effective_activity_at: conv.effective_activity_at,
+    last_message_preview: conv.last_message_preview,
+    last_message_sender_id: conv.last_message_sender_id,
+    unread_count: conv.unread_count,
+    first_unread_seq: conv.first_unread_seq,
+    last_read_seq: conv.last_read_seq,
+  };
+}
+
+function applyMessageCreatedToConversationsCache(
+  queryClient: QueryClient,
+  event: MessageCreatedEvent,
+): void {
+  const incoming = event.payload.conversation;
+  const cachedItem = toCachedSummary(incoming);
+  if (!cachedItem) {
+    return;
+  }
+
+  const queries = queryClient.getQueriesData<CachedConversationList>({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+  });
+
+  for (const [queryKey, data] of queries) {
+    if (!data) {
+      continue;
+    }
+    const keySecond = queryKey[1];
+    if (keySecond === "detail") {
+      continue;
+    }
+    const filter = typeof keySecond === "string" ? keySecond : undefined;
+    const shouldInclude = matchesFilter(filter, incoming);
+
+    if (isInfiniteData(data)) {
+      const updatedPages = data.pages.map((page, pageIndex) => {
+        const withoutTarget = (page.items as ExtendedConversationItem[]).filter(
+          (item) => item.id !== incoming.id,
+        );
+        if (pageIndex === 0 && shouldInclude) {
+          return {
+            ...page,
+            items: sortByEffectiveActivity([cachedItem, ...withoutTarget]),
+          };
+        }
+        return {
+          ...page,
+          items: withoutTarget,
+        };
+      });
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        pages: updatedPages,
+      });
+    } else if ("items" in data && Array.isArray(data.items)) {
+      const withoutTarget = (data.items as ExtendedConversationItem[]).filter(
+        (item) => item.id !== incoming.id,
+      );
+      const nextItems = shouldInclude
+        ? sortByEffectiveActivity([cachedItem, ...withoutTarget])
+        : withoutTarget;
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        items: nextItems,
+      });
+    }
+  }
+}
+
+function applyMessageCreatedToMessagesCache(
+  queryClient: QueryClient,
+  event: MessageCreatedEvent,
+): void {
+  const msg = event.payload.message;
+  const key = getMessagesQueryKey(msg.conversation_id);
+  const current = queryClient.getQueryData<InfiniteData<MessagePageResponse, string | undefined>>(
+    key,
+  );
+  if (!current || current.pages.length === 0) {
+    return;
+  }
+
+  const alreadyExists = current.pages.some((page) =>
+    page.items.some((item) => item.id === msg.id),
+  );
+  if (alreadyExists) {
+    return;
+  }
+
+  const newMessage: MessageItemResponse = {
+    id: msg.id,
+    seq: msg.seq,
+    conversation_id: msg.conversation_id,
+    sender_id: msg.sender_id,
+    sender_display_name: msg.sender_display_name,
+    body: msg.body,
+    created_at: msg.created_at,
+  };
+
+  const firstPage = current.pages[0]!;
+  queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(key, {
+    ...current,
+    pages: [
+      {
+        ...firstPage,
+        items: [...firstPage.items, newMessage],
+      },
+      ...current.pages.slice(1),
+    ],
+  });
+}
+
+function applyReadStateUpdated(
+  queryClient: QueryClient,
+  event: ReadStateUpdatedEvent,
+): void {
+  const { conversation_id, last_read_seq, unread_count, first_unread_seq } = event.payload;
+  const queries = queryClient.getQueriesData<CachedConversationList>({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+  });
+
+  for (const [queryKey, data] of queries) {
+    if (!data) {
+      continue;
+    }
+    const keySecond = queryKey[1];
+    if (keySecond === "detail") {
+      continue;
+    }
+    const isUnreadTab = keySecond === "unread";
+
+    const updateItems = (items: readonly ExtendedConversationItem[]): ExtendedConversationItem[] => {
+      const mapped = items.map((item) =>
+        item.id === conversation_id
+          ? {
+              ...item,
+              unread_count,
+              first_unread_seq,
+              last_read_seq,
+            }
+          : item,
+      );
+      if (isUnreadTab && unread_count === 0) {
+        return mapped.filter((item) => item.id !== conversation_id);
+      }
+      return mapped;
+    };
+
+    if (isInfiniteData(data)) {
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          items: updateItems(page.items as ExtendedConversationItem[]),
+        })),
+      });
+    } else if ("items" in data && Array.isArray(data.items)) {
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        items: updateItems(data.items as ExtendedConversationItem[]),
+      });
+    }
+  }
+}
+
+export function applyRealtimeServerEvent(
+  queryClient: QueryClient,
+  event: RealtimeServerEvent,
+): void {
+  switch (event.type) {
+    case "message_created":
+      applyMessageCreatedToConversationsCache(queryClient, event);
+      applyMessageCreatedToMessagesCache(queryClient, event);
+      return;
+    case "read_state_updated":
+      applyReadStateUpdated(queryClient, event);
+      return;
+    case "connected":
+    case "pong":
+    case "message_edited":
+    case "message_deleted":
+    case "group_updated":
+      return;
+  }
+}
+
+export function applyMessageEditedSeam(
+  state: SeamMessageFeedState,
+  event: MessageEditedEvent,
+): SeamMessageFeedState {
+  const { message, affected_reply_ids, updated_preview } = event.payload;
+  const affectedReplies = new Set(affected_reply_ids);
+
+  return {
+    messages: state.messages.map((item) => {
+      if (item.id === message.id) {
+        return {
+          ...item,
+          body: message.body,
+          editedAt: message.edited_at,
+        };
+      }
+      if (affectedReplies.has(item.id)) {
+        return {
+          ...item,
+          quotedPreview: message.body,
+        };
+      }
+      return item;
+    }),
+    sidebarPreview: updated_preview !== null ? updated_preview : state.sidebarPreview,
+  };
+}
+
+export function applyMessageDeletedSeam(
+  state: SeamMessageFeedState,
+  event: MessageDeletedEvent,
+): SeamMessageFeedState {
+  const { message_id, deleted_placeholder, affected_reply_ids, updated_preview } = event.payload;
+  const affectedReplies = new Set(affected_reply_ids);
+
+  return {
+    messages: state.messages.map((item) => {
+      if (item.id === message_id) {
+        return {
+          ...item,
+          body: deleted_placeholder,
+          isDeleted: true,
+        };
+      }
+      if (affectedReplies.has(item.id)) {
+        return {
+          ...item,
+          quotedPreview: deleted_placeholder,
+        };
+      }
+      return item;
+    }),
+    sidebarPreview: updated_preview !== null ? updated_preview : state.sidebarPreview,
+  };
+}
+
+export function applyGroupUpdatedSeam(
+  state: SeamGroupState,
+  event: GroupUpdatedEvent,
+): SeamGroupState {
+  const { group_name, read_only_for_viewer, system_notice, effective_activity_at } = event.payload;
+  const nextNotices =
+    system_notice && !state.systemNotices.some((notice) => notice.id === system_notice.id)
+      ? [...state.systemNotices, system_notice]
+      : state.systemNotices;
+
+  return {
+    title: group_name,
+    readOnly: read_only_for_viewer,
+    systemNotices: nextNotices,
+    effectiveActivityAt: effective_activity_at,
+  };
+}

@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import RateLimiter
-from app.modules.accounts.api.dependencies import get_current_user, get_db_session
+from app.modules.accounts.api.dependencies import (
+    get_current_user,
+    get_db_session,
+    get_realtime_broker,
+)
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.messaging.api.schemas import (
     MessageItemResponse,
@@ -14,6 +18,7 @@ from app.modules.messaging.api.schemas import (
     SendMessageRequest,
 )
 from app.modules.messaging.application.service import MessagingService
+from app.modules.realtime.domain.ports import RealtimeBroker
 
 messaging_router = APIRouter(prefix="/api/v1/conversations", tags=["messaging"])
 
@@ -51,9 +56,14 @@ async def send_message(
     request: Request,
     current_user: Annotated[UserAccount, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
 ) -> MessageItemResponse:
     rate_limiter: RateLimiter = request.app.state.rate_limiter
-    service = MessagingService(session=session, rate_limiter=rate_limiter)
+    service = MessagingService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
     record = await service.send_message(
         current_user_id=current_user.id,
         current_user_display_name=current_user.display_name,

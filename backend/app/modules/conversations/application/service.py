@@ -112,3 +112,18 @@ class ConversationsService:
         ):
             raise ConversationUnavailableError()
         return conversation_id
+
+    async def get_participant_summaries_for_message(
+        self,
+        *,
+        conversation_id: UUID,
+        latest_message_body: str,
+        latest_message_sender_id: UUID,
+        latest_message_created_at: datetime,
+    ) -> list[tuple[UUID, ConversationSummary]]:
+        return await self._repo.get_participant_summaries_for_message(
+            conversation_id=conversation_id,
+            latest_message_body=latest_message_body,
+            latest_message_sender_id=latest_message_sender_id,
+            latest_message_created_at=latest_message_created_at,
+        )

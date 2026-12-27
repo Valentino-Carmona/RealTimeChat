@@ -49,6 +49,7 @@ from app.modules.accounts.domain.errors import (
     SessionInvalidError,
     UsernameTakenError,
 )
+from app.modules.accounts.domain.ports import SessionDisconnector
 from app.modules.accounts.domain.validators import (
     validate_display_name,
     validate_email,
@@ -114,10 +115,12 @@ class AccountsService:
         session: AsyncSession,
         settings: Settings,
         rate_limiter: RateLimiter,
+        session_disconnector: SessionDisconnector | None = None,
     ) -> None:
         self._session = session
         self._settings = settings
         self._rate_limiter = rate_limiter
+        self._session_disconnector = session_disconnector
         self._repo = AccountsRepository(session)
 
     async def register(
@@ -329,6 +332,10 @@ class AccountsService:
                             now_utc=now_utc,
                         )
                         await self._session.commit()
+                        if self._session_disconnector is not None:
+                            await self._session_disconnector.disconnect_sessions(
+                                [device_session.id]
+                            )
                     # Do not fall back to the body refresh token when a valid Bearer JWT
                     # already resolved to a session, preventing accidental cross-device revocation.
                     return
@@ -345,6 +352,8 @@ class AccountsService:
                     now_utc=now_utc,
                 )
                 await self._session.commit()
+                if self._session_disconnector is not None:
+                    await self._session_disconnector.disconnect_sessions([device_session.id])
 
     async def refresh(
         self,
@@ -382,6 +391,8 @@ class AccountsService:
                 now_utc=now_utc,
             )
             await self._session.commit()
+            if self._session_disconnector is not None:
+                await self._session_disconnector.disconnect_sessions([device_session.id])
             raise SessionInvalidError()
 
         raw_refresh_token = generate_opaque_token()
@@ -401,6 +412,11 @@ class AccountsService:
             raise SessionInvalidError()
 
         await self._session.commit()
+        if self._session_disconnector is not None:
+            await self._session_disconnector.update_session_expiry(
+                rotated.id,
+                new_expires_at,
+            )
 
         access_ttl = self._settings.jwt_access_token_ttl_seconds
         access_token = create_access_token(
@@ -560,6 +576,8 @@ class AccountsService:
             now_utc=now_utc,
         )
         await self._session.commit()
+        if self._session_disconnector is not None:
+            await self._session_disconnector.disconnect_user(user_id)
 
         changed_email = build_password_changed_email(
             to_email=user.email,
