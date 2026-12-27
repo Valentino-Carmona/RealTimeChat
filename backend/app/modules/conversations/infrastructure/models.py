@@ -4,12 +4,14 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     String,
     UniqueConstraint,
+    asc,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -34,6 +36,11 @@ class ConversationModel(Base):
         Index("idx_conversations_dm_user_low_id", "dm_user_low_id"),
         Index("idx_conversations_dm_user_high_id", "dm_user_high_id"),
         Index("idx_conversations_created_by_user_id", "created_by_user_id"),
+        Index(
+            "idx_conversations_effective_activity",
+            text("COALESCE(last_message_at, created_at) DESC"),
+            asc("id"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -80,6 +87,14 @@ class ConversationMemberModel(Base):
             "opened_at IS NULL OR opened_at >= joined_at",
             name="ck_conversation_members_opened_after_join",
         ),
+        CheckConstraint(
+            "last_read_seq IS NULL OR last_read_seq >= 0",
+            name="ck_conversation_members_last_read_seq_nonneg",
+        ),
+        CheckConstraint(
+            "last_read_at IS NULL OR last_read_seq IS NOT NULL",
+            name="ck_conversation_members_last_read_at_requires_seq",
+        ),
     )
 
     conversation_id: Mapped[UUID] = mapped_column(
@@ -98,6 +113,14 @@ class ConversationMemberModel(Base):
         server_default=text("now()"),
     )
     opened_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    last_read_seq: Mapped[int | None] = mapped_column(
+        BigInteger,
+        nullable=True,
+    )
+    last_read_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )

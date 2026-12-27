@@ -24,6 +24,9 @@ from app.modules.accounts.infrastructure.security import get_dummy_password_hash
 from app.modules.conversations.api.router import conversations_router
 from app.modules.messaging.api.router import messaging_router
 from app.modules.messaging.api.test_router import test_messaging_router
+from app.modules.realtime.domain.ports import RealtimeBroker
+from app.modules.realtime.infrastructure.in_memory_broker import InMemoryRealtimeBroker
+from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +35,7 @@ _NO_STORE_PREFIXES = (
     "/api/v1/users/me",
     "/api/v1/users/search",
     "/api/v1/conversations",
+    "/api/v1/search",
 )
 MAX_REQUEST_BODY_BYTES = 64 * 1024
 
@@ -55,6 +59,8 @@ def create_app(
     *,
     email_sender: EmailSender | None = None,
     rate_limiter: RateLimiter | None = None,
+    realtime_broker: RealtimeBroker | None = None,
+    ws_ticket_store: InMemoryWsTicketStore | None = None,
 ) -> FastAPI:
     resolved_settings = settings or get_settings()
     configure_logging(resolved_settings.log_level)
@@ -86,6 +92,8 @@ def create_app(
     app.state.session_factory = build_session_factory(engine)
     app.state.email_sender = email_sender or _build_email_sender(resolved_settings)
     app.state.rate_limiter = rate_limiter or InMemoryRateLimiter()
+    app.state.realtime_broker = realtime_broker or InMemoryRealtimeBroker()
+    app.state.ws_ticket_store = ws_ticket_store or InMemoryWsTicketStore()
 
     register_exception_handlers(app)
 
