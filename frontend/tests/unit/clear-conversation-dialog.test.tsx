@@ -1,7 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useRef, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClearConversationDialog } from "@/features/conversations/components/ClearConversationDialog";
 
 const EXPECTED_HEADING = "Clear this chat?";
@@ -24,11 +23,7 @@ function DialogHarness({
 
   return (
     <div>
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => setOpen(true)}
-      >
+      <button ref={triggerRef} type="button" onClick={() => setOpen(true)}>
         Conversation options
       </button>
       <ClearConversationDialog
@@ -46,23 +41,26 @@ function DialogHarness({
 }
 
 describe("ClearConversationDialog", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   it("renders nothing when closed", () => {
     render(<DialogHarness initialOpen={false} />);
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("renders alertdialog in a portal with exact English copy, aria attributes, and min-h-11 buttons", () => {
     render(<DialogHarness initialOpen={true} />);
 
     const dialog = screen.getByRole("alertdialog");
-    expect(dialog).toBeInTheDocument();
     expect(dialog.closest("body")).toBe(document.body);
-    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
 
     const heading = screen.getByRole("heading", { name: EXPECTED_HEADING });
     const description = screen.getByText(EXPECTED_DESCRIPTION);
-    expect(dialog).toHaveAttribute("aria-labelledby", heading.id);
-    expect(dialog).toHaveAttribute("aria-describedby", description.id);
+    expect(dialog.getAttribute("aria-labelledby")).toBe(heading.id);
+    expect(dialog.getAttribute("aria-describedby")).toBe(description.id);
 
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     const confirmButton = screen.getByRole("button", { name: "Clear chat" });
@@ -70,47 +68,44 @@ describe("ClearConversationDialog", () => {
     expect(confirmButton.className).toContain("min-h-11");
   });
 
-  it("focuses Cancel initially and traps Tab / Shift+Tab between Cancel and Clear chat", async () => {
-    const user = userEvent.setup();
+  it("focuses Cancel initially and traps Tab / Shift+Tab between Cancel and Clear chat", () => {
     render(<DialogHarness initialOpen={true} />);
 
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     const confirmButton = screen.getByRole("button", { name: "Clear chat" });
 
-    expect(cancelButton).toHaveFocus();
+    expect(document.activeElement).toBe(cancelButton);
 
-    await user.tab();
-    expect(confirmButton).toHaveFocus();
+    fireEvent.keyDown(cancelButton, { key: "Tab" });
+    expect(document.activeElement).toBe(confirmButton);
 
-    await user.tab();
-    expect(cancelButton).toHaveFocus();
+    fireEvent.keyDown(confirmButton, { key: "Tab" });
+    expect(document.activeElement).toBe(cancelButton);
 
-    await user.tab({ shift: true });
-    expect(confirmButton).toHaveFocus();
+    fireEvent.keyDown(cancelButton, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(confirmButton);
 
-    await user.tab({ shift: true });
-    expect(cancelButton).toHaveFocus();
+    fireEvent.keyDown(confirmButton, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(cancelButton);
   });
 
-  it("cancels and restores focus when clicking Cancel", async () => {
-    const user = userEvent.setup();
+  it("cancels and restores focus when clicking Cancel", () => {
     const onCancel = vi.fn();
     const onConfirm = vi.fn();
     render(<DialogHarness onCancel={onCancel} onConfirm={onConfirm} />);
 
     const trigger = screen.getByRole("button", { name: "Conversation options" });
-    await user.click(trigger);
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
-  it("closes on Escape with preventDefault/stopPropagation and restores focus", async () => {
-    const user = userEvent.setup();
+  it("closes on Escape with preventDefault/stopPropagation and restores focus", () => {
     const onCancel = vi.fn();
     const onConfirm = vi.fn();
     const windowKeyListener = vi.fn();
@@ -119,7 +114,7 @@ describe("ClearConversationDialog", () => {
     try {
       render(<DialogHarness onCancel={onCancel} onConfirm={onConfirm} />);
       const trigger = screen.getByRole("button", { name: "Conversation options" });
-      await user.click(trigger);
+      fireEvent.click(trigger);
 
       const dialog = screen.getByRole("alertdialog");
       const escapeEvent = new KeyboardEvent("keydown", {
@@ -127,56 +122,68 @@ describe("ClearConversationDialog", () => {
         bubbles: true,
         cancelable: true,
       });
-      dialog.dispatchEvent(escapeEvent);
+      act(() => {
+        dialog.dispatchEvent(escapeEvent);
+      });
 
       expect(escapeEvent.defaultPrevented).toBe(true);
       expect(onCancel).toHaveBeenCalledTimes(1);
       expect(onConfirm).not.toHaveBeenCalled();
       expect(windowKeyListener).not.toHaveBeenCalled();
-      expect(trigger).toHaveFocus();
+      expect(document.activeElement).toBe(trigger);
     } finally {
       window.removeEventListener("keydown", windowKeyListener);
     }
   });
 
-  it("closes on backdrop click when not pending and ignores backdrop click when pending", async () => {
-    const user = userEvent.setup();
+  it("closes on backdrop click when not pending and ignores backdrop click when pending", () => {
     const onCancel = vi.fn();
     const { rerender } = render(<DialogHarness initialOpen={false} onCancel={onCancel} />);
 
     const trigger = screen.getByRole("button", { name: "Conversation options" });
-    await user.click(trigger);
+    fireEvent.click(trigger);
 
     const backdrop = screen.getByTestId("clear-dialog-backdrop");
     fireEvent.click(backdrop);
     expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
 
-    rerender(<DialogHarness initialOpen={true} isPending={true} onCancel={onCancel} />);
+    rerender(
+      <DialogHarness key="pending" initialOpen={true} isPending={true} onCancel={onCancel} />,
+    );
     const pendingBackdrop = screen.getByTestId("clear-dialog-backdrop");
     fireEvent.click(pendingBackdrop);
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it("shows disabled Clearing... state when pending and invokes onConfirm when clicked", async () => {
-    const user = userEvent.setup();
+  it("shows disabled Clearing... state when pending and invokes onConfirm when clicked", () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
     const { rerender } = render(
-      <DialogHarness initialOpen={true} isPending={false} onConfirm={onConfirm} onCancel={onCancel} />,
+      <DialogHarness
+        initialOpen={true}
+        isPending={false}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />,
     );
 
     const confirmButton = screen.getByRole("button", { name: "Clear chat" });
-    await user.click(confirmButton);
+    fireEvent.click(confirmButton);
     expect(onConfirm).toHaveBeenCalledTimes(1);
 
     rerender(
-      <DialogHarness initialOpen={true} isPending={true} onConfirm={onConfirm} onCancel={onCancel} />,
+      <DialogHarness
+        initialOpen={true}
+        isPending={true}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />,
     );
-    const pendingCancel = screen.getByRole("button", { name: "Cancel" });
-    const pendingConfirm = screen.getByRole("button", { name: "Clearing..." });
-    expect(pendingCancel).toBeDisabled();
-    expect(pendingConfirm).toBeDisabled();
+    const pendingCancel = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    const pendingConfirm = screen.getByRole("button", { name: "Clearing..." }) as HTMLButtonElement;
+    expect(pendingCancel.disabled).toBe(true);
+    expect(pendingConfirm.disabled).toBe(true);
 
     // Escape does not dismiss while pending.
     fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
