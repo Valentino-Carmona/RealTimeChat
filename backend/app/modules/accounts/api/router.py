@@ -13,6 +13,7 @@ from app.modules.accounts.api.dependencies import (
     get_db_session,
     get_email_sender,
     get_rate_limiter,
+    get_session_disconnector,
 )
 from app.modules.accounts.api.schemas import (
     AuthSessionResponse,
@@ -33,7 +34,7 @@ from app.modules.accounts.api.schemas import (
 from app.modules.accounts.application.email_dispatch import dispatch_email_safely
 from app.modules.accounts.application.service import AccountsService
 from app.modules.accounts.domain.entities import UserAccount
-from app.modules.accounts.domain.ports import EmailSender
+from app.modules.accounts.domain.ports import EmailSender, SessionDisconnector
 
 accounts_router = APIRouter(prefix="/api/v1", tags=["accounts"])
 
@@ -122,12 +123,14 @@ async def logout(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    session_disconnector: Annotated[SessionDisconnector, Depends(get_session_disconnector)],
     payload: LogoutRequest | None = None,
 ) -> Response:
     service = AccountsService(
         session=session,
         settings=settings,
         rate_limiter=rate_limiter,
+        session_disconnector=session_disconnector,
     )
     await service.logout(
         bearer_token=_extract_optional_bearer_token(request),
@@ -204,11 +207,13 @@ async def refresh(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    session_disconnector: Annotated[SessionDisconnector, Depends(get_session_disconnector)],
 ) -> AuthSessionResponse:
     service = AccountsService(
         session=session,
         settings=settings,
         rate_limiter=rate_limiter,
+        session_disconnector=session_disconnector,
     )
     return await service.refresh(
         payload,
@@ -280,11 +285,13 @@ async def confirm_password_recovery(
     settings: Annotated[Settings, Depends(get_app_settings)],
     rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     email_sender: Annotated[EmailSender, Depends(get_email_sender)],
+    session_disconnector: Annotated[SessionDisconnector, Depends(get_session_disconnector)],
 ) -> MessageResponse:
     service = AccountsService(
         session=session,
         settings=settings,
         rate_limiter=rate_limiter,
+        session_disconnector=session_disconnector,
     )
     response, changed_email = await service.confirm_password_recovery(
         payload,

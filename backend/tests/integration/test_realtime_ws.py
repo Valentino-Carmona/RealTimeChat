@@ -297,7 +297,9 @@ async def _backdate_last_rotated_at(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "UPDATE device_sessions SET last_rotated_at = now() - interval '60 seconds' "
+                "UPDATE device_sessions "
+                "SET created_at = now() - interval '120 seconds', "
+                "    last_rotated_at = now() - interval '60 seconds' "
                 "WHERE last_rotated_at IS NOT NULL"
             )
         )
