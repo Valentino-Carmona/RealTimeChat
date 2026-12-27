@@ -11,6 +11,7 @@ import type {
   UserProfile,
 } from "@/features/accounts/types";
 import {
+  COMBINED_SEARCH_QUERY_KEY,
   CONVERSATIONS_QUERY_KEY,
   DIRECTORY_SEARCH_QUERY_KEY,
 } from "@/features/conversations/api";
@@ -132,6 +133,7 @@ export function useUpdateDisplayName() {
       queryClient.setQueryData(CURRENT_USER_QUERY_KEY, updatedUser);
       void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: DIRECTORY_SEARCH_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: COMBINED_SEARCH_QUERY_KEY });
     },
   });
 }

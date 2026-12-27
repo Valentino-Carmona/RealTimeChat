@@ -10,6 +10,11 @@ export interface DirectorySearchResponse {
   items: DirectoryUserEntry[];
 }
 
+export interface CombinedSearchResponse {
+  conversations: ConversationSummaryResponse[];
+  users: DirectoryUserEntry[];
+}
+
 export interface ConversationSummaryResponse {
   id: string;
   type: "dm" | "group";

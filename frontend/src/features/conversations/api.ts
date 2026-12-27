@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type {
+  CombinedSearchResponse,
   ConversationListResponse,
   ConversationSummaryResponse,
   DirectorySearchResponse,
@@ -17,6 +18,7 @@ import type { ConversationSummary } from "@/features/shell/conversation-data";
 import { apiRequest } from "@/lib/api-client";
 
 export const DIRECTORY_SEARCH_QUERY_KEY = ["directorySearch"] as const;
+export const COMBINED_SEARCH_QUERY_KEY = ["combinedSearch"] as const;
 export const CONVERSATIONS_QUERY_KEY = ["conversations"] as const;
 export const DEFAULT_SIDEBAR_PAGE_SIZE = 50;
 
@@ -151,6 +153,23 @@ export function useDirectorySearch(rawQuery: string) {
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ q: rawQuery });
       return apiRequest<DirectorySearchResponse>(`/api/v1/users/search?${params.toString()}`, {
+        signal,
+      });
+    },
+  });
+}
+
+export function useCombinedSearch(rawQuery: string) {
+  const enabled = hasSearchableDirectoryTerm(rawQuery);
+
+  return useQuery({
+    queryKey: [...COMBINED_SEARCH_QUERY_KEY, rawQuery],
+    enabled,
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ q: rawQuery });
+      return apiRequest<CombinedSearchResponse>(`/api/v1/search?${params.toString()}`, {
         signal,
       });
     },

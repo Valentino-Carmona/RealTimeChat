@@ -9,7 +9,7 @@ import {
   useConversationDetail,
   useOpenDm,
 } from "@/features/conversations/api";
-import { DirectorySearch } from "@/features/conversations/components/DirectorySearch";
+import { CombinedSidebarSearch } from "@/features/conversations/components/CombinedSidebarSearch";
 import type { DirectoryUserEntry, SidebarFilter } from "@/features/conversations/types";
 import {
   flattenMessagePages,
@@ -414,7 +414,8 @@ export function AppShell({
   );
 
   const directorySearchElement = (
-    <DirectorySearch
+    <CombinedSidebarSearch
+      onSelectConversation={handleSelectConversation}
       onSelectUser={handleSelectDirectoryUser}
       onActiveChange={setIsDirectorySearchActive}
       disabled={openDm.isPending}

@@ -10,7 +10,11 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import CONVERSATION_READ_USER_RULE, InMemoryRateLimiter
+from app.core.rate_limit import (
+    CONVERSATION_READ_USER_RULE,
+    SIDEBAR_SEARCH_USER_RULE,
+    InMemoryRateLimiter,
+)
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 
 pytestmark = pytest.mark.asyncio
@@ -673,3 +677,294 @@ async def test_list_conversations_rejects_invalid_filter_with_422(
         headers=_auth_headers(viewer),
     )
     assert resp.status_code == 422
+
+
+async def test_combined_search_requires_auth_and_sets_no_store(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    unauth = await client.get("/api/v1/search?q=alice")
+    assert unauth.status_code == 401
+    assert unauth.headers.get("cache-control") == "no-store"
+
+    user = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Search Auth",
+        username="search_auth",
+        email="search_auth@example.com",
+    )
+    resp = await client.get("/api/v1/search?q=nobody", headers=_auth_headers(user))
+    assert resp.status_code == 200
+    assert resp.headers.get("cache-control") == "no-store"
+    assert resp.headers.get("pragma") == "no-cache"
+    assert resp.json() == {"conversations": [], "users": []}
+
+
+@pytest.mark.parametrize("raw_query", ["", "   ", "\t", "@", "  @  "])
+async def test_combined_search_empty_whitespace_and_lone_at_return_empty(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    raw_query: str,
+) -> None:
+    viewer = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Search Empty Viewer",
+        username="search_emp_v",
+        email="search_emp_v@example.com",
+    )
+    await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Someone Else",
+        username="someone_else",
+        email="someone_else@example.com",
+    )
+    resp = await client.get(
+        "/api/v1/search",
+        params={"q": raw_query},
+        headers=_auth_headers(viewer),
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"conversations": [], "users": []}
+
+
+async def test_combined_search_deduplicates_visible_dm_preserves_empty_dm_asymmetry_and_no_body(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    viewer = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Devin Viewer",
+        username="devin_v",
+        email="devin_v@example.com",
+    )
+    diana = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Diana Prince",
+        username="Diana_P",
+        email="diana_p@example.com",
+    )
+    derek = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Derek Hale",
+        username="derek_h",
+        email="derek_h@example.com",
+    )
+    eve = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Eve Passive",
+        username="d_eve_open",
+        email="eve_open@example.com",
+    )
+    body_only_user = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Zoe Quiet",
+        username="zoe_quiet",
+        email="zoe_quiet@example.com",
+    )
+    viewer_headers = _auth_headers(viewer)
+
+    # Active visible DM between viewer and Diana (contains secret keyword in body only).
+    dm_diana = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": _user_id(diana)},
+        headers=viewer_headers,
+    )
+    assert dm_diana.status_code == 201
+    diana_conv_id = dm_diana.json()["conversation"]["id"]
+
+    msg_secret = await client.post(
+        f"/api/v1/conversations/{diana_conv_id}/messages",
+        json={"body": "topsecretkeyword xyz"},
+        headers=_auth_headers(diana),
+    )
+    assert msg_secret.status_code == 201
+
+    # Empty 0-message DM opened solely by Eve (NOT visible to viewer yet per 003 INV-3).
+    dm_eve = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": _user_id(viewer)},
+        headers=_auth_headers(eve),
+    )
+    assert dm_eve.status_code == 201
+
+    # Query "d":
+    # - Diana appears strictly in conversations (deduplicated from users).
+    # - Eve appears in users (empty DM opened solely by Eve).
+    # - Derek appears in users (no DM).
+    # - Viewer ("Devin") is excluded from users.
+    resp = await client.get("/api/v1/search", params={"q": "d"}, headers=viewer_headers)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert [c["id"] for c in data["conversations"]] == [diana_conv_id]
+    assert data["conversations"][0]["title"] == "Diana Prince"
+    assert data["conversations"][0]["partner"]["username"] == "Diana_P"
+    assert data["conversations"][0]["unread_count"] == 1
+    assert [u["id"] for u in data["users"]] == [_user_id(derek), _user_id(eve)]
+
+    # Leading "@" matches usernames case-insensitively and preserves original casing.
+    at_resp = await client.get("/api/v1/search", params={"q": "@diana_p"}, headers=viewer_headers)
+    assert at_resp.status_code == 200
+    at_data = at_resp.json()
+    assert [c["id"] for c in at_data["conversations"]] == [diana_conv_id]
+    assert at_data["conversations"][0]["partner"]["username"] == "Diana_P"
+    assert at_data["users"] == []
+
+    # "@Diana" does not match display_name-only partner when username doesn't contain it.
+    at_user_only = await client.get(
+        "/api/v1/search", params={"q": "@prince"}, headers=viewer_headers
+    )
+    assert at_user_only.status_code == 200
+    assert at_user_only.json() == {"conversations": [], "users": []}
+
+    # Self-only match returns empty arrays.
+    self_resp = await client.get("/api/v1/search", params={"q": "devin_v"}, headers=viewer_headers)
+    assert self_resp.status_code == 200
+    assert self_resp.json() == {"conversations": [], "users": []}
+
+    # Message-body-only match returns zero results.
+    body_resp = await client.get(
+        "/api/v1/search",
+        params={"q": "topsecretkeyword"},
+        headers=viewer_headers,
+    )
+    assert body_resp.status_code == 200
+    assert body_resp.json() == {"conversations": [], "users": []}
+
+    # 003 GET /api/v1/users/search remains untouched and still returns Diana.
+    legacy = await client.get(
+        "/api/v1/users/search",
+        params={"q": "diana"},
+        headers=viewer_headers,
+    )
+    assert legacy.status_code == 200
+    assert [u["id"] for u in legacy.json()["items"]] == [_user_id(diana)]
+
+    # Sanity check unused registered user does not leak into unrelated query.
+    assert body_only_user["user"] is not None
+
+
+async def test_combined_search_treats_wildcards_literally_and_rejects_null_byte(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    viewer = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Wild Viewer",
+        username="wild_viewer",
+        email="wild_viewer@example.com",
+    )
+    special = await _register_user(
+        client,
+        fake_email_sender,
+        display_name=r"Pct% Usr_ Sl\ash",
+        username="pct_usr_1",
+        email="pct_usr_1@example.com",
+    )
+    await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Plain Person",
+        username="plain_person",
+        email="plain_person@example.com",
+    )
+    viewer_headers = _auth_headers(viewer)
+
+    for literal_term in ["%", "_", "\\"]:
+        resp = await client.get(
+            "/api/v1/search",
+            params={"q": literal_term},
+            headers=viewer_headers,
+        )
+        assert resp.status_code == 200
+        ids = [u["id"] for u in resp.json()["users"]]
+        assert _user_id(special) in ids
+        if literal_term != "_":
+            assert ids == [_user_id(special)]
+
+    null_resp = await client.get(
+        "/api/v1/search",
+        params={"q": "abc\x00def"},
+        headers=viewer_headers,
+    )
+    assert null_resp.status_code == 422
+
+
+async def test_combined_search_caps_each_section_at_20(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    rate_limiter: InMemoryRateLimiter,
+) -> None:
+    viewer = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Cap Viewer",
+        username="cap_viewer",
+        email="cap_viewer@example.com",
+    )
+    viewer_headers = _auth_headers(viewer)
+
+    # Create 22 visible DMs matching "capconv" and 22 standalone users matching "capusr".
+    for i in range(22):
+        rate_limiter.reset_all()
+        p = await _register_user(
+            client,
+            fake_email_sender,
+            display_name=f"CapConv {i:02d}",
+            username=f"capconv_{i:02d}",
+            email=f"capconv_{i:02d}@example.com",
+        )
+        dm = await client.post(
+            "/api/v1/conversations/dm",
+            json={"recipient_id": _user_id(p)},
+            headers=viewer_headers,
+        )
+        assert dm.status_code == 201
+
+    for i in range(22):
+        rate_limiter.reset_all()
+        await _register_user(
+            client,
+            fake_email_sender,
+            display_name=f"CapUsr {i:02d}",
+            username=f"capusr_{i:02d}",
+            email=f"capusr_{i:02d}@example.com",
+        )
+
+    rate_limiter.reset_all()
+    resp = await client.get("/api/v1/search", params={"q": "cap"}, headers=viewer_headers)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["conversations"]) == 20
+    assert len(data["users"]) == 20
+
+
+async def test_combined_search_enforces_rate_limit(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    viewer = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Search RL",
+        username="search_rl",
+        email="search_rl@example.com",
+    )
+    viewer_headers = _auth_headers(viewer)
+
+    for _ in range(SIDEBAR_SEARCH_USER_RULE.max_attempts):
+        resp = await client.get("/api/v1/search", params={"q": "zz"}, headers=viewer_headers)
+        assert resp.status_code == 200
+
+    throttled = await client.get("/api/v1/search", params={"q": "zz"}, headers=viewer_headers)
+    assert throttled.status_code == 429
+    assert throttled.headers.get("retry-after") is not None
+    assert throttled.json()["error"]["code"] == "rate_limited"

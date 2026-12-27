@@ -7,9 +7,14 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.accounts.domain.entities import DirectoryUserEntry
+from app.modules.accounts.domain.entities import (
+    MAX_DIRECTORY_RESULTS,
+    DirectoryUserEntry,
+    NormalizedDirectoryQuery,
+)
 from app.modules.conversations.application.cursor import encode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
     ReadStateResult,
@@ -471,3 +476,132 @@ class ConversationsRepository:
             last_read_at=new_read_at,
             advanced=advanced,
         )
+
+    async def search_combined(
+        self,
+        *,
+        user_id: UUID,
+        normalized: NormalizedDirectoryQuery,
+        limit: int = MAX_DIRECTORY_RESULTS,
+    ) -> CombinedSearchResult:
+        effective_limit = min(max(1, limit), MAX_DIRECTORY_RESULTS)
+        params: dict[str, object] = {
+            "user_id": user_id,
+            "like_pattern": normalized.like_pattern,
+            "limit": effective_limit,
+        }
+        if normalized.username_only:
+            match_clause = "u.username_normalized LIKE :like_pattern ESCAPE '\\'"
+        else:
+            match_clause = (
+                "(u.username_normalized LIKE :like_pattern ESCAPE '\\' "
+                "OR lower(u.display_name) LIKE :like_pattern ESCAPE '\\')"
+            )
+
+        conv_stmt = text(
+            f"""
+            SELECT
+                c.id AS conversation_id,
+                c.type AS conversation_type,
+                c.created_at AS created_at,
+                c.last_message_at AS last_message_at,
+                COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
+                cm.last_read_seq AS last_read_seq,
+                u.id AS partner_id,
+                u.display_name AS partner_display_name,
+                u.username AS partner_username,
+                latest.body AS last_message_body,
+                latest.sender_id AS last_message_sender_id,
+                COALESCE(unread.unread_count, 0) AS unread_count,
+                unread.first_unread_seq AS first_unread_seq
+            FROM conversations c
+            JOIN conversation_members cm
+              ON cm.conversation_id = c.id
+             AND cm.user_id = :user_id
+            JOIN users u
+              ON u.id = CASE
+                  WHEN c.dm_user_low_id = :user_id THEN c.dm_user_high_id
+                  ELSE c.dm_user_low_id
+              END
+            LEFT JOIN LATERAL (
+                SELECT m.body, m.sender_id
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                ORDER BY m.created_at DESC, m.seq DESC
+                LIMIT 1
+            ) latest ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT
+                    COUNT(*)::bigint AS unread_count,
+                    MIN(m.seq) AS first_unread_seq
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                  AND m.sender_id <> :user_id
+                  AND m.seq > COALESCE(cm.last_read_seq, 0)
+            ) unread ON TRUE
+            WHERE c.type = 'dm'
+              AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
+              AND {match_clause}
+            ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id ASC
+            LIMIT :limit
+            """
+        )
+        conv_rows = (await self._session.execute(conv_stmt, params)).all()
+        conversations = [
+            ConversationSummary(
+                id=row.conversation_id,
+                type="dm",
+                title=row.partner_display_name,
+                partner=DirectoryUserEntry(
+                    id=row.partner_id,
+                    display_name=row.partner_display_name,
+                    username=row.partner_username,
+                ),
+                created_at=row.created_at,
+                last_message_at=row.last_message_at,
+                effective_activity_at=row.effective_activity_at,
+                last_message_preview=format_message_preview(row.last_message_body),
+                last_message_sender_id=row.last_message_sender_id,
+                unread_count=int(row.unread_count),
+                first_unread_seq=row.first_unread_seq,
+                last_read_seq=row.last_read_seq,
+            )
+            for row in conv_rows
+        ]
+
+        users_stmt = text(
+            f"""
+            SELECT
+                u.id AS id,
+                u.display_name AS display_name,
+                u.username AS username
+            FROM users u
+            WHERE u.id <> :user_id
+              AND {match_clause}
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM conversations c
+                  JOIN conversation_members cm
+                    ON cm.conversation_id = c.id
+                   AND cm.user_id = :user_id
+                  WHERE c.type = 'dm'
+                    AND (
+                        (c.dm_user_low_id = :user_id AND c.dm_user_high_id = u.id)
+                        OR (c.dm_user_high_id = :user_id AND c.dm_user_low_id = u.id)
+                    )
+                    AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
+              )
+            ORDER BY lower(u.display_name) ASC, u.username_normalized ASC, u.id ASC
+            LIMIT :limit
+            """
+        )
+        user_rows = (await self._session.execute(users_stmt, params)).all()
+        users = [
+            DirectoryUserEntry(
+                id=row.id,
+                display_name=row.display_name,
+                username=row.username,
+            )
+            for row in user_rows
+        ]
+        return CombinedSearchResult(conversations=conversations, users=users)
