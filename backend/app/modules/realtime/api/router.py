@@ -122,6 +122,22 @@ async def websocket_endpoint(
 
     broker: RealtimeBroker = get_realtime_broker(websocket)
     await websocket.accept()
+    connected_event = build_event_envelope(
+        "connected",
+        ConnectedPayload(server_time=datetime.now(UTC)),
+    )
+    try:
+        # Send handshake before registering so no broker event can precede `connected`.
+        await websocket.send_json(connected_event.to_dict())
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        logger.debug(
+            "WebSocket failed while sending connected handshake",
+            extra={"event": "ws_connected_send_error"},
+        )
+        return
+
     connection_id = await broker.register_connection(
         websocket=websocket,
         user_id=record.user_id,
@@ -129,16 +145,14 @@ async def websocket_endpoint(
         session_expires_at=session_expires_at,
     )
     try:
-        connected_event = build_event_envelope(
-            "connected",
-            ConnectedPayload(server_time=datetime.now(UTC)),
-        )
-        await websocket.send_json(connected_event.to_dict())
-
         while True:
             raw_text = await websocket.receive_text()
             if len(raw_text.encode("utf-8")) > MAX_CLIENT_FRAME_BYTES:
-                await websocket.close(code=WS_CLOSE_MESSAGE_TOO_BIG, reason="Message too large")
+                await broker.close_connection(
+                    connection_id,
+                    code=WS_CLOSE_MESSAGE_TOO_BIG,
+                    reason="Message too large",
+                )
                 break
             try:
                 frame = json.loads(raw_text)
@@ -150,7 +164,7 @@ async def websocket_endpoint(
                 and frame.get("type") == "ping"
             ):
                 pong_event = build_event_envelope("pong", PongPayload())
-                await websocket.send_json(pong_event.to_dict())
+                await broker.send_to_connection(connection_id, pong_event.to_dict())
     except WebSocketDisconnect:
         pass
     except Exception:

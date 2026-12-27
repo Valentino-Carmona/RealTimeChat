@@ -28,6 +28,20 @@ class RealtimeBroker(Protocol):
         """Remove a WebSocket connection if still registered."""
         ...
 
+    async def send_to_connection(self, connection_id: UUID, event: dict[str, Any]) -> bool:
+        """Deliver an event to a single registered connection under its send lock."""
+        ...
+
+    async def close_connection(
+        self,
+        connection_id: UUID,
+        *,
+        code: int,
+        reason: str,
+    ) -> None:
+        """Unregister and close a single connection under its send lock."""
+        ...
+
     async def publish_to_user(self, user_id: UUID, event: dict[str, Any]) -> int:
         """Deliver an event to all active non-expired connections of a user."""
         ...

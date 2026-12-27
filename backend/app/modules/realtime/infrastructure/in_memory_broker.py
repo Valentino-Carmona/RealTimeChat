@@ -122,6 +122,25 @@ class InMemoryRealtimeBroker:
             return False
         return True
 
+    async def send_to_connection(self, connection_id: UUID, event: dict[str, Any]) -> bool:
+        conn = self._by_id.get(connection_id)
+        if conn is None:
+            return False
+        return await self._deliver(conn, event)
+
+    async def close_connection(
+        self,
+        connection_id: UUID,
+        *,
+        code: int,
+        reason: str,
+    ) -> None:
+        conn = self._by_id.get(connection_id)
+        if conn is None:
+            return
+        await self.unregister_connection(connection_id)
+        await self._safe_close(conn, code=code, reason=reason)
+
     async def publish_to_user(self, user_id: UUID, event: dict[str, Any]) -> int:
         connection_ids = list(self._by_user.get(user_id, ()))
         if not connection_ids:
