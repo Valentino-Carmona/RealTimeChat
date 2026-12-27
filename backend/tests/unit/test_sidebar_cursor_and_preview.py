@@ -55,7 +55,9 @@ def test_sidebar_cursor_rejects_malformed_tokens_with_422(bad_token: str) -> Non
 def test_format_message_preview_collapses_newlines_and_preserves_internal_spaces() -> None:
     assert format_message_preview(None) is None
     assert format_message_preview("") is None
-    assert format_message_preview("Line 1\r\nLine 2\rLine 3\nLine 4") == "Line 1 Line 2 Line 3 Line 4"
+    assert (
+        format_message_preview("Line 1\r\nLine 2\rLine 3\nLine 4") == "Line 1 Line 2 Line 3 Line 4"
+    )
     assert format_message_preview("Hello   world  again") == "Hello   world  again"
 
 

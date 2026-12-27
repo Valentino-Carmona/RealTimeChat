@@ -22,8 +22,8 @@ def test_issue_and_consume_ticket_single_use_and_hashed() -> None:
 
     assert len(raw_ticket) >= 43  # 256-bit base64url token without padding
     expected_hash = hashlib.sha256(raw_ticket.encode("utf-8")).hexdigest()
-    assert raw_ticket not in store._entries  # type: ignore[attr-defined]
-    assert expected_hash in store._entries  # type: ignore[attr-defined]
+    assert raw_ticket not in store._entries
+    assert expected_hash in store._entries
 
     record = store.consume(raw_ticket, now_monotonic=110.0)
     assert record is not None
@@ -84,7 +84,7 @@ def test_bounded_fifo_eviction_and_expired_pruning() -> None:
     )
 
     # t1 should have been evicted by FIFO when t4 was inserted
-    assert len(store._entries) == 3  # type: ignore[attr-defined]
+    assert len(store._entries) == 3
     assert store.consume(t1, now_monotonic=5.0) is None
     assert store.consume(t2, now_monotonic=5.0) is not None
     assert store.consume(t3, now_monotonic=5.0) is not None

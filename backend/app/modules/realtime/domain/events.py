@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Generic, Literal, Protocol, TypeVar
+from typing import Any, Literal, Protocol
 from uuid import UUID, uuid4
 
 EVENT_PROTOCOL_VERSION = 1
@@ -37,11 +37,8 @@ class SerializablePayload(Protocol):
     def to_dict(self) -> dict[str, Any]: ...
 
 
-TPayload = TypeVar("TPayload", bound=SerializablePayload)
-
-
 @dataclass(frozen=True, slots=True)
-class EventEnvelope(Generic[TPayload]):
+class EventEnvelope[TPayload: SerializablePayload]:
     type: EventType
     payload: TPayload
     event_id: UUID = field(default_factory=uuid4)
@@ -58,7 +55,7 @@ class EventEnvelope(Generic[TPayload]):
         }
 
 
-def build_event_envelope(
+def build_event_envelope[TPayload: SerializablePayload](
     event_type: EventType,
     payload: TPayload,
     *,
@@ -124,9 +121,7 @@ class ConversationSnapshotPayload:
             "partner": self.partner.to_dict(),
             "created_at": format_utc_timestamp(self.created_at),
             "last_message_at": (
-                None
-                if self.last_message_at is None
-                else format_utc_timestamp(self.last_message_at)
+                None if self.last_message_at is None else format_utc_timestamp(self.last_message_at)
             ),
             "effective_activity_at": format_utc_timestamp(self.effective_activity_at),
             "last_message_preview": self.last_message_preview,

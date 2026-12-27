@@ -81,10 +81,19 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
             await conn.execute(
                 text(
                     """
-                    INSERT INTO users (id, display_name, username, username_normalized, email, email_normalized, password_hash)
+                    INSERT INTO users (
+                        id, display_name, username, username_normalized,
+                        email, email_normalized, password_hash
+                    )
                     VALUES
-                        (:u1, 'User One', 'userone_m4', 'userone_m4', 'u1_m4@example.com', 'u1_m4@example.com', 'hash'),
-                        (:u2, 'User Two', 'usertwo_m4', 'usertwo_m4', 'u2_m4@example.com', 'u2_m4@example.com', 'hash')
+                        (
+                            :u1, 'User One', 'userone_m4', 'userone_m4',
+                            'u1_m4@example.com', 'u1_m4@example.com', 'hash'
+                        ),
+                        (
+                            :u2, 'User Two', 'usertwo_m4', 'usertwo_m4',
+                            'u2_m4@example.com', 'u2_m4@example.com', 'hash'
+                        )
                     """
                 ),
                 {"u1": u1, "u2": u2},
@@ -92,7 +101,9 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
             await conn.execute(
                 text(
                     """
-                    INSERT INTO conversations (id, type, dm_user_low_id, dm_user_high_id, created_by_user_id)
+                    INSERT INTO conversations (
+                        id, type, dm_user_low_id, dm_user_high_id, created_by_user_id
+                    )
                     VALUES (:cid, 'dm', :low, :high, :u1)
                     """
                 ),
@@ -101,7 +112,9 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
             await conn.execute(
                 text(
                     """
-                    INSERT INTO conversation_members (conversation_id, user_id, last_read_seq, last_read_at)
+                    INSERT INTO conversation_members (
+                        conversation_id, user_id, last_read_seq, last_read_at
+                    )
                     VALUES (:cid, :u1, 0, :now_utc)
                     """
                 ),
@@ -114,20 +127,24 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
                     await conn.execute(
                         text(
                             """
-                            INSERT INTO conversation_members (conversation_id, user_id, last_read_seq)
+                            INSERT INTO conversation_members (
+                                conversation_id, user_id, last_read_seq
+                            )
                             VALUES (:cid, :u2, -1)
                             """
                         ),
                         {"cid": conv_id, "u2": u2},
                     )
 
-            # last_read_at without last_read_seq must violate ck_conversation_members_last_read_at_requires_seq
+            # last_read_at without last_read_seq must violate the pairing check constraint
             with pytest.raises(IntegrityError):
                 async with conn.begin_nested():
                     await conn.execute(
                         text(
                             """
-                            INSERT INTO conversation_members (conversation_id, user_id, last_read_seq, last_read_at)
+                            INSERT INTO conversation_members (
+                                conversation_id, user_id, last_read_seq, last_read_at
+                            )
                             VALUES (:cid, :u2, NULL, :now_utc)
                             """
                         ),
