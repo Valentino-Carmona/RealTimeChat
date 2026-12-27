@@ -3,6 +3,8 @@ import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { UserProfile } from "@/features/accounts/types";
+import { SidebarFilterTabs } from "@/features/conversations/components/SidebarFilterTabs";
+import type { SidebarFilter } from "@/features/conversations/types";
 import { formatSidebarActivityTime } from "@/features/messaging/date-format";
 import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
 import type { ConversationSummary } from "@/features/shell/conversation-data";
@@ -22,10 +24,30 @@ export interface ShellSidebarProps {
   notice?: ReactNode;
   directorySearch?: ReactNode;
   isDirectorySearchActive?: boolean;
+  activeFilter?: SidebarFilter;
+  onFilterChange?: (filter: SidebarFilter) => void;
   hasMoreConversations?: boolean;
   isFetchingNextPage?: boolean;
   onLoadMoreConversations?: () => void;
 }
+
+const FILTER_EMPTY_STATE: Record<
+  Exclude<SidebarFilter, "all">,
+  { readonly heading: string; readonly description: string }
+> = {
+  dm: {
+    heading: "No direct messages yet",
+    description: "Search for someone above to start a conversation.",
+  },
+  groups: {
+    heading: "No groups yet",
+    description: "Groups will appear here when you join one.",
+  },
+  unread: {
+    heading: "You're all caught up",
+    description: "No unread conversations right now.",
+  },
+};
 
 export function ShellSidebar({
   user,
@@ -40,6 +62,8 @@ export function ShellSidebar({
   notice,
   directorySearch,
   isDirectorySearchActive = false,
+  activeFilter = "all",
+  onFilterChange,
   hasMoreConversations = false,
   isFetchingNextPage = false,
   onLoadMoreConversations,
@@ -138,9 +162,33 @@ export function ShellSidebar({
         </div>
       )}
 
+      {onFilterChange && (
+        <div className="shrink-0 border-b border-border px-3 py-2 md:px-4">
+          <SidebarFilterTabs value={activeFilter} onChange={onFilterChange} />
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {isDirectorySearchActive ? null : conversations.length === 0 ? (
-          isDesktop ? (
+          activeFilter !== "all" ? (
+            <div
+              role="status"
+              className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center"
+            >
+              {isDesktop ? (
+                <h2 className="max-w-sm text-balance text-sm font-medium text-foreground">
+                  {FILTER_EMPTY_STATE[activeFilter].heading}
+                </h2>
+              ) : (
+                <h1 className="max-w-sm text-balance text-xl font-semibold tracking-tight text-foreground">
+                  {FILTER_EMPTY_STATE[activeFilter].heading}
+                </h1>
+              )}
+              <p className="mt-2 max-w-sm text-pretty text-sm leading-relaxed text-muted-foreground">
+                {FILTER_EMPTY_STATE[activeFilter].description}
+              </p>
+            </div>
+          ) : isDesktop ? (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
               <h2 className="text-sm font-medium text-muted-foreground">
                 No conversations yet

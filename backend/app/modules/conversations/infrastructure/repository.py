@@ -13,6 +13,7 @@ from app.modules.conversations.domain.entities import (
     ConversationPage,
     ConversationSummary,
     ReadStateResult,
+    SidebarFilter,
     format_message_preview,
 )
 from app.modules.conversations.infrastructure.models import (
@@ -98,14 +99,23 @@ class ConversationsRepository:
         self,
         *,
         user_id: UUID,
+        sidebar_filter: SidebarFilter = "all",
         limit: int = DEFAULT_SIDEBAR_PAGE_SIZE,
         cursor: tuple[datetime, UUID] | None = None,
     ) -> ConversationPage:
+        if sidebar_filter == "groups":
+            return ConversationPage(items=[], has_more=False, next_cursor=None)
+
         effective_limit = min(max(1, limit), MAX_VISIBLE_DMS_LIMIT)
         params: dict[str, object] = {
             "user_id": user_id,
             "fetch_limit": effective_limit + 1,
         }
+        filter_clause = (
+            "\n              AND COALESCE(unread.unread_count, 0) > 0"
+            if sidebar_filter == "unread"
+            else ""
+        )
         cursor_clause = ""
         if cursor is not None:
             cursor_ts, cursor_id = cursor
@@ -163,6 +173,7 @@ class ConversationsRepository:
             ) unread ON TRUE
             WHERE c.type = 'dm'
               AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
+              {filter_clause}
               {cursor_clause}
             ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id ASC
             LIMIT :fetch_limit

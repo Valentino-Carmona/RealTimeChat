@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useMatch } from "react-router-dom";
 import { AuthGuard, AuthLoadingScreen, GuestOnlyGuard } from "@/app/guards";
 import { ForgotPasswordPage } from "@/features/accounts/pages/ForgotPasswordPage";
@@ -11,6 +11,7 @@ import {
   toConversationSummary,
   useConversationsInfiniteQuery,
 } from "@/features/conversations/api";
+import type { SidebarFilter } from "@/features/conversations/types";
 import { useRealtimeSync } from "@/features/realtime/use-realtime-sync";
 import { AppShell, type ShellLocationState } from "@/features/shell/AppShell";
 import {
@@ -20,7 +21,8 @@ import {
 import { useAuthStore } from "@/lib/auth-store";
 
 function RealConversationsShell() {
-  const query = useConversationsInfiniteQuery("all");
+  const [activeFilter, setActiveFilter] = useState<SidebarFilter>("all");
+  const query = useConversationsInfiniteQuery(activeFilter);
   const conversations = useMemo(
     () => flattenConversationPages(query.data).map(toConversationSummary),
     [query.data],
@@ -37,6 +39,8 @@ function RealConversationsShell() {
       <AppShell
         isConversationsLoading={query.isLoading}
         enableDetailLookup
+        activeFilter={activeFilter}
+        onFilterChange={setActiveFilter}
         hasMoreConversations={Boolean(query.hasNextPage)}
         isFetchingNextPage={query.isFetchingNextPage}
         onLoadMoreConversations={handleLoadMore}

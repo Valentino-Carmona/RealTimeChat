@@ -509,3 +509,167 @@ async def test_mark_conversation_read_enforces_rate_limit(
     assert throttled.status_code == 429
     assert throttled.headers.get("retry-after") is not None
     assert throttled.json()["error"]["code"] == "rate_limited"
+
+
+async def test_list_conversations_filter_all_dm_groups_and_unread_full_set(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+    rate_limiter: InMemoryRateLimiter,
+) -> None:
+    viewer = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Viewer Filter",
+        username="viewer_flt",
+        email="viewer_flt@example.com",
+    )
+    viewer_headers = _auth_headers(viewer)
+
+    partners: list[dict[str, object]] = []
+    conv_ids: list[str] = []
+    for i in range(4):
+        rate_limiter.reset_all()
+        partner = await _register_user(
+            client,
+            fake_email_sender,
+            display_name=f"Filter Partner {i}",
+            username=f"flt_partner_{i}",
+            email=f"flt_partner_{i}@example.com",
+        )
+        partners.append(partner)
+        open_resp = await client.post(
+            "/api/v1/conversations/dm",
+            json={"recipient_id": _user_id(partner)},
+            headers=viewer_headers,
+        )
+        assert open_resp.status_code == 201
+        conv_ids.append(open_resp.json()["conversation"]["id"])
+
+    # conv_0: oldest, UNREAD (partner 0 sends a message — sits beyond page 1 of all with limit=2)
+    m0 = await client.post(
+        f"/api/v1/conversations/{conv_ids[0]}/messages",
+        json={"body": "Older unread"},
+        headers=_auth_headers(partners[0]),
+    )
+    assert m0.status_code == 201
+
+    # conv_1: empty 0-message DM opened by viewer (read / 0 unread)
+    # conv_2: READ DM (partner 2 sends a message and viewer marks it read)
+    m2 = await client.post(
+        f"/api/v1/conversations/{conv_ids[2]}/messages",
+        json={"body": "Already read"},
+        headers=_auth_headers(partners[2]),
+    )
+    assert m2.status_code == 201
+    mark_read_resp = await client.post(
+        f"/api/v1/conversations/{conv_ids[2]}/read",
+        json={"last_read_seq": m2.json()["seq"]},
+        headers=viewer_headers,
+    )
+    assert mark_read_resp.status_code == 200
+
+    # conv_3: newest, UNREAD (partner 3 sends a message)
+    m3 = await client.post(
+        f"/api/v1/conversations/{conv_ids[3]}/messages",
+        json={"body": "Newest unread"},
+        headers=_auth_headers(partners[3]),
+    )
+    assert m3.status_code == 201
+
+    # Set deterministic activity order: conv_3 (newest) > conv_2 > conv_1 > conv_0 (oldest)
+    base = datetime(2026, 12, 26, 14, 0, 0, tzinfo=UTC)
+    created_base = base - timedelta(minutes=10)
+    for idx, cid in enumerate(conv_ids):
+        ts = base + timedelta(minutes=idx * 5)
+        if idx == 1:
+            await db_session.execute(
+                text(
+                    "UPDATE conversations SET created_at = :ts, last_message_at = NULL "
+                    "WHERE id = :id"
+                ),
+                {"ts": ts, "id": UUID(cid)},
+            )
+        else:
+            await db_session.execute(
+                text(
+                    "UPDATE conversations SET created_at = :created_ts, last_message_at = :ts "
+                    "WHERE id = :id"
+                ),
+                {"created_ts": created_base, "ts": ts, "id": UUID(cid)},
+            )
+    await db_session.commit()
+
+    expected_all = [conv_ids[3], conv_ids[2], conv_ids[1], conv_ids[0]]
+
+    # filter=all returns full ordered set
+    all_resp = await client.get("/api/v1/conversations?filter=all", headers=viewer_headers)
+    assert all_resp.status_code == 200
+    assert [item["id"] for item in all_resp.json()["items"]] == expected_all
+
+    # filter=dm returns all DMs in DESC activity order
+    dm_resp = await client.get("/api/v1/conversations?filter=dm", headers=viewer_headers)
+    assert dm_resp.status_code == 200
+    assert [item["id"] for item in dm_resp.json()["items"]] == expected_all
+
+    # filter=groups returns empty page with zero synthetic groups
+    groups_resp = await client.get("/api/v1/conversations?filter=groups", headers=viewer_headers)
+    assert groups_resp.status_code == 200
+    assert groups_resp.json() == {"items": [], "has_more": False, "next_cursor": None}
+
+    # Confirm conv_0 sits beyond page 1 of all (limit=2)
+    all_page1 = await client.get("/api/v1/conversations?limit=2", headers=viewer_headers)
+    assert all_page1.status_code == 200
+    assert [item["id"] for item in all_page1.json()["items"]] == [conv_ids[3], conv_ids[2]]
+
+    # filter=unread queries full authorized set (includes conv_0 even beyond page 1 of all)
+    unread_page1 = await client.get(
+        "/api/v1/conversations?filter=unread&limit=1",
+        headers=viewer_headers,
+    )
+    assert unread_page1.status_code == 200
+    ubody1 = unread_page1.json()
+    assert [item["id"] for item in ubody1["items"]] == [conv_ids[3]]
+    assert ubody1["has_more"] is True
+    assert isinstance(ubody1["next_cursor"], str)
+
+    unread_page2 = await client.get(
+        f"/api/v1/conversations?filter=unread&limit=1&cursor={ubody1['next_cursor']}",
+        headers=viewer_headers,
+    )
+    assert unread_page2.status_code == 200
+    ubody2 = unread_page2.json()
+    assert [item["id"] for item in ubody2["items"]] == [conv_ids[0]]
+    assert ubody2["has_more"] is False
+    assert ubody2["next_cursor"] is None
+
+    # After reading conv_3, filter=unread reflects change immediately
+    mark_3 = await client.post(
+        f"/api/v1/conversations/{conv_ids[3]}/read",
+        json={"last_read_seq": m3.json()["seq"]},
+        headers=viewer_headers,
+    )
+    assert mark_3.status_code == 200
+    unread_after = await client.get("/api/v1/conversations?filter=unread", headers=viewer_headers)
+    assert unread_after.status_code == 200
+    assert [item["id"] for item in unread_after.json()["items"]] == [conv_ids[0]]
+
+
+@pytest.mark.parametrize("bad_filter", ["invalid", "", "ALL", "group"])
+async def test_list_conversations_rejects_invalid_filter_with_422(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    bad_filter: str,
+) -> None:
+    viewer = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Viewer BadFlt",
+        username="viewer_badflt",
+        email="viewer_badflt@example.com",
+    )
+    resp = await client.get(
+        f"/api/v1/conversations?filter={bad_filter}",
+        headers=_auth_headers(viewer),
+    )
+    assert resp.status_code == 422

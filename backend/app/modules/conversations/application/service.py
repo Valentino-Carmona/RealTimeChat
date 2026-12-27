@@ -14,6 +14,7 @@ from app.modules.conversations.domain.entities import (
     ConversationSummary,
     OpenDmResult,
     ReadStateResult,
+    SidebarFilter,
     canonical_dm_pair,
     parse_identifier,
 )
@@ -51,12 +52,14 @@ class ConversationsService:
         self,
         *,
         current_user_id: UUID,
+        sidebar_filter: SidebarFilter = "all",
         limit: int = DEFAULT_SIDEBAR_PAGE_SIZE,
         cursor: str | None = None,
     ) -> ConversationPage:
         decoded_cursor = decode_sidebar_cursor(cursor) if cursor is not None else None
         return await self._repo.list_visible_dms(
             user_id=current_user_id,
+            sidebar_filter=sidebar_filter,
             limit=limit,
             cursor=decoded_cursor,
         )

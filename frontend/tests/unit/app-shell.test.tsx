@@ -306,13 +306,9 @@ describe("AppShell desktop split layout (T007)", () => {
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
-    // Directory search is active in 003; zero other fake/prohibited controls remain (INV-5 / FR-028)
+    // Directory search (003) and quick filters (004) are active; zero other fake/prohibited controls remain (INV-5 / FR-028)
     expect(within(sidebar).getByRole("searchbox", { name: "Search users" })).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /all/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /direct messages/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /groups/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /unread/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /manage display name/i })).not.toBeInTheDocument();
@@ -1190,12 +1186,6 @@ describe("AppShell mobile focus, cold direct-link Back, and resize preservation 
 
 function assertNoFakeOrProhibitedControls(container: HTMLElement) {
   expect(within(container).queryByRole("textbox")).not.toBeInTheDocument();
-  expect(within(container).queryByRole("button", { name: /^all$/i })).not.toBeInTheDocument();
-  expect(
-    within(container).queryByRole("button", { name: /direct messages/i }),
-  ).not.toBeInTheDocument();
-  expect(within(container).queryByRole("button", { name: /^groups$/i })).not.toBeInTheDocument();
-  expect(within(container).queryByRole("button", { name: /^unread$/i })).not.toBeInTheDocument();
   expect(within(container).queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
   expect(within(container).queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
   expect(
@@ -2139,10 +2129,6 @@ describe("AppShell strict text-only media rejection (US5 - T054)", () => {
     await screen.findByRole("main", { name: "Active conversation" });
 
     expect(container.querySelector('input[type="file"]')).toBeNull();
-    expect(screen.queryByRole("button", { name: /^all$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /direct messages/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^groups$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^unread$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", {
