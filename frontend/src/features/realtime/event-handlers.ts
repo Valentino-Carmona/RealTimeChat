@@ -63,6 +63,52 @@ export interface SeamGroupState {
   effectiveActivityAt: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function hasValidPayload(type: string, payload: unknown): boolean {
+  if (!isRecord(payload)) {
+    return false;
+  }
+  switch (type) {
+    case "connected":
+    case "pong":
+      return true;
+    case "message_created": {
+      const conv = payload.conversation;
+      const msg = payload.message;
+      return (
+        isRecord(conv) &&
+        isNonEmptyString(conv.id) &&
+        isRecord(msg) &&
+        isNonEmptyString(msg.id) &&
+        isNonEmptyString(msg.conversation_id)
+      );
+    }
+    case "read_state_updated":
+      return (
+        isNonEmptyString(payload.conversation_id) &&
+        typeof payload.unread_count === "number"
+      );
+    case "message_edited":
+      return isNonEmptyString(payload.conversation_id) && isRecord(payload.message);
+    case "message_deleted":
+      return (
+        isNonEmptyString(payload.conversation_id) &&
+        isNonEmptyString(payload.message_id)
+      );
+    case "group_updated":
+      return isNonEmptyString(payload.conversation_id) && isNonEmptyString(payload.group_name);
+    default:
+      return false;
+  }
+}
+
 export function parseRealtimeServerEvent(raw: string): RealtimeServerEvent | null {
   let parsed: unknown;
   try {
@@ -70,17 +116,19 @@ export function parseRealtimeServerEvent(raw: string): RealtimeServerEvent | nul
   } catch {
     return null;
   }
-  if (!parsed || typeof parsed !== "object") {
+  if (!isRecord(parsed)) {
     return null;
   }
-  const candidate = parsed as Record<string, unknown>;
-  if (candidate.v !== 1 || typeof candidate.type !== "string") {
+  if (parsed.v !== 1 || typeof parsed.type !== "string") {
     return null;
   }
-  if (!KNOWN_EVENT_TYPES.has(candidate.type)) {
+  if (!KNOWN_EVENT_TYPES.has(parsed.type)) {
     return null;
   }
-  return candidate as unknown as RealtimeServerEvent;
+  if (!hasValidPayload(parsed.type, parsed.payload)) {
+    return null;
+  }
+  return parsed as unknown as RealtimeServerEvent;
 }
 
 function getEffectiveActivityMs(item: ExtendedConversationItem): number {

@@ -64,6 +64,13 @@ describe("realtime event handlers", () => {
       occurred_at: "t",
       payload: {},
     });
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_created" }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_created", payload: null }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_created", payload: { conversation: {} } }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "read_state_updated", payload: { conversation_id: "c1" } }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_edited", payload: {} }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_deleted", payload: { conversation_id: "c1" } }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "group_updated", payload: { conversation_id: "c1" } }))).toBeNull();
   });
 
   it("handles message_created with deduplication, top reorder, and live Unread insert", () => {
