@@ -54,24 +54,25 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
                 "last_read_seq": ("bigint", "YES"),
             }
 
-            # Verify new indexes exist
+            # Verify new indexes exist and are valid (CREATE INDEX CONCURRENTLY)
             idx_res = await conn.execute(
                 text(
                     """
-                    SELECT indexname
-                    FROM pg_indexes
-                    WHERE indexname IN (
+                    SELECT c.relname, i.indisvalid
+                    FROM pg_index i
+                    JOIN pg_class c ON c.oid = i.indexrelid
+                    WHERE c.relname IN (
                         'idx_conversations_effective_activity',
                         'idx_messages_conversation_seq_sender'
                     )
-                    ORDER BY indexname
+                    ORDER BY c.relname
                     """
                 )
             )
-            indexes = [row[0] for row in idx_res.fetchall()]
-            assert indexes == [
-                "idx_conversations_effective_activity",
-                "idx_messages_conversation_seq_sender",
+            idx_rows = idx_res.fetchall()
+            assert idx_rows == [
+                ("idx_conversations_effective_activity", True),
+                ("idx_messages_conversation_seq_sender", True),
             ]
 
             # Seed minimal users + conversation + member inside transaction (cleaned up at end)
