@@ -44,7 +44,7 @@
 
 - [X] T005 [RED] Write failing unit tests for `InMemoryWsTicketStore` (256-bit CSPRNG, SHA-256 hash storage, 30s TTL expiry, single-use atomic `consume`, bounded `10,000` FIFO eviction, unknown/reused rejection) in `backend/tests/unit/test_ws_ticket_store.py` (covers FR-001, INV-1, R-01)
 - [X] T006 [GREEN] Implement `InMemoryWsTicketStore` and `WsTicketRecord` to pass T005 in `backend/app/modules/realtime/infrastructure/ticket_store.py` (depends on T001, T005; covers FR-001, INV-1, R-01)
-- [ ] T007 [P] [RED] Write failing unit tests for `v: 1` `EventEnvelope` serialization and payload schemas (`connected`, `pong`, `message_created`, `read_state_updated`, and extensible seams `message_edited`, `message_deleted`, `group_updated`) in `backend/tests/unit/test_realtime_events.py` (covers FR-003, FR-004, FR-005, INV-2, INV-7, R-03)
+- [X] T007 [P] [RED] Write failing unit tests for `v: 1` `EventEnvelope` serialization and payload schemas (`connected`, `pong`, `message_created`, `read_state_updated`, and extensible seams `message_edited`, `message_deleted`, `group_updated`) in `backend/tests/unit/test_realtime_events.py` (covers FR-003, FR-004, FR-005, INV-2, INV-7, R-03)
 - [ ] T008 [GREEN] Implement `EventEnvelope` and active/seam event dataclasses in `backend/app/modules/realtime/domain/events.py` and `RealtimeBroker` protocol in `backend/app/modules/realtime/domain/ports.py` to pass T007 (depends on T001, T007; covers FR-003, FR-004, FR-005, INV-2, INV-7, R-02, R-03)
 
 ### `InMemoryRealtimeBroker` & Acyclic `SessionDisconnector` Port
