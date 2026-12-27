@@ -36,6 +36,8 @@ MESSAGE_SEND_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=10)
 WS_TICKET_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
 SIDEBAR_SEARCH_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
 CONVERSATION_READ_USER_RULE = RateLimitRule(max_attempts=60, window_seconds=10)
+CONVERSATION_HIDE_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
+CONVERSATION_CLEAR_USER_RULE = RateLimitRule(max_attempts=10, window_seconds=60)
 
 
 class RateLimiter(Protocol):

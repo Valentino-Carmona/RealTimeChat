@@ -26,8 +26,8 @@
 
 **Purpose**: Add shared rate-limit constants and frontend TypeScript contract types required before foundational TDD units begin.
 
-- [ ] T001 Add `CONVERSATION_HIDE_USER_RULE` (`30/60s`) and `CONVERSATION_CLEAR_USER_RULE` (`10/60s`) to `backend/app/core/rate_limit.py` (covers FR-020, INV-7, R-05)
-- [ ] T002 [P] Extend `v: 1` WebSocket event union types (`DmHiddenEvent`, `DmUnhiddenEvent`, `DmClearedEvent`) in `frontend/src/features/realtime/types.ts` and add additive `is_hidden?: boolean`, `HideConversationResponse`, and `ClearConversationResponse` in `frontend/src/features/conversations/types.ts` (covers FR-015, FR-018, INV-6, R-03, R-04)
+- [X] T001 Add `CONVERSATION_HIDE_USER_RULE` (`30/60s`) and `CONVERSATION_CLEAR_USER_RULE` (`10/60s`) to `backend/app/core/rate_limit.py` (covers FR-020, INV-7, R-05)
+- [X] T002 [P] Extend `v: 1` WebSocket event union types (`DmHiddenEvent`, `DmUnhiddenEvent`, `DmClearedEvent`) in `frontend/src/features/realtime/types.ts` and add additive `is_hidden?: boolean`, `HideConversationResponse`, and `ClearConversationResponse` in `frontend/src/features/conversations/types.ts` (covers FR-015, FR-018, INV-6, R-03, R-04)
 
 ---
 
