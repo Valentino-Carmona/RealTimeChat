@@ -104,6 +104,10 @@ For viewer `u` with membership row `cm`:
   `COALESCE(viewer_last_message_at, c.created_at)`
 - **Sidebar visibility predicate**:
   `c.type = 'dm' AND cm.is_hidden = FALSE AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL OR cm.last_isolated_message_at IS NOT NULL)`
+- **Additional repository alignment rules (`ConversationsRepository`)**:
+  - `list_visible_dms`: both `cursor_clause` and `ORDER BY` MUST use viewer-scoped `effective_activity_at` (`COALESCE(viewer_last_message_at, c.created_at)`) rather than raw `COALESCE(c.last_message_at, c.created_at)`.
+  - `search_combined`: `users_stmt`'s `NOT EXISTS (...)` subquery MUST include `OR cm.last_isolated_message_at IS NOT NULL` (matching `conv_stmt` and `list_visible_dms`) so a DM with isolated sends never duplicates across `Conversations` and `People`.
+  - `get_participant_summaries_for_message`: MUST select `cm.last_isolated_message_at`, compute `viewer_last_message_at` and `effective_activity_at` from `GREATEST(c.last_message_at, cm.last_isolated_message_at)`, and include `is_blocked_by_me` so an isolated `message_created` WS event carries accurate timestamps for the sender.
 - **Viewer-only block indicator (`is_blocked_by_me`)**:
   ```sql
   EXISTS (
@@ -188,18 +192,18 @@ Under the existing `conversations` `FOR UPDATE` row lock in `create_message_and_
 - `conversations/domain/entities.py`:
   - `ConversationSummary`: add optional `is_blocked_by_me: bool = False`.
 - `messaging/domain/entities.py`:
-  - `SendMessageOutcome(record: MessageRecord, isolated_to_sender: bool = False)` (internal service return; API still returns `MessageItemResponse` identically to preserve discretion).
+  - `SendMessageOutcome(record: MessageRecord, isolated_to_sender: bool = False)` (internal repository return from `MessagingRepository.create_message_and_touch_conversation`, consumed by `MessagingService.send_message`; `MessagingService.send_message` continues returning `MessageRecord` and the API returns `MessageItemResponse` identically to preserve discretion).
 
 ### 4.2 Frontend State Models
 
 - `features/blocking/types.ts`:
   - `BlockedUserEntry`, `BlockedUsersListResponse`, `BlockUserResponse`, `UnblockUserResponse`.
-- `features/conversations/types.ts` & `features/shell/conversation-data.tsx`:
-  - Add optional `is_blocked_by_me?: boolean` (`ConversationSummaryResponse`) and `isBlockedByMe?: boolean` (`ConversationSummary`).
+- `features/conversations/types.ts`, `features/conversations/api.ts` & `features/shell/conversation-data.tsx`:
+  - Add optional `is_blocked_by_me?: boolean` (`ConversationSummaryResponse`), add optional `partnerId?: string` and `isBlockedByMe?: boolean` (`ConversationSummary`), and map `partnerId: dto.partner.id` and `isBlockedByMe: dto.is_blocked_by_me ?? false` in `toConversationSummary()`.
 - `AppShell` local UI state:
-  - `profilePopoverConversation: ConversationSummary | null` — controls `PartnerProfilePopover` visibility.
+  - `isProfilePopoverOpen: boolean` — controls `PartnerProfilePopover` visibility, deriving partner display name, `@username`, `partnerId`, and `isBlockedByMe` live from `activeConversation` (avoiding stale snapshots on live updates).
   - `blockDialogTarget: { userId: string; displayName: string; conversationId: string } | null` — controls `BlockUserDialog` visibility.
-  - `isOverlayOpen` — includes `profilePopoverConversation !== null` and `blockDialogTarget !== null` alongside `005`'s menu and clear dialog so `Escape` closes only the active overlay (`INV-10`).
+  - `isOverlayOpen` — includes `isProfilePopoverOpen` and `blockDialogTarget !== null` alongside `005`'s menu and clear dialog so `Escape` closes only the active overlay (`INV-10`).
 - TanStack Query caches:
   - `["blocks"]`: `BlockedUsersListResponse` — updated on `useBlockUser`, `useUnblockUser`, `user_blocked`, and `user_unblocked`, and refetched on Account Settings mount/focus so `US-04` display-name updates reflect immediately (`FR-020`).
   - `["conversations", ...]` & `["conversations", "detail", id]`: updated strictly on `is_blocked_by_me` when blocking/unblocking (previews, timestamps, unread counts, and hidden status untouched).

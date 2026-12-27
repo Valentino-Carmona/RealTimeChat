@@ -169,6 +169,8 @@ RealTimeChat/
 │   │       │   ├── infrastructure/
 │   │       │   │   ├── models.py        # Add last_isolated_message_at + check on ConversationMemberModel
 │   │       │   │   └── repository.py    # Viewer-scoped visibility & activity predicates, is_blocked_by_me EXISTS, filtered max_seq in mark_read & clear
+│   │       │   ├── application/
+│   │       │   │   └── service.py       # Pass is_blocked_by_me=summary.is_blocked_by_me in dm_unhidden ConversationSnapshotPayload
 │   │       │   └── api/schemas.py       # Additive is_blocked_by_me: bool = False on ConversationSummaryResponse
 │   │       └── messaging/
 │   │           ├── infrastructure/
@@ -197,11 +199,13 @@ RealTimeChat/
     │       │       └── SettingsPage.tsx # Mount <BlockedUsersSection /> below profile card (existing form untouched)
     │       ├── realtime/
     │       │   ├── types.ts             # Add UserBlockedEvent, UserUnblockedEvent; additive is_blocked_by_me
-    │       │   └── event-handlers.ts    # Handle user_blocked (cache + draft discard) and user_unblocked
+    │       │   ├── event-handlers.ts    # Handle user_blocked (cache + draft discard) and user_unblocked; copy is_blocked_by_me in toCachedSummary
+    │       │   └── use-realtime-sync.ts # Invalidate BLOCKS_QUERY_KEY (["blocks"]) on WS reconnect alongside CONVERSATIONS_QUERY_KEY
     │       ├── conversations/
-    │       │   └── types.ts             # Additive is_blocked_by_me?: boolean
+    │       │   ├── types.ts             # Additive is_blocked_by_me?: boolean
+    │       │   └── api.ts               # Map partnerId: dto.partner.id and isBlockedByMe: dto.is_blocked_by_me ?? false in toConversationSummary
     │       └── shell/
-    │           ├── conversation-data.tsx # Additive isBlockedByMe?: boolean
+    │           ├── conversation-data.tsx # Additive partnerId?: string and isBlockedByMe?: boolean
     │           ├── AppShell.tsx         # Wire PartnerProfilePopover, BlockUserDialog, BlockedComposerNotice, direct Unblock, Escape overlay guard
     │           └── components/
     │               └── ConversationPanel.tsx # Accessible partner identity trigger inside <h1> + header menu items ("View profile", "Block"/"Unblock")

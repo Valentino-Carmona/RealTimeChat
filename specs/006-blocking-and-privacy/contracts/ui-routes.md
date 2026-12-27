@@ -17,7 +17,7 @@ This contract defines the UI entry points, copy, keyboard/focus behavior, error 
 
 ### 1.2 Open DM Header Menu (`ConversationActionMenu` from `005`)
 
-- Extends the open DM header menu (`aria-label="Conversation actions"`) with:
+- Extends the open DM header menu (`aria-label="Conversation options"`, matching `005`) with:
   1. `"View profile"` — opens `PartnerProfilePopover`.
   2. `"Hide chat"` — existing `005` action.
   3. `"Clear chat"` — existing `005` action.
@@ -56,7 +56,7 @@ This contract defines the UI entry points, copy, keyboard/focus behavior, error 
 - Confirm behavior:
   - Calls `PUT /api/v1/blocks/{partner.id}`.
   - On success: closes modal, discards unsent in-memory composer draft for that DM (`useDraftStore.getState().clearDraft(conversationId)`), replaces composer with `BlockedComposerNotice`, updates `["blocks"]` cache.
-  - On failure (network/offline/`429`/server error): closes or keeps modal honest without falsely reporting success, displays clear English `role="alert"` notice, preserves local state and draft consistent with server state (`FR-023`, `FR-024`).
+  - On failure (network/offline/`429`/server error): closes `BlockUserDialog` and displays the honest English `role="alert"` notice via `005`'s cross-viewport `actionErrorNotice` slot (`ConversationPanel` + `ShellSidebar`, matching `ClearConversationDialog`), never falsely reporting success and preserving local state and draft consistent with server state (`FR-023`, `FR-024`).
 
 ---
 

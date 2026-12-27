@@ -30,7 +30,7 @@ This contract defines the three new endpoints exposed by the `blocking` module (
   - Returns `{ "items": [] }` when the signed-in user has blocked nobody (`FR-019`).
   - Always resolves live authoritative `display_name` and original-casing immutable `username` from `users` (`FR-020`, `INV-6`).
 - **Error Responses**:
-  - `401 unauthorized`: Missing, invalid, expired, or revoked access token / session (`FR-001`, `INV-1`).
+  - `401 session_invalid`: Missing, invalid, expired, or revoked access token / session (`FR-001`, `INV-1`).
 
 ---
 
@@ -53,9 +53,9 @@ This contract defines the three new endpoints exposed by the `blocking` module (
   ```
 - **Error Responses**:
   - `400 self_block_not_allowed`: `user_id` equals the authenticated user's own ID (`"You cannot block yourself."`) (`FR-002`, `INV-1`).
-  - `401 unauthorized`: Missing, invalid, expired, or revoked access token / session.
+  - `401 session_invalid`: Missing, invalid, expired, or revoked access token / session.
   - `404 user_unavailable`: Malformed UUID or non-existent target user (`"That user is not available."`) (`FR-002`, `INV-1`, zero existence leakage).
-  - `429 rate_limited`: Exceeds `20/60s` user limit. Includes `Retry-After` header and neutral message (`"Too many requests. Please try again later."`).
+  - `429 rate_limited`: Exceeds `20/60s` user limit. Includes `Retry-After` header and neutral message (`"Too many attempts. Please wait a moment and try again."`).
 - **Side Effects**:
   - Idempotently inserts `(current_user.id, target_user_id, now_utc)` into `user_blocks` (`FR-012`, `INV-6`).
   - Zero mutation to `conversations`, `conversation_members` (`is_hidden`, `last_read_seq`, `last_read_at`, `cleared_at`), or `messages` (`INV-5`).
@@ -76,9 +76,9 @@ This contract defines the three new endpoints exposed by the `blocking` module (
   }
   ```
 - **Error Responses**:
-  - `401 unauthorized`: Missing, invalid, expired, or revoked access token / session.
+  - `401 session_invalid`: Missing, invalid, expired, or revoked access token / session.
   - `404 user_unavailable`: Malformed UUID (`"That user is not available."`).
-  - `429 rate_limited`: Exceeds `20/60s` user limit. Includes `Retry-After` header and neutral message.
+  - `429 rate_limited`: Exceeds `20/60s` user limit. Includes `Retry-After` header and neutral message (`"Too many attempts. Please wait a moment and try again."`).
 - **Side Effects**:
   - Deletes `(current_user.id, target_user_id)` from `user_blocks` if present. If not currently blocked, succeeds idempotently (`200 OK`, `changed == False`) (`FR-017`, `INV-6`).
   - Never deletes or mutates pre-block messages or previously isolated blocked-period messages (`FR-015`, `FR-016`, `INV-3`, `INV-5`).
