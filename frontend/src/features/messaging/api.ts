@@ -4,8 +4,14 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { CONVERSATIONS_QUERY_KEY } from "@/features/conversations/api";
-import type { ConversationListResponse } from "@/features/conversations/types";
+import {
+  CONVERSATIONS_QUERY_KEY,
+  sortConversationItems,
+} from "@/features/conversations/api";
+import type {
+  ConversationListResponse,
+  ConversationSummaryResponse,
+} from "@/features/conversations/types";
 import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
 import { apiRequest } from "@/lib/api-client";
 
@@ -121,25 +127,69 @@ export function useSendMessage(conversationId: string) {
         },
       );
 
-      const conversations = queryClient.getQueryData<ConversationListResponse>(
-        CONVERSATIONS_QUERY_KEY,
-      );
-      const existingConv = conversations?.items.find((item) => item.id === conversationId);
-      if (!existingConv || existingConv.last_message_at === null) {
-        void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
-      } else {
-        queryClient.setQueryData<ConversationListResponse>(CONVERSATIONS_QUERY_KEY, (current) => {
-          if (!current) {
-            return current;
+      const collapsedPreview = createdMessage.body.replace(/\r\n|\r|\n/g, " ");
+      const formattedPreview =
+        collapsedPreview.length > 200 ? `${collapsedPreview.slice(0, 200)}…` : collapsedPreview;
+
+      const convQueries = queryClient.getQueriesData<
+        ConversationListResponse | InfiniteData<ConversationListResponse, string | undefined>
+      >({
+        queryKey: CONVERSATIONS_QUERY_KEY,
+      });
+
+      let foundAny = false;
+      for (const [queryKey, cached] of convQueries) {
+        if (!cached || queryKey[1] === "detail") {
+          continue;
+        }
+        const updateItem = (item: ConversationSummaryResponse): ConversationSummaryResponse =>
+          item.id === conversationId
+            ? {
+                ...item,
+                last_message_at: createdMessage.created_at,
+                effective_activity_at: createdMessage.created_at,
+                last_message_preview: formattedPreview,
+                last_message_sender_id: createdMessage.sender_id,
+              }
+            : item;
+
+        if ("pages" in cached && Array.isArray(cached.pages)) {
+          const exists = cached.pages.some((p) => p.items.some((i) => i.id === conversationId));
+          if (!exists) {
+            continue;
           }
-          return {
-            items: current.items.map((item) =>
-              item.id === conversationId
-                ? { ...item, last_message_at: createdMessage.created_at }
-                : item,
-            ),
-          };
-        });
+          foundAny = true;
+          const allItems = cached.pages.flatMap((p) => p.items.map(updateItem));
+          const updatedTarget = allItems.find((i) => i.id === conversationId);
+          const updatedPages = cached.pages.map((page, index) => {
+            const without = page.items.filter((i) => i.id !== conversationId);
+            if (index === 0 && updatedTarget) {
+              return {
+                ...page,
+                items: sortConversationItems([updatedTarget, ...without]),
+              };
+            }
+            return {
+              ...page,
+              items: without,
+            };
+          });
+          queryClient.setQueryData(queryKey, { ...cached, pages: updatedPages });
+        } else if ("items" in cached && Array.isArray(cached.items)) {
+          const exists = cached.items.some((i) => i.id === conversationId);
+          if (!exists) {
+            continue;
+          }
+          foundAny = true;
+          queryClient.setQueryData(queryKey, {
+            ...cached,
+            items: sortConversationItems(cached.items.map(updateItem)),
+          });
+        }
+      }
+
+      if (!foundAny) {
+        void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
       }
     },
   });

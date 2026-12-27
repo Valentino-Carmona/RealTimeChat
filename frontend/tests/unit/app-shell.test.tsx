@@ -203,9 +203,9 @@ describe("AppShell desktop split layout (T007)", () => {
     });
 
     expect(activeRow).toHaveAttribute("aria-current", "page");
-    expect(activeRow).toHaveClass("min-h-11");
+    expect(activeRow).toHaveClass("min-h-[56px]");
     expect(inactiveRow).not.toHaveAttribute("aria-current");
-    expect(inactiveRow).toHaveClass("min-h-11");
+    expect(inactiveRow).toHaveClass("min-h-[56px]");
   });
 
   it("renders authoritative display_name preserving internal spaces, immutable @username casing, and account controls", () => {
@@ -793,7 +793,7 @@ describe("AppShell mobile single-pane view duality (T016)", () => {
       within(listMain).getByRole("heading", { level: 1, name: "Conversations" }),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(within(listMain).getByRole("button", { name: "Maya Chen" })).toHaveClass("min-h-11");
+    expect(within(listMain).getByRole("button", { name: "Maya Chen" })).toHaveClass("min-h-[56px]");
   });
 
   it("unmounts the list and mounts strictly the active conversation main with 44x44px Back button before h1 without calling requestFullscreen", async () => {
@@ -1433,7 +1433,8 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
 
     const sidebar = screen.getByRole("complementary", { name: "Conversations" });
     const searchInput = within(sidebar).getByRole("searchbox", { name: "Search users" });
-    expect(within(sidebar).getByText("@maya_c")).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: "Maya Chen" })).toBeInTheDocument();
+    expect(within(sidebar).queryByText("@maya_c")).not.toBeInTheDocument();
     expect(within(sidebar).getByRole("navigation", { name: "Conversation list" })).toBeInTheDocument();
 
     await user.type(searchInput, "mar");
@@ -1483,8 +1484,8 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
           { status: 201, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url.endsWith("/api/v1/conversations")) {
-        return new Response(JSON.stringify({ items: [] }), {
+      if (/\/api\/v1\/conversations(\?|$)/.test(url)) {
+        return new Response(JSON.stringify({ items: [], has_more: false, next_cursor: null }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });

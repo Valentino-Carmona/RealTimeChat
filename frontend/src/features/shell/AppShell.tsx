@@ -37,6 +37,9 @@ export interface AppShellProps {
   isSigningOut?: boolean;
   isConversationsLoading?: boolean;
   enableDetailLookup?: boolean;
+  hasMoreConversations?: boolean;
+  isFetchingNextPage?: boolean;
+  onLoadMoreConversations?: () => void;
 }
 
 function isTextInputTarget(target: EventTarget | null): boolean {
@@ -77,6 +80,9 @@ export function AppShell({
   isSigningOut = false,
   isConversationsLoading = false,
   enableDetailLookup = false,
+  hasMoreConversations = false,
+  isFetchingNextPage = false,
+  onLoadMoreConversations,
 }: AppShellProps) {
   const user = useAuthStore((state) => state.user);
   const logout = useLogout();
@@ -463,6 +469,9 @@ export function AppShell({
             notice={actionErrorNotice}
             directorySearch={directorySearchElement}
             isDirectorySearchActive={isDirectorySearchActive}
+            hasMoreConversations={hasMoreConversations}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMoreConversations={onLoadMoreConversations}
           />
 
           {activeConversation ? (
@@ -515,6 +524,9 @@ export function AppShell({
           notice={sidebarNotice}
           directorySearch={directorySearchElement}
           isDirectorySearchActive={isDirectorySearchActive}
+          hasMoreConversations={hasMoreConversations}
+          isFetchingNextPage={isFetchingNextPage}
+          onLoadMoreConversations={onLoadMoreConversations}
         />
       )}
 

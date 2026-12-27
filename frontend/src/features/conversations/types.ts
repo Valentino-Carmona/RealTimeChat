@@ -1,3 +1,5 @@
+export type SidebarFilter = "all" | "dm" | "groups" | "unread";
+
 export interface DirectoryUserEntry {
   id: string;
   display_name: string;
@@ -10,14 +12,31 @@ export interface DirectorySearchResponse {
 
 export interface ConversationSummaryResponse {
   id: string;
-  type: "dm";
+  type: "dm" | "group";
+  title?: string;
   partner: DirectoryUserEntry;
   created_at: string;
   last_message_at: string | null;
+  effective_activity_at?: string;
+  last_message_preview?: string | null;
+  last_message_sender_id?: string | null;
+  unread_count?: number;
+  first_unread_seq?: number | null;
+  last_read_seq?: number | null;
 }
 
 export interface ConversationListResponse {
   items: ConversationSummaryResponse[];
+  has_more?: boolean;
+  next_cursor?: string | null;
+}
+
+export interface MarkReadResponse {
+  conversation_id: string;
+  last_read_seq: number | null;
+  unread_count: number;
+  first_unread_seq: number | null;
+  last_read_at: string | null;
 }
 
 export interface OpenDmResponse {

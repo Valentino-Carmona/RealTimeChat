@@ -5,6 +5,12 @@ export interface ConversationSummary {
   readonly title: string;
   readonly partnerUsername?: string;
   readonly type?: "dm" | "group";
+  readonly effectiveActivityAt?: string;
+  readonly lastMessagePreview?: string | null;
+  readonly lastMessageSenderId?: string | null;
+  readonly unreadCount?: number;
+  readonly firstUnreadSeq?: number | null;
+  readonly lastReadSeq?: number | null;
 }
 
 export interface ConversationDataProviderProps {

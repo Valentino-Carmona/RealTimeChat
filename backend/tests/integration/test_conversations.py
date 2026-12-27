@@ -97,7 +97,7 @@ async def test_open_dm_creates_once_reopens_idempotently_and_respects_visibility
 
     bob_list_before = await client.get("/api/v1/conversations", headers=bob_headers)
     assert bob_list_before.status_code == 200
-    assert bob_list_before.json() == {"items": []}
+    assert bob_list_before.json() == {"items": [], "has_more": False, "next_cursor": None}
 
     # Reopening from A returns 200 with created: false and no duplicate row.
     reopen_resp = await client.post(
@@ -254,7 +254,8 @@ async def test_list_dms_deterministic_order_and_live_display_name_edit(
         "zara_1",
     ]
 
-    # Live display_name update on Zara reflects immediately in viewer's DM list.
+    # Live display_name update on Zara reflects immediately in viewer's DM list
+    # while keeping activity-descending order intact.
     patch_resp = await client.patch(
         "/api/v1/users/me",
         json={"display_name": "Aaron  Renamed"},
@@ -265,8 +266,8 @@ async def test_list_dms_deterministic_order_and_live_display_name_edit(
     list_after = await client.get("/api/v1/conversations", headers=viewer_headers)
     assert list_after.status_code == 200
     items = list_after.json()["items"]
-    assert [item["partner"]["username"] for item in items] == ["zara_1", "alex_a", "alex_b"]
-    assert items[0]["partner"]["display_name"] == "Aaron  Renamed"
+    assert [item["partner"]["username"] for item in items] == ["alex_a", "alex_b", "zara_1"]
+    assert items[2]["partner"]["display_name"] == "Aaron  Renamed"
 
 
 async def test_get_conversation_is_read_only_and_isolates_unavailable_ids(
@@ -493,8 +494,8 @@ async def test_list_conversations_enforces_limit_cap_and_deterministic_order(
     limited = await client.get("/api/v1/conversations?limit=2", headers=alice_headers)
     assert limited.status_code == 200
     assert [item["partner"]["display_name"] for item in limited.json()["items"]] == [
-        "Ana",
         "Beto",
+        "Ana",
     ]
 
     over_cap = await client.get("/api/v1/conversations?limit=101", headers=alice_headers)
