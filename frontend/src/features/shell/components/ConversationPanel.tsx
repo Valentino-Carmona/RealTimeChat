@@ -10,6 +10,8 @@ export interface ConversationPanelProps {
   conversation: ConversationSummary;
   titleHeadingRef?: Ref<HTMLHeadingElement>;
   backButton?: ReactNode;
+  actionsMenu?: ReactNode;
+  errorNotice?: ReactNode;
   feed?: ReactNode;
   composer?: ReactNode;
   showMediaRejectedNotice?: boolean;
@@ -41,6 +43,8 @@ export function ConversationPanel({
   conversation,
   titleHeadingRef,
   backButton,
+  actionsMenu,
+  errorNotice,
   feed,
   composer,
   showMediaRejectedNotice,
@@ -126,7 +130,10 @@ export function ConversationPanel({
             </span>
           )}
         </div>
+        {actionsMenu}
       </header>
+
+      {errorNotice}
 
       {isNoticeVisible && (
         <div className="shrink-0 px-3 pt-2 md:px-4 md:pt-3">
