@@ -5,11 +5,13 @@ from uuid import UUID
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import InMemoryRateLimiter
+from app.core.rate_limit import CONVERSATION_READ_USER_RULE, InMemoryRateLimiter
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
+from app.modules.realtime.domain.events import EventEnvelope
 
 pytestmark = pytest.mark.asyncio
 
@@ -298,3 +300,212 @@ async def test_list_and_get_conversation_include_preview_unread_and_empty_dm_con
     carol_list = await client.get("/api/v1/conversations", headers=_auth_headers(carol))
     assert carol_list.status_code == 200
     assert carol_list.json() == {"items": [], "has_more": False, "next_cursor": None}
+
+
+async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Read",
+        username="alice_rd",
+        email="alice_rd@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Read",
+        username="bob_rd",
+        email="bob_rd@example.com",
+    )
+    charlie = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Charlie Outsider",
+        username="charlie_out",
+        email="charlie_out@example.com",
+    )
+    alice_headers = _auth_headers(alice)
+    bob_headers = _auth_headers(bob)
+    charlie_headers = _auth_headers(charlie)
+
+    published: list[tuple[UUID, EventEnvelope]] = []
+    broker = app.state.realtime_broker
+    original_publish = broker.publish_to_user
+
+    async def _spy_publish(user_id: UUID, event: EventEnvelope) -> None:
+        published.append((user_id, event))
+        await original_publish(user_id, event)
+
+    broker.publish_to_user = _spy_publish
+
+    dm_resp = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": _user_id(bob)},
+        headers=alice_headers,
+    )
+    assert dm_resp.status_code == 201
+    conv_id = dm_resp.json()["conversation"]["id"]
+
+    # 0-message DM read is a no-op with zero event emission.
+    empty_read = await client.post(
+        f"/api/v1/conversations/{conv_id}/read",
+        json={},
+        headers=alice_headers,
+    )
+    assert empty_read.status_code == 200
+    assert empty_read.json() == {
+        "conversation_id": conv_id,
+        "last_read_seq": None,
+        "unread_count": 0,
+        "first_unread_seq": None,
+        "last_read_at": None,
+    }
+    assert published == []
+
+    # Alice sends 3 messages.
+    seqs: list[int] = []
+    for i in range(3):
+        msg_resp = await client.post(
+            f"/api/v1/conversations/{conv_id}/messages",
+            json={"body": f"Message {i + 1}"},
+            headers=alice_headers,
+        )
+        assert msg_resp.status_code == 201
+        seqs.append(msg_resp.json()["seq"])
+
+    published.clear()
+
+    # Non-participant gets neutral 404.
+    outsider_resp = await client.post(
+        f"/api/v1/conversations/{conv_id}/read",
+        json={"last_read_seq": seqs[0]},
+        headers=charlie_headers,
+    )
+    assert outsider_resp.status_code == 404
+    assert outsider_resp.json()["error"]["code"] == "conversation_unavailable"
+    assert published == []
+
+    # Validation rejects negative seq and unknown fields.
+    assert (
+        await client.post(
+            f"/api/v1/conversations/{conv_id}/read",
+            json={"last_read_seq": -1},
+            headers=bob_headers,
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            f"/api/v1/conversations/{conv_id}/read",
+            json={"extra": 1},
+            headers=bob_headers,
+        )
+    ).status_code == 422
+
+    # Bob marks seq=0 -> no-op, no event emitted.
+    zero_read = await client.post(
+        f"/api/v1/conversations/{conv_id}/read",
+        json={"last_read_seq": 0},
+        headers=bob_headers,
+    )
+    assert zero_read.status_code == 200
+    assert zero_read.json()["last_read_seq"] is None
+    assert zero_read.json()["unread_count"] == 3
+    assert zero_read.json()["first_unread_seq"] == seqs[0]
+    assert zero_read.json()["last_read_at"] is None
+    assert published == []
+
+    # Bob advances to first message -> unread drops 3 -> 2, emits read_state_updated to Bob only.
+    first_read = await client.post(
+        f"/api/v1/conversations/{conv_id}/read",
+        json={"last_read_seq": seqs[0]},
+        headers=bob_headers,
+    )
+    assert first_read.status_code == 200
+    first_body = first_read.json()
+    assert first_body["last_read_seq"] == seqs[0]
+    assert first_body["unread_count"] == 2
+    assert first_body["first_unread_seq"] == seqs[1]
+    assert first_body["last_read_at"] is not None
+    assert len(published) == 1
+    assert published[0][0] == UUID(_user_id(bob))
+    assert published[0][1].type == "read_state_updated"
+    assert published[0][1].payload["unread_count"] == 2
+
+    published.clear()
+
+    # Repeating or moving backward is monotonic and emits zero events.
+    same_read = await client.post(
+        f"/api/v1/conversations/{conv_id}/read",
+        json={"last_read_seq": seqs[0]},
+        headers=bob_headers,
+    )
+    assert same_read.status_code == 200
+    assert same_read.json()["last_read_seq"] == seqs[0]
+    assert same_read.json()["unread_count"] == 2
+    assert published == []
+
+    # Oversized seq clamps to current max seq (seqs[2]) and clears unread.
+    clamp_read = await client.post(
+        f"/api/v1/conversations/{conv_id}/read",
+        json={"last_read_seq": 999_999},
+        headers=bob_headers,
+    )
+    assert clamp_read.status_code == 200
+    clamp_body = clamp_read.json()
+    assert clamp_body["last_read_seq"] == seqs[2]
+    assert clamp_body["unread_count"] == 0
+    assert clamp_body["first_unread_seq"] is None
+    assert clamp_body["last_read_at"] is not None
+    assert len(published) == 1
+    assert published[0][1].type == "read_state_updated"
+    assert published[0][1].payload["last_read_seq"] == seqs[2]
+    assert published[0][1].payload["unread_count"] == 0
+
+
+async def test_mark_conversation_read_enforces_rate_limit(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice RL",
+        username="alice_rl",
+        email="alice_rl@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob RL",
+        username="bob_rl",
+        email="bob_rl@example.com",
+    )
+    alice_headers = _auth_headers(alice)
+
+    dm_resp = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": _user_id(bob)},
+        headers=alice_headers,
+    )
+    conv_id = dm_resp.json()["conversation"]["id"]
+
+    for _ in range(CONVERSATION_READ_USER_RULE.max_attempts):
+        resp = await client.post(
+            f"/api/v1/conversations/{conv_id}/read",
+            json={},
+            headers=alice_headers,
+        )
+        assert resp.status_code == 200
+
+    throttled = await client.post(
+        f"/api/v1/conversations/{conv_id}/read",
+        json={},
+        headers=alice_headers,
+    )
+    assert throttled.status_code == 429
+    assert throttled.headers.get("retry-after") is not None
+    assert throttled.json()["error"]["code"] == "rate_limited"
