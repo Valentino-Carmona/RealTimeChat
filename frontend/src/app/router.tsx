@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useMatch } from "react-router-dom";
 import { AuthGuard, AuthLoadingScreen, GuestOnlyGuard } from "@/app/guards";
 import { ForgotPasswordPage } from "@/features/accounts/pages/ForgotPasswordPage";
 import { LoginPage } from "@/features/accounts/pages/LoginPage";
@@ -7,6 +7,7 @@ import { RegisterPage } from "@/features/accounts/pages/RegisterPage";
 import { ResetPasswordPage } from "@/features/accounts/pages/ResetPasswordPage";
 import { SettingsPage } from "@/features/accounts/pages/SettingsPage";
 import { toConversationSummary, useConversationsQuery } from "@/features/conversations/api";
+import { useRealtimeSync } from "@/features/realtime/use-realtime-sync";
 import { AppShell, type ShellLocationState } from "@/features/shell/AppShell";
 import {
   ConversationDataProvider,
@@ -26,6 +27,16 @@ function RealConversationsShell() {
       <AppShell isConversationsLoading={query.isLoading} enableDetailLookup />
     </ConversationDataProvider>
   );
+}
+
+function RealtimeProvider() {
+  const hasParentProvider = useHasConversationDataProvider();
+  const match = useMatch("/conversations/:conversationId");
+  useRealtimeSync({
+    activeConversationId: match?.params.conversationId ?? null,
+    enabled: !hasParentProvider,
+  });
+  return <Outlet />;
 }
 
 function ConversationsShellRoute() {
@@ -54,23 +65,25 @@ export function AppRouter() {
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<AuthGuard />}>
-        {/* AppShell stays mounted across conversation routes; Outlet hosts redirect routes only. */}
-        <Route element={<ConversationsShellRoute />}>
-          <Route path="/" element={null} />
-          <Route path="/conversations" element={<Navigate to="/" replace />} />
-          <Route path="/conversations/:conversationId" element={null} />
-          <Route
-            path="/conversations/*"
-            element={
-              <Navigate
-                to="/"
-                replace
-                state={{ unavailableConversation: true } satisfies ShellLocationState}
-              />
-            }
-          />
+        <Route element={<RealtimeProvider />}>
+          {/* AppShell stays mounted across conversation routes; Outlet hosts redirect routes only. */}
+          <Route element={<ConversationsShellRoute />}>
+            <Route path="/" element={null} />
+            <Route path="/conversations" element={<Navigate to="/" replace />} />
+            <Route path="/conversations/:conversationId" element={null} />
+            <Route
+              path="/conversations/*"
+              element={
+                <Navigate
+                  to="/"
+                  replace
+                  state={{ unavailableConversation: true } satisfies ShellLocationState}
+                />
+              }
+            />
+          </Route>
+          <Route path="/settings" element={<SettingsPage />} />
         </Route>
-        <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<FallbackRedirect />} />
     </Routes>
