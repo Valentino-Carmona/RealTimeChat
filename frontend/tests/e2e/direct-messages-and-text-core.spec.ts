@@ -347,7 +347,7 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
 
     // Reopening via directory after reload shows intact message and 0 duplicates.
     await pageA.reload();
-    await expect(pageA.getByText("Hello Bob!")).toBeVisible();
+    await expect(pageA.getByRole("log", { name: "Messages" }).getByText("Hello Bob!")).toBeVisible();
     await expect(pageA.locator(`button[data-conversation-id="${dmId}"]`)).toHaveCount(1);
 
     // Charlie navigating directly to Alice/Bob DM redirects to / with neutral notice.

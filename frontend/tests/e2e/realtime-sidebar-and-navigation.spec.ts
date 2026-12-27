@@ -264,7 +264,7 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
     // Alice sees "You: Live hello from Alice" preview and 24-hour HH:MM time.
     const rowA = pageA.locator(`button[data-conversation-id="${newDm.conversation.id}"]`);
     await expect(rowA).toContainText("You: Live hello from Alice");
-    await expect(rowA).toContainText(/\b\d{2}:\d{2}\b/);
+    await expect(rowA.getByText(/^\d{2}:\d{2}$/)).toBeVisible();
 
     // Bob's Tab 1 and Tab 2 receive the 0->1 reveal instantaneously at the top with raw preview.
     for (const pageB of [pageB1, pageB2]) {
@@ -272,7 +272,7 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
       await expect(firstRowB).toHaveAttribute("data-conversation-id", newDm.conversation.id);
       await expect(firstRowB).toContainText("Live hello from Alice");
       await expect(firstRowB).not.toContainText("You: Live hello from Alice");
-      await expect(firstRowB).toContainText(/\b\d{2}:\d{2}\b/);
+      await expect(firstRowB.getByText(/^\d{2}:\d{2}$/)).toBeVisible();
     }
 
     // Bob opens the DM in Tab 1; Alice sends a second message which arrives live without reload.
@@ -424,10 +424,10 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
       password,
     });
 
-    // Seed 52 partners in batches of 20 resetting rate limits between batches.
+    // Seed 52 partners in batches of 5 resetting rate limits between batches (register limit is 5/60s).
     const partners: AuthSessionResponse[] = [];
     for (let i = 0; i < 52; i += 1) {
-      if (i > 0 && i % 20 === 0) {
+      if (i > 0 && i % 5 === 0) {
         await resetRateLimits(request);
       }
       partners.push(
@@ -677,8 +677,8 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
     const conversationsSection = page.locator('section[aria-label="Conversations"]');
     const peopleSection = page.locator('section[aria-label="People"]');
 
-    // Search "d" -> Diana strictly in Conversations (deduplicated), Derek strictly in People.
-    await searchInput.fill(`d`);
+    // Search using unique tag -> Diana strictly in Conversations (deduplicated), Derek strictly in People.
+    await searchInput.fill(tag);
     await expect(conversationsSection.getByText(`Diana ${tag}`)).toBeVisible();
     await expect(peopleSection.getByText(`Diana ${tag}`)).toHaveCount(0);
     await expect(peopleSection.getByText(`Derek ${tag}`)).toBeVisible();
@@ -750,11 +750,24 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
     }));
     await seedMessagesViaApi(request, dm.conversation.id, [...history, ...unread]);
 
-    // Mark older history read for Bob so the 6 new messages are unread.
-    await request.post(`${API_BASE_URL}/api/v1/conversations/${dm.conversation.id}/read`, {
-      headers: { Authorization: `Bearer ${bob.access_token}` },
-      data: { last_read_seq: 30 },
-    });
+    // Fetch real global seq of the 30th seeded message and mark older history read for Bob so 6 remain unread.
+    const seededMsgsResp = await request.get(
+      `${API_BASE_URL}/api/v1/conversations/${dm.conversation.id}/messages?limit=50`,
+      { headers: { Authorization: `Bearer ${bob.access_token}` } },
+    );
+    expect(seededMsgsResp.status()).toBe(200);
+    const seededMsgs = (await seededMsgsResp.json()) as { items: Array<{ seq: number; body: string }> };
+    const thirtiethMsg = seededMsgs.items.find((item) => item.body === "Older msg 30");
+    expect(thirtiethMsg).toBeTruthy();
+
+    const readResp = await request.post(
+      `${API_BASE_URL}/api/v1/conversations/${dm.conversation.id}/read`,
+      {
+        headers: { Authorization: `Bearer ${bob.access_token}` },
+        data: { last_read_seq: thirtiethMsg!.seq },
+      },
+    );
+    expect(readResp.status()).toBe(200);
 
     await page.setViewportSize({ width: 1280, height: 720 });
     await signInViaUi(page, bob.user.username, password);

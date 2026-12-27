@@ -695,7 +695,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     await page.locator(`button[data-conversation-id="${dmAId}"]`).click();
     await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
 
-    await page.route("**/api/v1/conversations", async (route) => {
+    await page.route("**/api/v1/conversations?*", async (route) => {
       if (route.request().method() !== "GET") {
         await route.continue();
         return;
@@ -704,7 +704,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
       const body = (await response.json()) as { items: Array<{ id: string }> };
       await route.fulfill({
         response,
-        json: { items: body.items.filter((item) => item.id !== dmAId) },
+        json: { ...body, items: body.items.filter((item) => item.id !== dmAId) },
       });
     });
     await page.route(`**/api/v1/conversations/${dmAId}`, async (route) => {
