@@ -99,6 +99,9 @@ export function upsertConversationInCachedQueries(
     }
     const keySecond = queryKey[1];
     if (keySecond === "detail") {
+      if (queryKey[2] === conversation.id) {
+        queryClient.setQueryData(queryKey, conversation);
+      }
       continue;
     }
     const filter = typeof keySecond === "string" ? keySecond : "all";
@@ -258,7 +261,18 @@ export function useMarkConversationRead() {
       });
 
       for (const [queryKey, cached] of queries) {
-        if (!cached || queryKey[1] === "detail") {
+        if (!cached) {
+          continue;
+        }
+        if (queryKey[1] === "detail") {
+          if (queryKey[2] === data.conversation_id) {
+            queryClient.setQueryData(queryKey, {
+              ...(cached as unknown as ConversationSummaryResponse),
+              unread_count: data.unread_count,
+              first_unread_seq: data.first_unread_seq,
+              last_read_seq: data.last_read_seq,
+            });
+          }
           continue;
         }
         const isUnreadTab = queryKey[1] === "unread";

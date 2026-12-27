@@ -161,3 +161,113 @@ async def test_send_timeout_and_send_error_evict_dead_sockets_without_blocking_o
     assert slow_ws.sent == []
     assert broken_ws.sent == []
     assert broker.active_connection_count() == 1
+
+
+async def test_send_to_connection_and_close_connection_are_serialized() -> None:
+    class StrictSerialWebSocket:
+        def __init__(self) -> None:
+            self.in_flight = 0
+            self.overlap_detected = False
+            self.sent: list[dict[str, Any]] = []
+            self.closed_codes: list[tuple[int, str | None]] = []
+
+        async def send_json(self, data: Any) -> None:
+            self.in_flight += 1
+            if self.in_flight > 1:
+                self.overlap_detected = True
+            await asyncio.sleep(0.01)
+            self.sent.append(data)
+            self.in_flight -= 1
+
+        async def close(self, code: int = 1000, reason: str | None = None) -> None:
+            self.closed_codes.append((code, reason))
+
+    broker = InMemoryRealtimeBroker(send_timeout_seconds=1.0)
+    user_id = uuid4()
+    ws = StrictSerialWebSocket()
+    conn_id = await broker.register_connection(
+        websocket=ws,
+        user_id=user_id,
+        session_id=uuid4(),
+        session_expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+
+    results = await asyncio.gather(
+        broker.send_to_connection(conn_id, {"v": 1, "type": "pong", "payload": {}}),
+        broker.publish_to_user(user_id, {"v": 1, "type": "message_created", "payload": {}}),
+    )
+    assert tuple(results) == (True, 1)
+    assert ws.overlap_detected is False
+    assert len(ws.sent) == 2
+
+    await broker.close_connection(conn_id, code=1009, reason="Message too large")
+    assert ws.closed_codes == [(1009, "Message too large")]
+    assert broker.active_connection_count() == 0
+
+
+async def test_connection_limits_per_user_session_and_global() -> None:
+    import pytest
+
+    from app.modules.realtime.domain.ports import ConnectionLimitExceededError
+
+    broker = InMemoryRealtimeBroker(
+        max_connections_per_user=3,
+        max_connections_per_session=2,
+        max_global_connections=4,
+    )
+    user_a = uuid4()
+    user_b = uuid4()
+    session_a1 = uuid4()
+    session_a2 = uuid4()
+    future = datetime.now(UTC) + timedelta(hours=1)
+
+    await broker.register_connection(
+        websocket=FakeWebSocket(),
+        user_id=user_a,
+        session_id=session_a1,
+        session_expires_at=future,
+    )
+    await broker.register_connection(
+        websocket=FakeWebSocket(),
+        user_id=user_a,
+        session_id=session_a1,
+        session_expires_at=future,
+    )
+    assert broker.can_accept_connection(user_id=user_a, session_id=session_a1) is False
+    with pytest.raises(ConnectionLimitExceededError):
+        await broker.register_connection(
+            websocket=FakeWebSocket(),
+            user_id=user_a,
+            session_id=session_a1,
+            session_expires_at=future,
+        )
+
+    await broker.register_connection(
+        websocket=FakeWebSocket(),
+        user_id=user_a,
+        session_id=session_a2,
+        session_expires_at=future,
+    )
+    assert broker.can_accept_connection(user_id=user_a, session_id=uuid4()) is False
+    with pytest.raises(ConnectionLimitExceededError):
+        await broker.register_connection(
+            websocket=FakeWebSocket(),
+            user_id=user_a,
+            session_id=uuid4(),
+            session_expires_at=future,
+        )
+
+    await broker.register_connection(
+        websocket=FakeWebSocket(),
+        user_id=user_b,
+        session_id=uuid4(),
+        session_expires_at=future,
+    )
+    assert broker.can_accept_connection(user_id=uuid4(), session_id=uuid4()) is False
+    with pytest.raises(ConnectionLimitExceededError):
+        await broker.register_connection(
+            websocket=FakeWebSocket(),
+            user_id=uuid4(),
+            session_id=uuid4(),
+            session_expires_at=future,
+        )

@@ -28,33 +28,51 @@ def upgrade() -> None:
         "conversation_members",
         sa.Column("last_read_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.create_check_constraint(
-        "ck_conversation_members_last_read_seq_nonneg",
-        "conversation_members",
-        "last_read_seq IS NULL OR last_read_seq >= 0",
-    )
-    op.create_check_constraint(
-        "ck_conversation_members_last_read_at_requires_seq",
-        "conversation_members",
-        "last_read_at IS NULL OR last_read_seq IS NOT NULL",
-    )
     op.execute(
         """
-        CREATE INDEX idx_conversations_effective_activity
-        ON conversations (COALESCE(last_message_at, created_at) DESC, id ASC)
+        ALTER TABLE conversation_members
+        ADD CONSTRAINT ck_conversation_members_last_read_seq_nonneg
+        CHECK (last_read_seq IS NULL OR last_read_seq >= 0) NOT VALID
         """
     )
     op.execute(
         """
-        CREATE INDEX idx_messages_conversation_seq_sender
-        ON messages (conversation_id, seq DESC, sender_id)
+        ALTER TABLE conversation_members
+        VALIDATE CONSTRAINT ck_conversation_members_last_read_seq_nonneg
         """
     )
+    op.execute(
+        """
+        ALTER TABLE conversation_members
+        ADD CONSTRAINT ck_conversation_members_last_read_at_requires_seq
+        CHECK (last_read_at IS NULL OR last_read_seq IS NOT NULL) NOT VALID
+        """
+    )
+    op.execute(
+        """
+        ALTER TABLE conversation_members
+        VALIDATE CONSTRAINT ck_conversation_members_last_read_at_requires_seq
+        """
+    )
+    with op.get_context().autocommit_block():
+        op.execute(
+            """
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conversations_effective_activity
+            ON conversations (COALESCE(last_message_at, created_at) DESC, id ASC)
+            """
+        )
+        op.execute(
+            """
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_messages_conversation_seq_sender
+            ON messages (conversation_id, seq DESC, sender_id)
+            """
+        )
 
 
 def downgrade() -> None:
-    op.execute("DROP INDEX IF EXISTS idx_messages_conversation_seq_sender")
-    op.execute("DROP INDEX IF EXISTS idx_conversations_effective_activity")
+    with op.get_context().autocommit_block():
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_messages_conversation_seq_sender")
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_conversations_effective_activity")
     op.drop_constraint(
         "ck_conversation_members_last_read_at_requires_seq",
         "conversation_members",

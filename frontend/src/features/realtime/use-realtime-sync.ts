@@ -181,7 +181,11 @@ export function useRealtimeSync({
           }
           return;
         }
-        applyRealtimeServerEvent(queryClient, parsed);
+        try {
+          applyRealtimeServerEvent(queryClient, parsed);
+        } catch {
+          // Malformed or unexpected server events must not break the active WebSocket loop.
+        }
       };
 
       socket.onclose = (closeEvent: CloseEvent) => {

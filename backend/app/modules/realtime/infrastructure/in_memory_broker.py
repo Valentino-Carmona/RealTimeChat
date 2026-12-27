@@ -8,11 +8,17 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from app.modules.realtime.domain.ports import RealtimeConnection
+from app.modules.realtime.domain.ports import (
+    ConnectionLimitExceededError,
+    RealtimeConnection,
+)
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SEND_TIMEOUT_SECONDS = 5.0
+DEFAULT_MAX_CONNECTIONS_PER_USER = 10
+DEFAULT_MAX_CONNECTIONS_PER_SESSION = 5
+DEFAULT_MAX_GLOBAL_CONNECTIONS = 1000
 WS_CLOSE_SESSION_INVALID = 4401
 
 
@@ -27,14 +33,31 @@ class ClientConnection:
 
 
 class InMemoryRealtimeBroker:
-    def __init__(self, *, send_timeout_seconds: float = DEFAULT_SEND_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        *,
+        send_timeout_seconds: float = DEFAULT_SEND_TIMEOUT_SECONDS,
+        max_connections_per_user: int = DEFAULT_MAX_CONNECTIONS_PER_USER,
+        max_connections_per_session: int = DEFAULT_MAX_CONNECTIONS_PER_SESSION,
+        max_global_connections: int = DEFAULT_MAX_GLOBAL_CONNECTIONS,
+    ) -> None:
         self._send_timeout_seconds = send_timeout_seconds
+        self._max_connections_per_user = max_connections_per_user
+        self._max_connections_per_session = max_connections_per_session
+        self._max_global_connections = max_global_connections
         self._by_id: dict[UUID, ClientConnection] = {}
         self._by_user: dict[UUID, set[UUID]] = {}
         self._by_session: dict[UUID, set[UUID]] = {}
 
     def active_connection_count(self) -> int:
         return len(self._by_id)
+
+    def can_accept_connection(self, *, user_id: UUID, session_id: UUID) -> bool:
+        if len(self._by_id) >= self._max_global_connections:
+            return False
+        if len(self._by_user.get(user_id, ())) >= self._max_connections_per_user:
+            return False
+        return len(self._by_session.get(session_id, ())) < self._max_connections_per_session
 
     async def register_connection(
         self,
@@ -44,6 +67,8 @@ class InMemoryRealtimeBroker:
         session_id: UUID,
         session_expires_at: datetime,
     ) -> UUID:
+        if not self.can_accept_connection(user_id=user_id, session_id=session_id):
+            raise ConnectionLimitExceededError("WebSocket connection limit exceeded")
         connection_id = uuid4()
         normalized_expiry = (
             session_expires_at.replace(tzinfo=UTC)
@@ -121,6 +146,25 @@ class InMemoryRealtimeBroker:
             )
             return False
         return True
+
+    async def send_to_connection(self, connection_id: UUID, event: dict[str, Any]) -> bool:
+        conn = self._by_id.get(connection_id)
+        if conn is None:
+            return False
+        return await self._deliver(conn, event)
+
+    async def close_connection(
+        self,
+        connection_id: UUID,
+        *,
+        code: int,
+        reason: str,
+    ) -> None:
+        conn = self._by_id.get(connection_id)
+        if conn is None:
+            return
+        await self.unregister_connection(connection_id)
+        await self._safe_close(conn, code=code, reason=reason)
 
     async def publish_to_user(self, user_id: UUID, event: dict[str, Any]) -> int:
         connection_ids = list(self._by_user.get(user_id, ()))

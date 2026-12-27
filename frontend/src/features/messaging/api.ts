@@ -139,7 +139,20 @@ export function useSendMessage(conversationId: string) {
 
       let foundAny = false;
       for (const [queryKey, cached] of convQueries) {
-        if (!cached || queryKey[1] === "detail") {
+        if (!cached) {
+          continue;
+        }
+        if (queryKey[1] === "detail") {
+          if (queryKey[2] === conversationId) {
+            foundAny = true;
+            queryClient.setQueryData(queryKey, {
+              ...(cached as unknown as ConversationSummaryResponse),
+              last_message_at: createdMessage.created_at,
+              effective_activity_at: createdMessage.created_at,
+              last_message_preview: formattedPreview,
+              last_message_sender_id: createdMessage.sender_id,
+            });
+          }
           continue;
         }
         const updateItem = (item: ConversationSummaryResponse): ConversationSummaryResponse =>

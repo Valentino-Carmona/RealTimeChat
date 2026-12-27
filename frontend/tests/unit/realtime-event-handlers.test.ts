@@ -64,6 +64,13 @@ describe("realtime event handlers", () => {
       occurred_at: "t",
       payload: {},
     });
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_created" }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_created", payload: null }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_created", payload: { conversation: {} } }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "read_state_updated", payload: { conversation_id: "c1" } }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_edited", payload: {} }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "message_deleted", payload: { conversation_id: "c1" } }))).toBeNull();
+    expect(parseRealtimeServerEvent(JSON.stringify({ v: 1, type: "group_updated", payload: { conversation_id: "c1" } }))).toBeNull();
   });
 
   it("handles message_created with deduplication, top reorder, and live Unread insert", () => {
@@ -112,6 +119,7 @@ describe("realtime event handlers", () => {
     queryClient.setQueryData<ConversationListResponse>(["conversations"], {
       items: [convA, convB],
     });
+    queryClient.setQueryData(["conversations", "detail", "conv-b"], convB);
     queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(
       ["messages", "conv-b"],
       {
@@ -139,6 +147,13 @@ describe("realtime event handlers", () => {
 
     const flatData = queryClient.getQueryData<ConversationListResponse>(["conversations"]);
     expect(flatData?.items.map((c) => c.id)).toEqual(["conv-b", "conv-a"]);
+
+    expect(queryClient.getQueryData(["conversations", "detail", "conv-b"])).toMatchObject({
+      id: "conv-b",
+      last_message_preview: "Hey there!",
+      unread_count: 1,
+      first_unread_seq: 2,
+    });
 
     const msgs = queryClient.getQueryData<InfiniteData<MessagePageResponse, string | undefined>>([
       "messages",
@@ -173,6 +188,7 @@ describe("realtime event handlers", () => {
       ["conversations", "unread"],
       { pages: [{ items: [conv] }], pageParams: [undefined] },
     );
+    queryClient.setQueryData(["conversations", "detail", "conv-b"], conv);
 
     const readEvent: ReadStateUpdatedEvent = {
       v: 1,
@@ -200,6 +216,12 @@ describe("realtime event handlers", () => {
       "unread",
     ])?.pages[0]?.items;
     expect(unreadItems).toEqual([]);
+
+    expect(queryClient.getQueryData(["conversations", "detail", "conv-b"])).toMatchObject({
+      unread_count: 0,
+      first_unread_seq: null,
+      last_read_seq: 3,
+    });
   });
 
   it("supports message_edited, message_deleted (with quoted preview seam), and group_updated seam reducers", () => {

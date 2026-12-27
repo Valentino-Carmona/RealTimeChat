@@ -32,7 +32,7 @@ export default defineConfig({
     port: 5173,
     headers: {
       ...BASE_SECURITY_HEADERS,
-      "Content-Security-Policy": `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ${LOCAL_API_ORIGINS}; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`,
+      "Content-Security-Policy": `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ${LOCAL_API_ORIGINS}; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`,
     },
   },
   test: {

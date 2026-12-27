@@ -95,6 +95,10 @@ class ConversationMemberModel(Base):
             "last_read_at IS NULL OR last_read_seq IS NOT NULL",
             name="ck_conversation_members_last_read_at_requires_seq",
         ),
+        CheckConstraint(
+            "last_read_at IS NULL OR last_read_at >= joined_at",
+            name="ck_conversation_members_last_read_after_join",
+        ),
     )
 
     conversation_id: Mapped[UUID] = mapped_column(

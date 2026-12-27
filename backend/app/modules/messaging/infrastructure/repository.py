@@ -25,6 +25,13 @@ class MessagingRepository:
         body: str,
         created_at: datetime,
     ) -> MessageRecord:
+        # Lock the conversation row before inserting so IDENTITY seq and commit order align.
+        await self._session.execute(
+            select(ConversationModel.id)
+            .where(ConversationModel.id == conversation_id)
+            .with_for_update()
+        )
+
         model = MessageModel(
             conversation_id=conversation_id,
             sender_id=sender_id,

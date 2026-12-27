@@ -54,24 +54,25 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
                 "last_read_seq": ("bigint", "YES"),
             }
 
-            # Verify new indexes exist
+            # Verify new indexes exist and are valid (CREATE INDEX CONCURRENTLY)
             idx_res = await conn.execute(
                 text(
                     """
-                    SELECT indexname
-                    FROM pg_indexes
-                    WHERE indexname IN (
+                    SELECT c.relname, i.indisvalid
+                    FROM pg_index i
+                    JOIN pg_class c ON c.oid = i.indexrelid
+                    WHERE c.relname IN (
                         'idx_conversations_effective_activity',
                         'idx_messages_conversation_seq_sender'
                     )
-                    ORDER BY indexname
+                    ORDER BY c.relname
                     """
                 )
             )
-            indexes = [row[0] for row in idx_res.fetchall()]
-            assert indexes == [
-                "idx_conversations_effective_activity",
-                "idx_messages_conversation_seq_sender",
+            idx_rows = idx_res.fetchall()
+            assert idx_rows == [
+                ("idx_conversations_effective_activity", True),
+                ("idx_messages_conversation_seq_sender", True),
             ]
 
             # Seed minimal users + conversation + member inside transaction (cleaned up at end)
@@ -151,6 +152,24 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
                         {"cid": conv_id, "u2": u2, "now_utc": now_utc},
                     )
 
+            # last_read_at earlier than joined_at must violate the temporal check constraint
+            with pytest.raises(IntegrityError):
+                async with conn.begin_nested():
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO conversation_members (
+                                conversation_id, user_id, joined_at, last_read_seq, last_read_at
+                            )
+                            VALUES (
+                                :cid, :u2, :now_utc, 1,
+                                CAST(:now_utc AS timestamptz) - interval '1 minute'
+                            )
+                            """
+                        ),
+                        {"cid": conv_id, "u2": u2, "now_utc": now_utc},
+                    )
+
             # Roll back seeded rows
             await conn.rollback()
 
@@ -196,5 +215,23 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
                 )
             )
             assert [r[0] for r in cols_after_up.fetchall()] == ["last_read_at", "last_read_seq"]
+            trgm_idx = await conn.execute(
+                text(
+                    """
+                    SELECT c.relname, i.indisvalid
+                    FROM pg_index i
+                    JOIN pg_class c ON c.oid = i.indexrelid
+                    WHERE c.relname IN (
+                        'idx_users_username_norm_trgm',
+                        'idx_users_display_name_lower_trgm'
+                    )
+                    ORDER BY c.relname
+                    """
+                )
+            )
+            assert trgm_idx.fetchall() == [
+                ("idx_users_display_name_lower_trgm", True),
+                ("idx_users_username_norm_trgm", True),
+            ]
     finally:
         await engine.dispose()
