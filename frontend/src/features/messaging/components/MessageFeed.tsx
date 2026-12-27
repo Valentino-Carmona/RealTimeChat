@@ -1,8 +1,10 @@
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DaySeparator } from "@/features/messaging/components/DaySeparator";
+import { JumpToLatestButton } from "@/features/messaging/components/JumpToLatestButton";
 import { MessageBubble } from "@/features/messaging/components/MessageBubble";
 import { SystemNotice } from "@/features/messaging/components/SystemNotice";
+import { UnreadDivider } from "@/features/messaging/components/UnreadDivider";
 import { formatDaySeparatorLabel, getLocalDayKey } from "@/features/messaging/date-format";
 import type { ConversationKind, FeedItem } from "@/features/messaging/types";
 
@@ -18,6 +20,25 @@ export interface MessageFeedProps {
   readonly onLoadOlder?: () => void;
   readonly emptyPrompt?: string;
   readonly now?: Date;
+  readonly initialFirstUnreadSeq?: number | null;
+  readonly initialUnreadCount?: number;
+  readonly ownSendSignal?: number;
+  readonly onMarkRead?: (lastReadSeq: number) => void;
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function scrollToBottom(el: HTMLElement, behavior: ScrollBehavior): void {
+  if (typeof el.scrollTo === "function") {
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  } else {
+    el.scrollTop = el.scrollHeight;
+  }
 }
 
 export function MessageFeed({
@@ -29,6 +50,10 @@ export function MessageFeed({
   onLoadOlder,
   emptyPrompt,
   now,
+  initialFirstUnreadSeq = null,
+  initialUnreadCount = 0,
+  ownSendSignal = 0,
+  onMarkRead,
 }: MessageFeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const didInitialScrollRef = useRef(false);
@@ -37,9 +62,168 @@ export function MessageFeed({
   const prevScrollHeightRef = useRef<number>(0);
   const prevScrollTopRef = useRef<number>(0);
 
-  const firstItemId = items[0]?.id ?? null;
+  // Visit-scoped read tracking state (captured once per mount; keyed by conversationId in AppShell).
+  const visitFirstUnreadSeqRef = useRef<number | null>(initialFirstUnreadSeq);
+  const visitUnreadCountRef = useRef<number>(initialUnreadCount);
+  const hasMarkedInitialUnreadRef = useRef<boolean>(false);
+  const unreadObserverFiredRef = useRef<boolean>(false);
+  const highestSeenBottomSeqRef = useRef<number | null>(null);
+  const lastRequestedReadSeqRef = useRef<number | null>(null);
+  const pendingNewCountRef = useRef<number>(0);
+  const prevOwnSendSignalRef = useRef<number>(ownSendSignal);
+
+  const [dividerDismissed, setDividerDismissed] = useState(false);
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
+  const [pendingNewCount, setPendingNewCount] = useState(0);
+
+  const firstItem = items[0] ?? null;
+  const firstItemId = firstItem?.id ?? null;
   const lastItem = items[items.length - 1] ?? null;
   const lastItemId = lastItem?.id ?? null;
+
+  const visitFirstUnreadSeq = visitFirstUnreadSeqRef.current;
+  const hasLoadedFirstUnread =
+    visitFirstUnreadSeq !== null &&
+    firstItem !== null &&
+    (firstItem.seq <= visitFirstUnreadSeq || !hasMore);
+  const hasUnloadedUnreadAbove = visitFirstUnreadSeq !== null && !hasLoadedFirstUnread;
+
+  const dividerTargetMessageId = useMemo(() => {
+    if (dividerDismissed || visitFirstUnreadSeq === null || !hasLoadedFirstUnread) {
+      return null;
+    }
+    const target = items.find(
+      (item) =>
+        item.kind === "user_message" &&
+        item.senderId !== currentUserId &&
+        item.seq >= visitFirstUnreadSeq,
+    );
+    return target?.id ?? null;
+  }, [currentUserId, dividerDismissed, hasLoadedFirstUnread, items, visitFirstUnreadSeq]);
+
+  const emitMarkRead = useCallback(
+    (seq: number) => {
+      if (!onMarkRead || seq <= 0) {
+        return;
+      }
+      if (lastRequestedReadSeqRef.current !== null && seq <= lastRequestedReadSeqRef.current) {
+        return;
+      }
+      lastRequestedReadSeqRef.current = seq;
+      onMarkRead(seq);
+    },
+    [onMarkRead],
+  );
+
+  const checkFirstUnreadInViewportByRect = useCallback(() => {
+    if (
+      !dividerTargetMessageId ||
+      hasMarkedInitialUnreadRef.current ||
+      unreadObserverFiredRef.current
+    ) {
+      return;
+    }
+    const scroller = scrollRef.current;
+    if (!scroller) {
+      return;
+    }
+    const targetEl = scroller.querySelector(
+      `[data-testid="message-bubble-${dividerTargetMessageId}"]`,
+    );
+    if (!targetEl) {
+      return;
+    }
+    const scrollerRect = scroller.getBoundingClientRect();
+    const targetRect = targetEl.getBoundingClientRect();
+    const hasMeasuredGeometry = scrollerRect.height > 0 && targetRect.height > 0;
+    if (
+      hasMeasuredGeometry &&
+      targetRect.bottom >= scrollerRect.top &&
+      targetRect.top <= scrollerRect.bottom
+    ) {
+      unreadObserverFiredRef.current = true;
+      hasMarkedInitialUnreadRef.current = true;
+      const targetSeq = highestSeenBottomSeqRef.current ?? lastItem?.seq;
+      if (targetSeq !== undefined) {
+        emitMarkRead(targetSeq);
+      }
+    }
+  }, [dividerTargetMessageId, emitMarkRead, lastItem]);
+
+  // Observe first unread message entering viewport for >50 unread deferral.
+  useEffect(() => {
+    if (
+      !dividerTargetMessageId ||
+      hasMarkedInitialUnreadRef.current ||
+      unreadObserverFiredRef.current ||
+      !hasLoadedFirstUnread ||
+      visitUnreadCountRef.current <= 0
+    ) {
+      return;
+    }
+    const scroller = scrollRef.current;
+    if (!scroller) {
+      return;
+    }
+    const targetEl = scroller.querySelector(
+      `[data-testid="message-bubble-${dividerTargetMessageId}"]`,
+    );
+    if (!targetEl) {
+      return;
+    }
+    if (typeof IntersectionObserver !== "function") {
+      checkFirstUnreadInViewportByRect();
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          unreadObserverFiredRef.current = true;
+          hasMarkedInitialUnreadRef.current = true;
+          const targetSeq = highestSeenBottomSeqRef.current ?? lastItem?.seq;
+          if (targetSeq !== undefined) {
+            emitMarkRead(targetSeq);
+          }
+          observer.disconnect();
+        }
+      },
+      { root: scroller, threshold: 0 },
+    );
+
+    observer.observe(targetEl);
+    return () => {
+      observer.disconnect();
+    };
+  }, [
+    checkFirstUnreadInViewportByRect,
+    dividerTargetMessageId,
+    emitMarkRead,
+    hasLoadedFirstUnread,
+    lastItem,
+  ]);
+
+  // Dismiss divider and scroll to bottom when parent signals an own send.
+  useEffect(() => {
+    if (ownSendSignal === prevOwnSendSignalRef.current) {
+      return;
+    }
+    prevOwnSendSignalRef.current = ownSendSignal;
+    setDividerDismissed(true);
+    pendingNewCountRef.current = 0;
+    setPendingNewCount(0);
+    setIsScrolledUp(false);
+    const el = scrollRef.current;
+    if (el) {
+      scrollToBottom(el, "auto");
+      prevScrollHeightRef.current = el.scrollHeight;
+      prevScrollTopRef.current = el.scrollTop;
+    }
+    if (lastItem) {
+      highestSeenBottomSeqRef.current = Math.max(highestSeenBottomSeqRef.current ?? 0, lastItem.seq);
+      emitMarkRead(lastItem.seq);
+    }
+  }, [emitMarkRead, lastItem, ownSendSignal]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -62,6 +246,16 @@ export function MessageFeed({
     if (!didInitialScrollRef.current) {
       el.scrollTop = el.scrollHeight;
       didInitialScrollRef.current = true;
+      setIsScrolledUp(false);
+      pendingNewCountRef.current = 0;
+      setPendingNewCount(0);
+      if (lastItem) {
+        highestSeenBottomSeqRef.current = lastItem.seq;
+        if (visitUnreadCountRef.current > 0 && hasLoadedFirstUnread) {
+          hasMarkedInitialUnreadRef.current = true;
+          emitMarkRead(lastItem.seq);
+        }
+      }
     } else if (prevFirst !== null && firstItemId !== prevFirst) {
       // Older items prepended above previous top item: compensate scroll delta.
       const heightDelta = el.scrollHeight - prevScrollHeightRef.current;
@@ -69,12 +263,55 @@ export function MessageFeed({
         el.scrollTop = prevScrollTopRef.current + heightDelta;
       }
     } else if (prevLast !== null && lastItemId !== prevLast) {
-      // New message appended at bottom.
+      // New message(s) appended at bottom.
+      const prevIdx = items.findIndex((item) => item.id === prevLast);
+      const newlyAppended = prevIdx >= 0 ? items.slice(prevIdx + 1) : lastItem ? [lastItem] : [];
+      const incomingCount = newlyAppended.filter(
+        (item) => !(item.kind === "user_message" && item.senderId === currentUserId),
+      ).length;
+
       const distanceFromBottom =
         prevScrollHeightRef.current - prevScrollTopRef.current - el.clientHeight;
       const isOwnLast = lastItem?.kind === "user_message" && lastItem.senderId === currentUserId;
-      if (isOwnLast || distanceFromBottom <= BOTTOM_STICK_THRESHOLD_PX) {
-        el.scrollTop = el.scrollHeight;
+
+      if (isOwnLast) {
+        setDividerDismissed(true);
+        pendingNewCountRef.current = 0;
+        setPendingNewCount(0);
+        setIsScrolledUp(false);
+        scrollToBottom(el, "auto");
+        if (lastItem) {
+          highestSeenBottomSeqRef.current = Math.max(
+            highestSeenBottomSeqRef.current ?? 0,
+            lastItem.seq,
+          );
+          hasMarkedInitialUnreadRef.current = true;
+          emitMarkRead(lastItem.seq);
+        }
+      } else if (distanceFromBottom <= BOTTOM_STICK_THRESHOLD_PX) {
+        // Near bottom (including hidden/backgrounded tabs): scroll gently and mark read if caught up.
+        const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
+        scrollToBottom(el, behavior);
+        pendingNewCountRef.current = 0;
+        setPendingNewCount(0);
+        setIsScrolledUp(false);
+        if (lastItem) {
+          highestSeenBottomSeqRef.current = Math.max(
+            highestSeenBottomSeqRef.current ?? 0,
+            lastItem.seq,
+          );
+          if (!hasUnloadedUnreadAbove) {
+            emitMarkRead(lastItem.seq);
+          }
+        }
+      } else {
+        // Scrolled upward: preserve scrollTop strictly, do not mark read, increment waiting count.
+        setIsScrolledUp(true);
+        if (incomingCount > 0) {
+          const nextPending = pendingNewCountRef.current + incomingCount;
+          pendingNewCountRef.current = nextPending;
+          setPendingNewCount(nextPending);
+        }
       }
     }
 
@@ -82,7 +319,16 @@ export function MessageFeed({
     prevLastItemIdRef.current = lastItemId;
     prevScrollHeightRef.current = el.scrollHeight;
     prevScrollTopRef.current = el.scrollTop;
-  }, [currentUserId, firstItemId, items.length, lastItem, lastItemId]);
+  }, [
+    currentUserId,
+    emitMarkRead,
+    firstItemId,
+    hasLoadedFirstUnread,
+    hasUnloadedUnreadAbove,
+    items,
+    lastItem,
+    lastItemId,
+  ]);
 
   function handleScroll() {
     const el = scrollRef.current;
@@ -92,6 +338,34 @@ export function MessageFeed({
 
     prevScrollTopRef.current = el.scrollTop;
     prevScrollHeightRef.current = el.scrollHeight;
+
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= BOTTOM_STICK_THRESHOLD_PX;
+    setIsScrolledUp(!nearBottom);
+
+    if (nearBottom) {
+      const hadPending = pendingNewCountRef.current > 0;
+      pendingNewCountRef.current = 0;
+      setPendingNewCount(0);
+      if (lastItem) {
+        highestSeenBottomSeqRef.current = Math.max(
+          highestSeenBottomSeqRef.current ?? 0,
+          lastItem.seq,
+        );
+        if (!hasUnloadedUnreadAbove) {
+          const canAdvance =
+            hadPending ||
+            unreadObserverFiredRef.current ||
+            hasMarkedInitialUnreadRef.current ||
+            visitFirstUnreadSeqRef.current === null;
+          if (canAdvance) {
+            emitMarkRead(lastItem.seq);
+          }
+        }
+      }
+    }
+
+    checkFirstUnreadInViewportByRect();
 
     if (hasMore && !isLoadingOlder && onLoadOlder && el.scrollTop <= TOP_SCROLL_THRESHOLD_PX) {
       onLoadOlder();
@@ -105,6 +379,28 @@ export function MessageFeed({
       prevScrollHeightRef.current = el.scrollHeight;
     }
     onLoadOlder?.();
+  }
+
+  function handleJumpToLatestClick() {
+    const el = scrollRef.current;
+    if (el) {
+      scrollToBottom(el, "auto");
+      prevScrollTopRef.current = el.scrollTop;
+      prevScrollHeightRef.current = el.scrollHeight;
+    }
+    pendingNewCountRef.current = 0;
+    setPendingNewCount(0);
+    setIsScrolledUp(false);
+    if (lastItem) {
+      highestSeenBottomSeqRef.current = Math.max(
+        highestSeenBottomSeqRef.current ?? 0,
+        lastItem.seq,
+      );
+      if (!hasUnloadedUnreadAbove) {
+        hasMarkedInitialUnreadRef.current = true;
+        emitMarkRead(lastItem.seq);
+      }
+    }
   }
 
   if (items.length === 0) {
@@ -133,6 +429,10 @@ export function MessageFeed({
       );
     }
 
+    if (item.id === dividerTargetMessageId) {
+      renderedEntries.push(<UnreadDivider key="unread-divider" />);
+    }
+
     if (item.kind === "system_notice") {
       renderedEntries.push(<SystemNotice key={item.id} id={item.id} text={item.text} />);
     } else {
@@ -149,36 +449,49 @@ export function MessageFeed({
   }
 
   return (
-    <div
-      ref={scrollRef}
-      data-testid="message-feed-scroll"
-      onScroll={handleScroll}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 sm:px-4"
-    >
-      {hasMore && (
-        <div className="mb-3 flex justify-center">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={isLoadingOlder}
-            onClick={handleLoadOlderClick}
-            className="min-h-11 px-4 text-xs focus-visible:ring-offset-background"
-          >
-            {isLoadingOlder ? "Loading older messages..." : "Load older messages"}
-          </Button>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        data-testid="message-feed-scroll"
+        onScroll={handleScroll}
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 sm:px-4"
+      >
+        {hasMore && (
+          <div className="mb-3 flex justify-center">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isLoadingOlder}
+              onClick={handleLoadOlderClick}
+              className="min-h-11 px-4 text-xs focus-visible:ring-offset-background"
+            >
+              {isLoadingOlder ? "Loading older messages..." : "Load older messages"}
+            </Button>
+          </div>
+        )}
+
+        <div
+          role="log"
+          aria-label="Messages"
+          aria-live="polite"
+          aria-relevant="additions"
+          className="flex min-w-0 flex-col gap-2"
+        >
+          {renderedEntries}
+        </div>
+      </div>
+
+      {isScrolledUp && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
+          <div className="pointer-events-auto">
+            <JumpToLatestButton
+              pendingNewCount={pendingNewCount}
+              onClick={handleJumpToLatestClick}
+            />
+          </div>
         </div>
       )}
-
-      <div
-        role="log"
-        aria-label="Messages"
-        aria-live="polite"
-        aria-relevant="additions"
-        className="flex min-w-0 flex-col gap-2"
-      >
-        {renderedEntries}
-      </div>
     </div>
   );
 }

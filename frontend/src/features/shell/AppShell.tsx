@@ -7,6 +7,7 @@ import { useLogout } from "@/features/accounts/api";
 import {
   toConversationSummary,
   useConversationDetail,
+  useMarkConversationRead,
   useOpenDm,
 } from "@/features/conversations/api";
 import { CombinedSidebarSearch } from "@/features/conversations/components/CombinedSidebarSearch";
@@ -91,6 +92,7 @@ export function AppShell({
   const user = useAuthStore((state) => state.user);
   const logout = useLogout();
   const openDm = useOpenDm();
+  const markConversationRead = useMarkConversationRead();
   const viewportMode = useViewportMode();
   const conversations = useConversations();
   const { conversationId } = useParams();
@@ -101,6 +103,7 @@ export function AppShell({
   const [showMediaRejectedNotice, setShowMediaRejectedNotice] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isDirectorySearchActive, setIsDirectorySearchActive] = useState(false);
+  const [ownSendSignal, setOwnSendSignal] = useState(0);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const isControlledFilter = onFilterChange !== undefined;
   const effectiveFilter = isControlledFilter ? (activeFilter ?? "all") : internalFilter;
@@ -164,8 +167,22 @@ export function AppShell({
         return;
       }
       await sendMessage.mutateAsync(body);
+      setOwnSendSignal((prev) => prev + 1);
     },
     [activeConversationId, sendMessage],
+  );
+
+  const handleMarkRead = useCallback(
+    (lastReadSeq: number) => {
+      if (!activeConversationId) {
+        return;
+      }
+      markConversationRead.mutate({
+        conversationId: activeConversationId,
+        lastReadSeq,
+      });
+    },
+    [activeConversationId, markConversationRead],
   );
 
   const handleLoadOlderMessages = useCallback(() => {
@@ -457,13 +474,17 @@ export function AppShell({
     ) : (
       <MessageFeed
         key={activeConversation.id}
-        conversationType="dm"
+        conversationType={activeConversation.type ?? "dm"}
         currentUserId={user.id}
         items={feedItems}
         hasMore={Boolean(messagesQuery.hasNextPage)}
         isLoadingOlder={messagesQuery.isFetchingNextPage}
         onLoadOlder={handleLoadOlderMessages}
         emptyPrompt="No messages yet. Say hello to start the conversation."
+        initialFirstUnreadSeq={activeConversation.firstUnreadSeq ?? null}
+        initialUnreadCount={activeConversation.unreadCount ?? 0}
+        ownSendSignal={ownSendSignal}
+        onMarkRead={handleMarkRead}
       />
     )
   ) : null;
