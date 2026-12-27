@@ -26,10 +26,10 @@
 
 **Purpose**: Create the new `realtime` module skeletons and shared configuration constants required before foundational TDD units begin.
 
-- [ ] T001 Create backend `realtime` module package structure (`__init__.py`, `domain/__init__.py`, `infrastructure/__init__.py`, `api/__init__.py`) under `backend/app/modules/realtime/` (covers Constitution Principle V)
-- [ ] T002 [P] Create frontend `v: 1` WebSocket event union types (active events `connected`, `pong`, `message_created`, `read_state_updated` plus extensible seam events `message_edited`, `message_deleted`, `group_updated`) in `frontend/src/features/realtime/types.ts` (covers FR-004, FR-005, INV-7, R-03)
-- [ ] T003 [P] Add `WS_TICKET_USER_RULE` (`30/60s`), `SIDEBAR_SEARCH_USER_RULE` (`30/60s`), and `CONVERSATION_READ_USER_RULE` (`60/10s`) to `backend/app/core/rate_limit.py` (covers FR-032, INV-8, R-12, A-010)
-- [ ] T004 [P] Add semantic WCAG 2.2 AA tokens for unread badges, `"Unread messages"` divider, and `"Jump to latest"` button (light and dark modes, `>= 4.5:1` contrast) in `frontend/src/index.css` (covers FR-031, INV-8)
+- [X] T001 Create backend `realtime` module package structure (`__init__.py`, `domain/__init__.py`, `infrastructure/__init__.py`, `api/__init__.py`) under `backend/app/modules/realtime/` (covers Constitution Principle V)
+- [X] T002 [P] Create frontend `v: 1` WebSocket event union types (active events `connected`, `pong`, `message_created`, `read_state_updated` plus extensible seam events `message_edited`, `message_deleted`, `group_updated`) in `frontend/src/features/realtime/types.ts` (covers FR-004, FR-005, INV-7, R-03)
+- [X] T003 [P] Add `WS_TICKET_USER_RULE` (`30/60s`), `SIDEBAR_SEARCH_USER_RULE` (`30/60s`), and `CONVERSATION_READ_USER_RULE` (`60/10s`) to `backend/app/core/rate_limit.py` (covers FR-032, INV-8, R-12, A-010)
+- [X] T004 [P] Add semantic WCAG 2.2 AA tokens for unread badges, `"Unread messages"` divider, and `"Jump to latest"` button (light and dark modes, `>= 4.5:1` contrast) in `frontend/src/index.css` (covers FR-031, INV-8)
 
 ---
 

@@ -53,6 +53,19 @@
   --separator-surface: #e2ece9;
   --separator-foreground: #1e3b34;
 
+  --unread-badge: #0f6858;
+  --unread-badge-foreground: #ffffff;
+
+  --unread-divider-surface: #d9f0e9;
+  --unread-divider-foreground: #0c473c;
+  --unread-divider-border: #0f6858;
+
+  --jump-latest-surface: #0f6858;
+  --jump-latest-hover: #0b5245;
+  --jump-latest-foreground: #ffffff;
+  --jump-latest-badge: #ffffff;
+  --jump-latest-badge-foreground: #0c473c;
+
   --border: #c5d1cd;
   --input: #63736e;
   --ring: #0f6858;
@@ -114,6 +127,19 @@
   --separator-surface: #1e2c28;
   --separator-foreground: #dce7e3;
 
+  --unread-badge: #2bb599;
+  --unread-badge-foreground: #061814;
+
+  --unread-divider-surface: #143d34;
+  --unread-divider-foreground: #cceee5;
+  --unread-divider-border: #2bb599;
+
+  --jump-latest-surface: #2bb599;
+  --jump-latest-hover: #42c9ad;
+  --jump-latest-foreground: #061814;
+  --jump-latest-badge: #061814;
+  --jump-latest-badge-foreground: #cceee5;
+
   --border: #33433e;
   --input: #7c8f89;
   --ring: #3dc9ac;
@@ -159,6 +185,16 @@
   --color-notice-foreground: var(--notice-foreground);
   --color-separator-surface: var(--separator-surface);
   --color-separator-foreground: var(--separator-foreground);
+  --color-unread-badge: var(--unread-badge);
+  --color-unread-badge-foreground: var(--unread-badge-foreground);
+  --color-unread-divider-surface: var(--unread-divider-surface);
+  --color-unread-divider-foreground: var(--unread-divider-foreground);
+  --color-unread-divider-border: var(--unread-divider-border);
+  --color-jump-latest-surface: var(--jump-latest-surface);
+  --color-jump-latest-hover: var(--jump-latest-hover);
+  --color-jump-latest-foreground: var(--jump-latest-foreground);
+  --color-jump-latest-badge: var(--jump-latest-badge);
+  --color-jump-latest-badge-foreground: var(--jump-latest-badge-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
