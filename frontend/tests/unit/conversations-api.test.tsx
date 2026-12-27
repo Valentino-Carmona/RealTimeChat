@@ -227,6 +227,7 @@ describe("conversations api helpers and hooks", () => {
       { pages: [{ items: [] }], pageParams: [undefined] },
     );
     queryClient.setQueryData<ConversationListResponse>(CONVERSATIONS_QUERY_KEY, { items: [] });
+    queryClient.setQueryData([...CONVERSATIONS_QUERY_KEY, "detail", "c-read"], conv);
 
     const { result: openDm } = renderHook(() => useOpenDm(), { wrapper: makeWrapper(queryClient) });
     await act(async () => {
@@ -257,5 +258,16 @@ describe("conversations api helpers and hooks", () => {
       queryClient.getQueryData<ConversationListResponse>(CONVERSATIONS_QUERY_KEY)?.items[0]
         ?.unread_count,
     ).toBe(0);
+    expect(
+      queryClient.getQueryData<ConversationSummaryResponse>([
+        ...CONVERSATIONS_QUERY_KEY,
+        "detail",
+        "c-read",
+      ]),
+    ).toMatchObject({
+      unread_count: 0,
+      first_unread_seq: null,
+      last_read_seq: 3,
+    });
   });
 });

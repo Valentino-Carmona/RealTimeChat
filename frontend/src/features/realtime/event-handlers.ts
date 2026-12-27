@@ -210,6 +210,9 @@ function applyMessageCreatedToConversationsCache(
     }
     const keySecond = queryKey[1];
     if (keySecond === "detail") {
+      if (queryKey[2] === incoming.id) {
+        queryClient.setQueryData(queryKey, cachedItem);
+      }
       continue;
     }
     const filter = typeof keySecond === "string" ? keySecond : undefined;
@@ -308,6 +311,14 @@ function applyReadStateUpdated(
     }
     const keySecond = queryKey[1];
     if (keySecond === "detail") {
+      if (queryKey[2] === conversation_id) {
+        queryClient.setQueryData(queryKey, {
+          ...(data as unknown as ExtendedConversationItem),
+          unread_count,
+          first_unread_seq,
+          last_read_seq,
+        });
+      }
       continue;
     }
     const isUnreadTab = keySecond === "unread";
