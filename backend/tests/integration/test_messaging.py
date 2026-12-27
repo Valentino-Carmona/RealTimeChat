@@ -481,3 +481,81 @@ async def test_seed_messages_hook_is_unmounted_outside_test_stub_mode() -> None:
             assert resp.status_code == 404
     finally:
         await dev_app.state.db_engine.dispose()
+
+
+async def test_concurrent_message_inserts_serialize_seq_and_commit_order(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    app: Any,
+) -> None:
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.modules.messaging.infrastructure.repository import MessagingRepository
+
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Race",
+        username="alice_race",
+        email="alice_race@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Race",
+        username="bob_race",
+        email="bob_race@example.com",
+    )
+    conv_id = UUID(await _open_dm(client, alice, bob))
+    alice_id = UUID(alice["user"]["id"])
+    session_factory: async_sessionmaker[AsyncSession] = app.state.session_factory
+    now = datetime.now(UTC)
+
+    tx1_ready = asyncio.Event()
+    tx1_release = asyncio.Event()
+    commit_order: list[tuple[str, int]] = []
+
+    async def tx1() -> None:
+        async with session_factory() as s1:
+            repo1 = MessagingRepository(s1)
+            rec1 = await repo1.create_message_and_touch_conversation(
+                conversation_id=conv_id,
+                sender_id=alice_id,
+                sender_display_name="Alice Race",
+                body="first",
+                created_at=now,
+            )
+            tx1_ready.set()
+            await tx1_release.wait()
+            await s1.commit()
+            commit_order.append(("tx1", rec1.seq))
+
+    async def tx2() -> None:
+        await tx1_ready.wait()
+        async with session_factory() as s2:
+            repo2 = MessagingRepository(s2)
+            rec2 = await repo2.create_message_and_touch_conversation(
+                conversation_id=conv_id,
+                sender_id=alice_id,
+                sender_display_name="Alice Race",
+                body="second",
+                created_at=now,
+            )
+            await s2.commit()
+            commit_order.append(("tx2", rec2.seq))
+
+    t1 = asyncio.create_task(tx1())
+    t2 = asyncio.create_task(tx2())
+    await tx1_ready.wait()
+    await asyncio.sleep(0.05)
+    # Tx2 must still be waiting on the conversation row lock while Tx1 is open.
+    assert not t2.done()
+    tx1_release.set()
+    await asyncio.gather(t1, t2)
+
+    assert len(commit_order) == 2
+    assert commit_order[0][0] == "tx1"
+    assert commit_order[1][0] == "tx2"
+    assert commit_order[0][1] < commit_order[1][1]
