@@ -1,9 +1,13 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { EyeOff, Trash2 } from "lucide-react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConversationActionMenu } from "@/features/conversations/components/ConversationActionMenu";
 
 describe("ConversationActionMenu", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   it("exposes WAI-ARIA menu attributes and WCAG 44x44px target classes", () => {
     render(
       <ConversationActionMenu
@@ -22,24 +26,24 @@ describe("ConversationActionMenu", () => {
     );
 
     const trigger = screen.getByRole("button", { name: "Conversation options" });
-    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(trigger.className).toContain("min-h-11");
     expect(trigger.className).toContain("min-w-11");
 
     fireEvent.click(trigger);
 
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     const menuId = trigger.getAttribute("aria-controls");
     expect(menuId).toBeTruthy();
 
     const menu = screen.getByRole("menu");
-    expect(menu).toHaveAttribute("id", menuId);
+    expect(menu.getAttribute("id")).toBe(menuId);
 
     const items = screen.getAllByRole("menuitem");
     expect(items).toHaveLength(2);
-    expect(items[0]).toHaveTextContent("Hide chat");
-    expect(items[1]).toHaveTextContent("Clear chat");
+    expect(items[0]?.textContent).toContain("Hide chat");
+    expect(items[1]?.textContent).toContain("Clear chat");
     expect(items[0]?.className).toContain("min-h-11");
     expect(items[1]?.className).toContain("min-h-11");
   });
@@ -61,22 +65,22 @@ describe("ConversationActionMenu", () => {
 
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
     const items = screen.getAllByRole("menuitem");
-    expect(items[0]).toHaveFocus();
+    expect(document.activeElement).toBe(items[0]);
 
     fireEvent.keyDown(items[0]!, { key: "ArrowDown" });
-    expect(items[1]).toHaveFocus();
+    expect(document.activeElement).toBe(items[1]);
 
     fireEvent.keyDown(items[1]!, { key: "End" });
-    expect(items[2]).toHaveFocus();
+    expect(document.activeElement).toBe(items[2]);
 
     fireEvent.keyDown(items[2]!, { key: "ArrowDown" });
-    expect(items[0]).toHaveFocus();
+    expect(document.activeElement).toBe(items[0]);
 
     fireEvent.keyDown(items[0]!, { key: "ArrowUp" });
-    expect(items[2]).toHaveFocus();
+    expect(document.activeElement).toBe(items[2]);
 
     fireEvent.keyDown(items[2]!, { key: "Home" });
-    expect(items[0]).toHaveFocus();
+    expect(document.activeElement).toBe(items[0]);
   });
 
   it("dismisses on outside click without invoking any menu item", () => {
@@ -93,11 +97,11 @@ describe("ConversationActionMenu", () => {
 
     const trigger = screen.getByRole("button", { name: "Conversation actions for Alice" });
     fireEvent.click(trigger);
-    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(screen.getByRole("menu")).not.toBeNull();
 
     fireEvent.pointerDown(screen.getByTestId("outside"));
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(onHide).not.toHaveBeenCalled();
   });
 
@@ -124,13 +128,16 @@ describe("ConversationActionMenu", () => {
       bubbles: true,
       cancelable: true,
     });
-    const dispatched = menu.dispatchEvent(escapeEvent);
+    let dispatched = true;
+    act(() => {
+      dispatched = menu.dispatchEvent(escapeEvent);
+    });
 
     expect(dispatched).toBe(false);
     expect(escapeEvent.defaultPrevented).toBe(true);
     expect(parentKeyDown).not.toHaveBeenCalled();
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("invokes onSelect, closes menu, and notifies onOpenChange", () => {
@@ -153,7 +160,7 @@ describe("ConversationActionMenu", () => {
 
     fireEvent.click(screen.getByRole("menuitem", { name: "Clear chat" }));
     expect(onClear).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu")).toBeNull();
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 
@@ -169,9 +176,9 @@ describe("ConversationActionMenu", () => {
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: "Conversation options" });
+    const trigger = screen.getByRole("button", { name: "Conversation options" }) as HTMLButtonElement;
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    expect(screen.getByRole("menuitem", { name: "Clear chat" })).toHaveFocus();
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Clear chat" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Hide chat" }));
     expect(onSelect).not.toHaveBeenCalled();
 
@@ -182,8 +189,8 @@ describe("ConversationActionMenu", () => {
         items={[{ id: "hide", label: "Hide chat", onSelect }]}
       />,
     );
-    expect(trigger).toBeDisabled();
+    expect(trigger.disabled).toBe(true);
     fireEvent.click(trigger);
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
