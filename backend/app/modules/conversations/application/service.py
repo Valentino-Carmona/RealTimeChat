@@ -8,7 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.rate_limit import DM_OPEN_USER_RULE, RateLimiter
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
+from app.modules.conversations.application.cursor import decode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    ConversationPage,
     ConversationSummary,
     OpenDmResult,
     canonical_dm_pair,
@@ -16,7 +18,7 @@ from app.modules.conversations.domain.entities import (
 )
 from app.modules.conversations.domain.errors import ConversationUnavailableError
 from app.modules.conversations.infrastructure.repository import (
-    MAX_VISIBLE_DMS_LIMIT,
+    DEFAULT_SIDEBAR_PAGE_SIZE,
     ConversationsRepository,
 )
 
@@ -41,9 +43,15 @@ class ConversationsService:
         self,
         *,
         current_user_id: UUID,
-        limit: int = MAX_VISIBLE_DMS_LIMIT,
-    ) -> list[ConversationSummary]:
-        return await self._repo.list_visible_dms(user_id=current_user_id, limit=limit)
+        limit: int = DEFAULT_SIDEBAR_PAGE_SIZE,
+        cursor: str | None = None,
+    ) -> ConversationPage:
+        decoded_cursor = decode_sidebar_cursor(cursor) if cursor is not None else None
+        return await self._repo.list_visible_dms(
+            user_id=current_user_id,
+            limit=limit,
+            cursor=decoded_cursor,
+        )
 
     async def open_or_create_dm(
         self,

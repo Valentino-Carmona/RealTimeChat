@@ -3,13 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.accounts.domain.entities import DirectoryUserEntry
-from app.modules.accounts.infrastructure.models import UserModel
+from app.modules.conversations.application.cursor import encode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    ConversationPage,
     ConversationSummary,
     format_message_preview,
 )
@@ -18,6 +19,7 @@ from app.modules.conversations.infrastructure.models import (
     ConversationModel,
 )
 
+DEFAULT_SIDEBAR_PAGE_SIZE = 50
 MAX_VISIBLE_DMS_LIMIT = 100
 
 
@@ -95,49 +97,84 @@ class ConversationsRepository:
         self,
         *,
         user_id: UUID,
-        limit: int = MAX_VISIBLE_DMS_LIMIT,
-    ) -> list[ConversationSummary]:
+        limit: int = DEFAULT_SIDEBAR_PAGE_SIZE,
+        cursor: tuple[datetime, UUID] | None = None,
+    ) -> ConversationPage:
         effective_limit = min(max(1, limit), MAX_VISIBLE_DMS_LIMIT)
-        partner_id_expr = case(
-            (ConversationModel.dm_user_low_id == user_id, ConversationModel.dm_user_high_id),
-            else_=ConversationModel.dm_user_low_id,
+        params: dict[str, object] = {
+            "user_id": user_id,
+            "fetch_limit": effective_limit + 1,
+        }
+        cursor_clause = ""
+        if cursor is not None:
+            cursor_ts, cursor_id = cursor
+            params["cursor_ts"] = cursor_ts
+            params["cursor_id"] = cursor_id
+            cursor_clause = """
+              AND (
+                  COALESCE(c.last_message_at, c.created_at) < :cursor_ts
+                  OR (
+                      COALESCE(c.last_message_at, c.created_at) = :cursor_ts
+                      AND c.id > :cursor_id
+                  )
+              )
+            """
+        stmt = text(
+            f"""
+            SELECT
+                c.id AS conversation_id,
+                c.type AS conversation_type,
+                c.created_at AS created_at,
+                c.last_message_at AS last_message_at,
+                COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
+                cm.last_read_seq AS last_read_seq,
+                u.id AS partner_id,
+                u.display_name AS partner_display_name,
+                u.username AS partner_username,
+                latest.body AS last_message_body,
+                latest.sender_id AS last_message_sender_id,
+                COALESCE(unread.unread_count, 0) AS unread_count,
+                unread.first_unread_seq AS first_unread_seq
+            FROM conversations c
+            JOIN conversation_members cm
+              ON cm.conversation_id = c.id
+             AND cm.user_id = :user_id
+            JOIN users u
+              ON u.id = CASE
+                  WHEN c.dm_user_low_id = :user_id THEN c.dm_user_high_id
+                  ELSE c.dm_user_low_id
+              END
+            LEFT JOIN LATERAL (
+                SELECT m.body, m.sender_id
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                ORDER BY m.created_at DESC, m.seq DESC
+                LIMIT 1
+            ) latest ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT
+                    COUNT(*)::bigint AS unread_count,
+                    MIN(m.seq) AS first_unread_seq
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                  AND m.sender_id <> :user_id
+                  AND m.seq > COALESCE(cm.last_read_seq, 0)
+            ) unread ON TRUE
+            WHERE c.type = 'dm'
+              AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
+              {cursor_clause}
+            ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id ASC
+            LIMIT :fetch_limit
+            """
         )
-        stmt = (
-            select(
-                ConversationModel.id,
-                ConversationModel.created_at,
-                ConversationModel.last_message_at,
-                UserModel.id.label("partner_id"),
-                UserModel.display_name.label("partner_display_name"),
-                UserModel.username.label("partner_username"),
-            )
-            .join(
-                ConversationMemberModel,
-                and_(
-                    ConversationMemberModel.conversation_id == ConversationModel.id,
-                    ConversationMemberModel.user_id == user_id,
-                ),
-            )
-            .join(UserModel, UserModel.id == partner_id_expr)
-            .where(
-                ConversationModel.type == "dm",
-                or_(
-                    ConversationMemberModel.opened_at.is_not(None),
-                    ConversationModel.last_message_at.is_not(None),
-                ),
-            )
-            .order_by(
-                func.lower(UserModel.display_name).asc(),
-                UserModel.username_normalized.asc(),
-                ConversationModel.id.asc(),
-            )
-            .limit(effective_limit)
-        )
-        rows = (await self._session.execute(stmt)).all()
-        return [
+        rows = (await self._session.execute(stmt, params)).all()
+        has_more = len(rows) > effective_limit
+        page_rows = rows[:effective_limit]
+        items = [
             ConversationSummary(
-                id=row.id,
+                id=row.conversation_id,
                 type="dm",
+                title=row.partner_display_name,
                 partner=DirectoryUserEntry(
                     id=row.partner_id,
                     display_name=row.partner_display_name,
@@ -145,9 +182,21 @@ class ConversationsRepository:
                 ),
                 created_at=row.created_at,
                 last_message_at=row.last_message_at,
+                effective_activity_at=row.effective_activity_at,
+                last_message_preview=format_message_preview(row.last_message_body),
+                last_message_sender_id=row.last_message_sender_id,
+                unread_count=int(row.unread_count),
+                first_unread_seq=row.first_unread_seq,
+                last_read_seq=row.last_read_seq,
             )
-            for row in rows
+            for row in page_rows
         ]
+        next_cursor = (
+            encode_sidebar_cursor(items[-1].resolved_effective_activity_at, items[-1].id)
+            if has_more and items
+            else None
+        )
+        return ConversationPage(items=items, has_more=has_more, next_cursor=next_cursor)
 
     async def get_conversation_for_member(
         self,
@@ -155,38 +204,62 @@ class ConversationsRepository:
         conversation_id: UUID,
         user_id: UUID,
     ) -> ConversationSummary | None:
-        partner_id_expr = case(
-            (ConversationModel.dm_user_low_id == user_id, ConversationModel.dm_user_high_id),
-            else_=ConversationModel.dm_user_low_id,
+        stmt = text(
+            """
+            SELECT
+                c.id AS conversation_id,
+                c.type AS conversation_type,
+                c.created_at AS created_at,
+                c.last_message_at AS last_message_at,
+                COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
+                cm.last_read_seq AS last_read_seq,
+                u.id AS partner_id,
+                u.display_name AS partner_display_name,
+                u.username AS partner_username,
+                latest.body AS last_message_body,
+                latest.sender_id AS last_message_sender_id,
+                COALESCE(unread.unread_count, 0) AS unread_count,
+                unread.first_unread_seq AS first_unread_seq
+            FROM conversations c
+            JOIN conversation_members cm
+              ON cm.conversation_id = c.id
+             AND cm.user_id = :user_id
+            JOIN users u
+              ON u.id = CASE
+                  WHEN c.dm_user_low_id = :user_id THEN c.dm_user_high_id
+                  ELSE c.dm_user_low_id
+              END
+            LEFT JOIN LATERAL (
+                SELECT m.body, m.sender_id
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                ORDER BY m.created_at DESC, m.seq DESC
+                LIMIT 1
+            ) latest ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT
+                    COUNT(*)::bigint AS unread_count,
+                    MIN(m.seq) AS first_unread_seq
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                  AND m.sender_id <> :user_id
+                  AND m.seq > COALESCE(cm.last_read_seq, 0)
+            ) unread ON TRUE
+            WHERE c.id = :conversation_id
+              AND c.type = 'dm'
+            """
         )
-        stmt = (
-            select(
-                ConversationModel.id,
-                ConversationModel.created_at,
-                ConversationModel.last_message_at,
-                UserModel.id.label("partner_id"),
-                UserModel.display_name.label("partner_display_name"),
-                UserModel.username.label("partner_username"),
+        row = (
+            await self._session.execute(
+                stmt, {"conversation_id": conversation_id, "user_id": user_id}
             )
-            .join(
-                ConversationMemberModel,
-                and_(
-                    ConversationMemberModel.conversation_id == ConversationModel.id,
-                    ConversationMemberModel.user_id == user_id,
-                ),
-            )
-            .join(UserModel, UserModel.id == partner_id_expr)
-            .where(
-                ConversationModel.id == conversation_id,
-                ConversationModel.type == "dm",
-            )
-        )
-        row = (await self._session.execute(stmt)).one_or_none()
+        ).one_or_none()
         if row is None:
             return None
         return ConversationSummary(
-            id=row.id,
+            id=row.conversation_id,
             type="dm",
+            title=row.partner_display_name,
             partner=DirectoryUserEntry(
                 id=row.partner_id,
                 display_name=row.partner_display_name,
@@ -194,6 +267,12 @@ class ConversationsRepository:
             ),
             created_at=row.created_at,
             last_message_at=row.last_message_at,
+            effective_activity_at=row.effective_activity_at,
+            last_message_preview=format_message_preview(row.last_message_body),
+            last_message_sender_id=row.last_message_sender_id,
+            unread_count=int(row.unread_count),
+            first_unread_seq=row.first_unread_seq,
+            last_read_seq=row.last_read_seq,
         )
 
     async def is_member(self, *, conversation_id: UUID, user_id: UUID) -> bool:

@@ -19,7 +19,10 @@ from app.modules.conversations.api.schemas import (
     OpenDmResponse,
 )
 from app.modules.conversations.application.service import ConversationsService
-from app.modules.conversations.infrastructure.repository import MAX_VISIBLE_DMS_LIMIT
+from app.modules.conversations.infrastructure.repository import (
+    DEFAULT_SIDEBAR_PAGE_SIZE,
+    MAX_VISIBLE_DMS_LIMIT,
+)
 
 conversations_router = APIRouter(prefix="/api/v1/conversations", tags=["conversations"])
 
@@ -32,12 +35,19 @@ conversations_router = APIRouter(prefix="/api/v1/conversations", tags=["conversa
 async def list_conversations(
     current_user: Annotated[UserAccount, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
-    limit: Annotated[int, Query(ge=1, le=MAX_VISIBLE_DMS_LIMIT)] = MAX_VISIBLE_DMS_LIMIT,
+    limit: Annotated[int, Query(ge=1, le=MAX_VISIBLE_DMS_LIMIT)] = DEFAULT_SIDEBAR_PAGE_SIZE,
+    cursor: Annotated[str | None, Query()] = None,
 ) -> ConversationListResponse:
     service = ConversationsService(session=session)
-    items = await service.list_visible_dms(current_user_id=current_user.id, limit=limit)
+    page = await service.list_visible_dms(
+        current_user_id=current_user.id,
+        limit=limit,
+        cursor=cursor,
+    )
     return ConversationListResponse(
-        items=[ConversationSummaryResponse.from_entity(item) for item in items]
+        items=[ConversationSummaryResponse.from_entity(item) for item in page.items],
+        has_more=page.has_more,
+        next_cursor=page.next_cursor,
     )
 
 

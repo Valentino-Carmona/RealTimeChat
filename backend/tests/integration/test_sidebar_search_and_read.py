@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import InMemoryRateLimiter
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 
 pytestmark = pytest.mark.asyncio
@@ -119,6 +120,7 @@ async def test_list_conversations_keyset_pagination_and_malformed_cursor(
     client: httpx.AsyncClient,
     fake_email_sender: FakeEmailSender,
     db_session: AsyncSession,
+    rate_limiter: InMemoryRateLimiter,
 ) -> None:
     viewer = await _register_user(
         client,
@@ -129,11 +131,10 @@ async def test_list_conversations_keyset_pagination_and_malformed_cursor(
     )
     viewer_headers = _auth_headers(viewer)
 
-    # Bypass open-DM rate limit by creating 52 partners and inserting DMs directly via SQL?
-    # Better: use app.state.rate_limiter reset or create 5 DMs for limit=2 + verify default=50.
     conv_ids: list[str] = []
     base = datetime(2026, 12, 26, 10, 0, 0, tzinfo=UTC)
     for i in range(5):
+        rate_limiter.reset_all()
         p = await _register_user(
             client,
             fake_email_sender,
@@ -245,7 +246,7 @@ async def test_list_and_get_conversation_include_preview_unread_and_empty_dm_con
         headers=alice_headers,
     )
     assert m1.status_code == 201
-    m1_seq = m1.json()["message"]["seq"]
+    m1_seq = m1.json()["seq"]
 
     # Bob sends a multi-line message exceeding 200 code points.
     long_line = "line1\r\nline2\n" + ("x" * 210)
@@ -255,7 +256,7 @@ async def test_list_and_get_conversation_include_preview_unread_and_empty_dm_con
         headers=bob_headers,
     )
     assert m2.status_code == 201
-    m2_seq = m2.json()["message"]["seq"]
+    m2_seq = m2.json()["seq"]
 
     # Alice's sidebar: dm_id on top (unread=1 from Bob, preview collapsed & truncated to 200 + ellipsis),
     # empty_id below (preview=None, unread=0, sender=None).
