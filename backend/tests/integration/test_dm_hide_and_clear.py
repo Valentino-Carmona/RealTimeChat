@@ -1,0 +1,505 @@
+from __future__ import annotations
+
+from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from app.core.config import Settings
+from app.core.rate_limit import CONVERSATION_CLEAR_USER_RULE, InMemoryRateLimiter
+from app.main import create_app
+from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
+from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
+
+ALLOWED_ORIGIN = "http://localhost:5173"
+TRUNCATE_SQL = (
+    "TRUNCATE TABLE messages, conversation_members, conversations, "
+    "password_reset_tokens, device_sessions, users "
+    "RESTART IDENTITY CASCADE"
+)
+
+
+async def _register_user(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    *,
+    display_name: str,
+    username: str,
+    email: str,
+    password: str = "ValidPass123!",
+) -> dict[str, Any]:
+    fake_email_sender.clear()
+    resp = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": display_name,
+            "username": username,
+            "email": email,
+            "password": password,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()  # type: ignore[no-any-return]
+
+
+def _auth_headers(auth_payload: dict[str, Any]) -> dict[str, str]:
+    return {"Authorization": f"Bearer {auth_payload['access_token']}"}
+
+
+def _user_id(auth_payload: dict[str, Any]) -> str:
+    return str(auth_payload["user"]["id"])
+
+
+async def _open_dm(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    recipient_id: str,
+) -> dict[str, Any]:
+    resp = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": recipient_id},
+        headers=headers,
+    )
+    assert resp.status_code in (200, 201), resp.text
+    return resp.json()["conversation"]  # type: ignore[no-any-return]
+
+
+async def _send_message(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    conversation_id: str,
+    body: str,
+) -> dict[str, Any]:
+    resp = await client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"body": body},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()  # type: ignore[no-any-return]
+
+
+async def _truncate_db(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(text(TRUNCATE_SQL))
+
+
+def _call_portal(tc: TestClient, func: Any, *args: Any) -> Any:
+    assert tc.portal is not None
+    return tc.portal.call(func, *args)
+
+
+def _issue_ticket(tc: TestClient, access_token: str) -> str:
+    resp = tc.post("/api/v1/auth/ws-ticket", headers={"Authorization": f"Bearer {access_token}"})
+    assert resp.status_code == 200, resp.text
+    return str(resp.json()["ticket"])
+
+
+def _sync_register(
+    tc: TestClient,
+    *,
+    display_name: str,
+    username: str,
+    email: str,
+    password: str = "ValidPass123!",
+) -> dict[str, Any]:
+    resp = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": display_name,
+            "username": username,
+            "email": email,
+            "password": password,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()  # type: ignore[no-any-return]
+
+
+@pytest.fixture
+def ws_env(
+    test_settings: Settings,
+) -> Generator[tuple[FastAPI, TestClient, InMemoryRateLimiter]]:
+    email_sender = FakeEmailSender()
+    limiter = InMemoryRateLimiter()
+    ticket_store = InMemoryWsTicketStore()
+    application = create_app(
+        test_settings,
+        email_sender=email_sender,
+        rate_limiter=limiter,
+        ws_ticket_store=ticket_store,
+    )
+    with TestClient(application) as tc:
+        _call_portal(tc, _truncate_db, application.state.db_engine)
+        try:
+            yield application, tc, limiter
+        finally:
+            _call_portal(tc, _truncate_db, application.state.db_engine)
+            email_sender.clear()
+            limiter.reset_all()
+
+
+@pytest.mark.asyncio
+async def test_clear_dm_isolates_partner_resets_unread_and_preserves_sidebar_position(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_clear_1",
+        email="alice_clear_1@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_clear_1",
+        email="bob_clear_1@example.com",
+    )
+    carol = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Carol",
+        username="carol_clear_1",
+        email="carol_clear_1@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    carol_h = _auth_headers(carol)
+
+    dm_ab = await _open_dm(client, alice_h, _user_id(bob))
+    dm_ac = await _open_dm(client, alice_h, _user_id(carol))
+    conv_ab_id = str(dm_ab["id"])
+    conv_ac_id = str(dm_ac["id"])
+
+    # Bob sends 3 unread messages to Alice; Alice sends 1 to Carol afterwards so AC is newer.
+    for i in range(1, 4):
+        await _send_message(client, bob_h, conv_ab_id, f"Bob msg {i}")
+    await _send_message(client, carol_h, conv_ac_id, "Carol latest")
+
+    # Capture Alice's sidebar order & activity timestamp for AB before Clear.
+    before_list = await client.get("/api/v1/conversations", headers=alice_h)
+    assert before_list.status_code == 200
+    before_items = before_list.json()["items"]
+    assert [item["id"] for item in before_items] == [conv_ac_id, conv_ab_id]
+    ab_before = before_items[1]
+    assert ab_before["unread_count"] == 3
+    assert ab_before["last_message_preview"] == "Bob msg 3"
+    assert ab_before["is_hidden"] is False
+
+    # Alice clears DM(A, B).
+    clear_resp = await client.post(f"/api/v1/conversations/{conv_ab_id}/clear", headers=alice_h)
+    assert clear_resp.status_code == 200, clear_resp.text
+    clear_data = clear_resp.json()
+    assert clear_data["conversation_id"] == conv_ab_id
+    assert clear_data["cleared_before_seq"] == 3
+    assert clear_data["last_read_seq"] == 3
+    assert clear_data["unread_count"] == 0
+    assert clear_data["cleared_at"].endswith("Z")
+
+    # Alice's sidebar keeps AB at its existing position and timestamp with blank preview & 0 unread.
+    after_list = await client.get("/api/v1/conversations", headers=alice_h)
+    assert after_list.status_code == 200
+    after_items = after_list.json()["items"]
+    assert [item["id"] for item in after_items] == [conv_ac_id, conv_ab_id]
+    ab_after = after_items[1]
+    assert ab_after["last_message_preview"] is None
+    assert ab_after["last_message_sender_id"] is None
+    assert ab_after["unread_count"] == 0
+    assert ab_after["first_unread_seq"] is None
+    assert ab_after["last_read_seq"] == 3
+    assert ab_after["effective_activity_at"] == ab_before["effective_activity_at"]
+    assert ab_after["last_message_at"] == ab_before["last_message_at"]
+    assert ab_after["is_hidden"] is False
+
+    # Unread filter excludes cleared AB for Alice.
+    unread_list = await client.get("/api/v1/conversations?filter=unread", headers=alice_h)
+    assert unread_list.status_code == 200
+    assert [item["id"] for item in unread_list.json()["items"]] == [conv_ac_id]
+
+    # Combined search shows blank preview & 0 unread for cleared AB on Alice's side.
+    search_resp = await client.get("/api/v1/search?q=Bob", headers=alice_h)
+    assert search_resp.status_code == 200
+    search_convs = search_resp.json()["conversations"]
+    assert len(search_convs) == 1
+    assert search_convs[0]["id"] == conv_ab_id
+    assert search_convs[0]["last_message_preview"] is None
+    assert search_convs[0]["unread_count"] == 0
+
+    # Alice's read endpoint stays at 0 unread & None first_unread_seq.
+    read_resp = await client.post(
+        f"/api/v1/conversations/{conv_ab_id}/read",
+        json={},
+        headers=alice_h,
+    )
+    assert read_resp.status_code == 200
+    assert read_resp.json()["unread_count"] == 0
+    assert read_resp.json()["first_unread_seq"] is None
+
+    # Bob's conversation view, sidebar preview, and messages are 100% untouched.
+    bob_detail = await client.get(f"/api/v1/conversations/{conv_ab_id}", headers=bob_h)
+    assert bob_detail.status_code == 200
+    assert bob_detail.json()["last_message_preview"] == "Bob msg 3"
+    assert bob_detail.json()["is_hidden"] is False
+
+    bob_msgs = await client.get(f"/api/v1/conversations/{conv_ab_id}/messages", headers=bob_h)
+    assert bob_msgs.status_code == 200
+    assert [m["body"] for m in bob_msgs.json()["items"]] == ["Bob msg 1", "Bob msg 2", "Bob msg 3"]
+
+    # Clearing again is idempotent and monotonic.
+    row_before = (
+        await db_session.execute(
+            text(
+                "SELECT cleared_at, cleared_before_seq FROM conversation_members "
+                "WHERE conversation_id = :cid AND user_id = :uid"
+            ),
+            {"cid": UUID(conv_ab_id), "uid": UUID(_user_id(alice))},
+        )
+    ).one()
+    clear_again = await client.post(f"/api/v1/conversations/{conv_ab_id}/clear", headers=alice_h)
+    assert clear_again.status_code == 200
+    row_after = (
+        await db_session.execute(
+            text(
+                "SELECT cleared_at, cleared_before_seq FROM conversation_members "
+                "WHERE conversation_id = :cid AND user_id = :uid"
+            ),
+            {"cid": UUID(conv_ab_id), "uid": UUID(_user_id(alice))},
+        )
+    ).one()
+    assert row_after.cleared_at >= row_before.cleared_at
+    assert row_after.cleared_before_seq >= row_before.cleared_before_seq
+
+
+@pytest.mark.asyncio
+async def test_clear_empty_dm_is_idempotent_and_uses_zero_seq(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_empty_clr",
+        email="alice_empty_clr@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_empty_clr",
+        email="bob_empty_clr@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    dm = await _open_dm(client, alice_h, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    resp1 = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+    assert resp1.status_code == 200, resp1.text
+    d1 = resp1.json()
+    assert d1["cleared_before_seq"] == 0
+    assert d1["last_read_seq"] is None
+    assert d1["unread_count"] == 0
+
+    resp2 = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+    assert resp2.status_code == 200, resp2.text
+    d2 = resp2.json()
+    assert d2["cleared_before_seq"] == 0
+    assert d2["unread_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_clear_dm_auth_not_found_and_rate_limit(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_clr_auth",
+        email="alice_clr_auth@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_clr_auth",
+        email="bob_clr_auth@example.com",
+    )
+    charlie = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Charlie",
+        username="charlie_clr_auth",
+        email="charlie_clr_auth@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    charlie_h = _auth_headers(charlie)
+    dm = await _open_dm(client, alice_h, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    # Unauthenticated -> 401
+    unauth = await client.post(f"/api/v1/conversations/{conv_id}/clear")
+    assert unauth.status_code == 401
+
+    # Non-participant, missing UUID, and malformed UUID -> identical 404 conversation_unavailable
+    for bad_id, hdrs in [
+        (conv_id, charlie_h),
+        (str(uuid4()), alice_h),
+        ("not-a-uuid", alice_h),
+    ]:
+        r = await client.post(f"/api/v1/conversations/{bad_id}/clear", headers=hdrs)
+        assert r.status_code == 404, r.text
+        assert r.json()["error"]["code"] == "conversation_unavailable"
+
+    # Rate limit: 10 / 60s per user
+    for _ in range(CONVERSATION_CLEAR_USER_RULE.max_attempts):
+        ok = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+        assert ok.status_code == 200, ok.text
+    throttled = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+    assert throttled.status_code == 429, throttled.text
+    assert throttled.json()["error"]["code"] == "rate_limited"
+    assert int(throttled.headers.get("retry-after", "0")) >= 1
+
+    # Revoked session -> 401
+    logout_resp = await client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": bob["refresh_token"]},
+        headers=_auth_headers(bob),
+    )
+    assert logout_resp.status_code in (200, 204)
+    revoked = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=_auth_headers(bob))
+    assert revoked.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_clear_dm_deterministic_tie_breaking_same_timestamp(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_clr_tie",
+        email="alice_clr_tie@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_clr_tie",
+        email="bob_clr_tie@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    dm = await _open_dm(client, alice_h, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    m1 = await _send_message(client, bob_h, conv_id, "Before cutoff")
+    m2 = await _send_message(client, bob_h, conv_id, "After cutoff same ts")
+    same_ts = datetime.now(UTC) + timedelta(seconds=2)
+
+    await db_session.execute(
+        text("UPDATE messages SET created_at = :ts WHERE id IN (:id1, :id2)"),
+        {"ts": same_ts, "id1": UUID(m1["id"]), "id2": UUID(m2["id"])},
+    )
+    await db_session.execute(
+        text(
+            "UPDATE conversation_members "
+            "SET cleared_at = :ts, cleared_before_seq = :seq "
+            "WHERE conversation_id = :cid AND user_id = :uid"
+        ),
+        {
+            "ts": same_ts,
+            "seq": int(m1["seq"]),
+            "cid": UUID(conv_id),
+            "uid": UUID(_user_id(alice)),
+        },
+    )
+    await db_session.commit()
+
+    detail = await client.get(f"/api/v1/conversations/{conv_id}", headers=alice_h)
+    assert detail.status_code == 200
+    assert detail.json()["last_message_preview"] == "After cutoff same ts"
+    assert detail.json()["unread_count"] == 1
+    assert detail.json()["first_unread_seq"] == m2["seq"]
+
+
+def test_clear_dm_broadcasts_dm_cleared_only_to_acting_user(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = ws_env
+    alice = _sync_register(
+        tc,
+        display_name="Alice",
+        username="alice_ws_clr",
+        email="alice_ws_clr@example.com",
+    )
+    bob = _sync_register(
+        tc,
+        display_name="Bob",
+        username="bob_ws_clr",
+        email="bob_ws_clr@example.com",
+    )
+    alice_h = {"Authorization": f"Bearer {alice['access_token']}"}
+    bob_h = {"Authorization": f"Bearer {bob['access_token']}"}
+
+    dm_resp = tc.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": bob["user"]["id"]},
+        headers=alice_h,
+    )
+    assert dm_resp.status_code == 201
+    conv_id = str(dm_resp.json()["conversation"]["id"])
+
+    msg_resp = tc.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Hello Alice"},
+        headers=bob_h,
+    )
+    assert msg_resp.status_code == 201
+
+    alice_ticket = _issue_ticket(tc, alice["access_token"])
+    bob_ticket = _issue_ticket(tc, bob["access_token"])
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_ticket}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as alice_ws,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_ticket}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as bob_ws,
+    ):
+        assert alice_ws.receive_json()["type"] == "connected"
+        assert bob_ws.receive_json()["type"] == "connected"
+
+        clear_resp = tc.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+        assert clear_resp.status_code == 200, clear_resp.text
+
+        alice_evt = alice_ws.receive_json()
+        assert alice_evt["v"] == 1
+        assert alice_evt["type"] == "dm_cleared"
+        assert alice_evt["payload"]["conversation_id"] == conv_id
+        assert alice_evt["payload"]["cleared_before_seq"] == 1
+        assert alice_evt["payload"]["last_read_seq"] == 1
+        assert alice_evt["payload"]["unread_count"] == 0
+
+        # Send ping on Bob's socket; pong arrives first confirming no dm_cleared leaked to Bob.
+        bob_ws.send_json({"v": 1, "type": "ping"})
+        bob_evt = bob_ws.receive_json()
+        assert bob_evt["type"] == "pong"
