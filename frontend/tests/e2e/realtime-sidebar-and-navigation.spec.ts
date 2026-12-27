@@ -866,18 +866,19 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
 
     // Opening at bottom keeps badge at 60 with no divider yet.
     await row.click();
-    await expect(page.getByText("Deep unread 60")).toBeVisible();
+    const log = page.getByRole("log", { name: "Messages" });
+    await expect(log.getByText("Deep unread 60")).toBeVisible();
     await expect(page.getByRole("separator", { name: "Unread messages" })).toHaveCount(0);
     await expect(row.locator('[aria-label="60 unread messages"]')).toBeVisible();
 
     // Msg #61 arrives while at bottom -> badge becomes 61 (not cleared yet).
     await sendMessageViaApi(request, alice.access_token, dm.conversation.id, "Deep unread 61");
-    await expect(page.getByText("Deep unread 61")).toBeVisible();
+    await expect(log.getByText("Deep unread 61")).toBeVisible();
     await expect(row.locator('[aria-label="61 unread messages"]')).toBeVisible();
 
     // Load older page containing msg #1 -> Unread messages divider appears above msg #1.
     await page.getByRole("button", { name: "Load older messages" }).click();
-    await expect(page.getByText("Deep unread 1", { exact: true })).toBeVisible();
+    await expect(log.getByText("Deep unread 1", { exact: true })).toBeVisible();
     await expect(page.getByRole("separator", { name: "Unread messages" })).toBeVisible();
 
     // Send msg #62 while scrolled up so it stays honestly unread after viewing #1..#61.
