@@ -1,4 +1,4 @@
-import { ArrowLeft, Trash2, X } from "lucide-react";
+import { ArrowLeft, EyeOff, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
@@ -8,6 +8,7 @@ import {
   toConversationSummary,
   useClearConversation,
   useConversationDetail,
+  useHideConversation,
   useMarkConversationRead,
   useOpenDm,
 } from "@/features/conversations/api";
@@ -99,6 +100,7 @@ export function AppShell({
   const user = useAuthStore((state) => state.user);
   const logout = useLogout();
   const openDm = useOpenDm();
+  const hideConversation = useHideConversation();
   const clearConversation = useClearConversation();
   const markConversationRead = useMarkConversationRead();
   const viewportMode = useViewportMode();
@@ -115,9 +117,13 @@ export function AppShell({
   const [clearDialogConversation, setClearDialogConversation] =
     useState<ConversationSummary | null>(null);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
+  const [isSidebarMenuOpen, setIsSidebarMenuOpen] = useState(false);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const isOverlayOpen = clearDialogConversation !== null || isActionMenuOpen;
+  const directLinkUnhiddenRef = useRef<string | null>(null);
+  const pendingFocusListRef = useRef(false);
+  const isOverlayOpen =
+    clearDialogConversation !== null || isActionMenuOpen || isSidebarMenuOpen;
   const isControlledFilter = onFilterChange !== undefined;
   const effectiveFilter = isControlledFilter ? (activeFilter ?? "all") : internalFilter;
   const handleFilterChange = onFilterChange ?? setInternalFilter;
@@ -299,8 +305,73 @@ export function AppShell({
     }
   }, [activeConversationId, viewportMode]);
 
+  const closeActiveConversationCleanly = useCallback(
+    (hiddenConversationId: string) => {
+      if (directLinkUnhiddenRef.current === hiddenConversationId) {
+        directLinkUnhiddenRef.current = null;
+      }
+      if (
+        activeConversationId !== hiddenConversationId &&
+        conversationId !== hiddenConversationId
+      ) {
+        return;
+      }
+      setClearDialogConversation((current) =>
+        current?.id === hiddenConversationId ? null : current,
+      );
+      setShowUnavailableNotice(false);
+      pendingRestoreConversationIdRef.current = null;
+      if (viewportMode === "mobile") {
+        pendingFocusListRef.current = true;
+      }
+      navigate("/", { replace: true, state: null });
+    },
+    [activeConversationId, conversationId, navigate, viewportMode],
+  );
+
   useEffect(() => {
-    if (viewportMode !== "mobile" || activeConversationId !== null) {
+    useRealtimeControlStore.getState().registerHiddenHandler(closeActiveConversationCleanly);
+    return () => {
+      useRealtimeControlStore.getState().registerHiddenHandler(null);
+    };
+  }, [closeActiveConversationCleanly]);
+
+  useEffect(() => {
+    if (
+      directLinkUnhiddenRef.current !== null &&
+      conversationId !== directLinkUnhiddenRef.current
+    ) {
+      directLinkUnhiddenRef.current = null;
+    }
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (
+      !user ||
+      !conversationId ||
+      !shouldLookupDetail ||
+      !detailQuery.data ||
+      detailQuery.data.id !== conversationId ||
+      detailQuery.data.is_hidden !== true ||
+      directLinkUnhiddenRef.current === conversationId
+    ) {
+      return;
+    }
+    directLinkUnhiddenRef.current = conversationId;
+    openDm.mutate(detailQuery.data.partner.id);
+  }, [conversationId, detailQuery.data, openDm, shouldLookupDetail, user]);
+
+  useEffect(() => {
+    if (viewportMode !== "mobile" || activeConversationId !== null || isResolvingConversation) {
+      return;
+    }
+
+    if (pendingFocusListRef.current) {
+      if (listContainerRef.current) {
+        pendingFocusListRef.current = false;
+        pendingRestoreConversationIdRef.current = null;
+        listContainerRef.current.focus();
+      }
       return;
     }
 
@@ -316,7 +387,7 @@ export function AppShell({
     } else {
       listContainerRef.current?.focus();
     }
-  }, [activeConversationId, viewportMode]);
+  }, [activeConversationId, isResolvingConversation, viewportMode]);
 
   useEffect(() => {
     if (!user || !conversationId || activeConversation !== null || isConversationsLoading) {
@@ -378,6 +449,25 @@ export function AppShell({
     };
   }, [activeConversationId, handleBackToList, isOverlayOpen]);
 
+  const handleHideConversation = useCallback(
+    async (targetId: string) => {
+      setActionError(null);
+      if (directLinkUnhiddenRef.current === targetId) {
+        directLinkUnhiddenRef.current = null;
+      }
+      try {
+        await hideConversation.mutateAsync(targetId);
+      } catch (error) {
+        const message =
+          error instanceof ApiError && error.code === "rate_limited"
+            ? error.message
+            : "Could not hide this chat. Please check your connection and try again.";
+        setActionError(message);
+      }
+    },
+    [hideConversation],
+  );
+
   const handleOpenClearDialog = useCallback((conversation: ConversationSummary) => {
     setActionError(null);
     setClearDialogConversation(conversation);
@@ -426,15 +516,30 @@ export function AppShell({
     }
     return [
       {
+        id: "hide-chat",
+        label: "Hide chat",
+        icon: EyeOff,
+        disabled: hideConversation.isPending || clearConversation.isPending,
+        onSelect: () => {
+          void handleHideConversation(activeConversation.id);
+        },
+      },
+      {
         id: "clear-chat",
         label: "Clear chat",
         icon: Trash2,
         destructive: true,
-        disabled: clearConversation.isPending,
+        disabled: hideConversation.isPending || clearConversation.isPending,
         onSelect: () => handleOpenClearDialog(activeConversation),
       },
     ];
-  }, [activeConversation, clearConversation.isPending, handleOpenClearDialog]);
+  }, [
+    activeConversation,
+    clearConversation.isPending,
+    handleHideConversation,
+    handleOpenClearDialog,
+    hideConversation.isPending,
+  ]);
 
   if (!user) {
     return null;
@@ -592,6 +697,11 @@ export function AppShell({
             hasMoreConversations={hasMoreConversations}
             isFetchingNextPage={isFetchingNextPage}
             onLoadMoreConversations={onLoadMoreConversations}
+            onHideConversation={(id) => {
+              void handleHideConversation(id);
+            }}
+            isHidingConversation={hideConversation.isPending}
+            onMenuOpenChange={setIsSidebarMenuOpen}
           />
 
           {activeConversation ? (
@@ -653,6 +763,11 @@ export function AppShell({
           hasMoreConversations={hasMoreConversations}
           isFetchingNextPage={isFetchingNextPage}
           onLoadMoreConversations={onLoadMoreConversations}
+          onHideConversation={(id) => {
+            void handleHideConversation(id);
+          }}
+          isHidingConversation={hideConversation.isPending}
+          onMenuOpenChange={setIsSidebarMenuOpen}
         />
       )}
 

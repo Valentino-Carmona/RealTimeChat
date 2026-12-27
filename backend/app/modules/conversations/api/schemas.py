@@ -11,6 +11,7 @@ from app.modules.conversations.domain.entities import (
     ClearConversationResult,
     CombinedSearchResult,
     ConversationSummary,
+    HideConversationResult,
     OpenDmResult,
     ReadStateResult,
 )
@@ -45,6 +46,18 @@ class MarkReadResponse(BaseModel):
             unread_count=result.unread_count,
             first_unread_seq=result.first_unread_seq,
             last_read_at=result.last_read_at,
+        )
+
+
+class HideConversationResponse(BaseModel):
+    conversation_id: UUID
+    is_hidden: bool
+
+    @classmethod
+    def from_result(cls, result: HideConversationResult) -> HideConversationResponse:
+        return cls(
+            conversation_id=result.conversation_id,
+            is_hidden=result.is_hidden,
         )
 
 

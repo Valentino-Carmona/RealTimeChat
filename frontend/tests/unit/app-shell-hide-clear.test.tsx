@@ -2,10 +2,15 @@ import "@testing-library/jest-dom/vitest";
 import { type InfiniteData, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect, useState } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserProfile } from "@/features/accounts/types";
-import { getConversationsFilterKey, toConversationSummary } from "@/features/conversations/api";
+import {
+  CONVERSATIONS_QUERY_KEY,
+  getConversationsFilterKey,
+  toConversationSummary,
+} from "@/features/conversations/api";
 import type {
   ConversationListResponse,
   ConversationSummaryResponse,
@@ -14,6 +19,7 @@ import { getMessagesQueryKey } from "@/features/messaging/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import type { MessagePageResponse } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
+import { applyRealtimeServerEvent } from "@/features/realtime/event-handlers";
 import { AppShell } from "@/features/shell/AppShell";
 import { ConversationDataProvider } from "@/features/shell/conversation-data";
 import { useAuthStore } from "@/lib/auth-store";
@@ -149,8 +155,10 @@ function renderShellWithCache({
         <ConversationDataProvider value={items.map(toConversationSummary)}>
           <MemoryRouter initialEntries={[initialPath]}>
             <Routes>
-              <Route path="/" element={<AppShell enableDetailLookup />} />
-              <Route path="/conversations/:conversationId" element={<AppShell enableDetailLookup />} />
+              <Route element={<AppShell enableDetailLookup />}>
+                <Route path="/" element={null} />
+                <Route path="/conversations/:conversationId" element={null} />
+              </Route>
             </Routes>
           </MemoryRouter>
         </ConversationDataProvider>
@@ -344,5 +352,316 @@ describe("AppShell clear conversation (US-13)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not clear this chat. Please check your connection and try again.",
     );
+  });
+});
+
+function renderReactiveShell({
+  initialPath = "/conversations/conv-1",
+  width = 1280,
+  initialConversations = [CONV_NEWER, CONV_OLDER],
+  seedMessages = true,
+}: {
+  initialPath?: string;
+  width?: number;
+  initialConversations?: ConversationSummaryResponse[];
+  seedMessages?: boolean;
+} = {}) {
+  setViewportWidth(width);
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+
+  const listData: InfiniteData<ConversationListResponse, string | undefined> = {
+    pages: [{ items: initialConversations, has_more: false, next_cursor: null }],
+    pageParams: [undefined],
+  };
+  queryClient.setQueryData(getConversationsFilterKey("all"), listData);
+  queryClient.setQueryData(getConversationsFilterKey("dm"), listData);
+  queryClient.setQueryData(getConversationsFilterKey("unread"), {
+    pages: [
+      {
+        items: initialConversations.filter((c) => (c.unread_count ?? 0) > 0),
+        has_more: false,
+        next_cursor: null,
+      },
+    ],
+    pageParams: [undefined],
+  });
+  if (seedMessages) {
+    queryClient.setQueryData(getMessagesQueryKey("conv-1"), makeMessagesPage());
+  }
+
+  const Wrapper = () => {
+    const [, setTick] = useState(0);
+    useEffect(() => {
+      return queryClient.getQueryCache().subscribe((event) => {
+        if (
+          event.query.queryKey[0] === CONVERSATIONS_QUERY_KEY[0] &&
+          (event.type === "updated" || event.type === "removed")
+        ) {
+          setTick((t) => t + 1);
+        }
+      });
+    }, []);
+    const cached = queryClient.getQueryData<
+      InfiniteData<ConversationListResponse, string | undefined>
+    >(getConversationsFilterKey("all"));
+    const items = cached?.pages[0]?.items ?? [];
+    return (
+      <QueryClientProvider client={queryClient}>
+        <ConversationDataProvider value={items.map(toConversationSummary)}>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <Routes>
+              <Route element={<AppShell enableDetailLookup />}>
+                <Route path="/" element={null} />
+                <Route path="/conversations/:conversationId" element={null} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ConversationDataProvider>
+      </QueryClientProvider>
+    );
+  };
+
+  const view = render(<Wrapper />);
+  return { ...view, queryClient };
+}
+
+describe("AppShell hide conversation (US-12)", () => {
+  beforeEach(() => {
+    useAuthStore.getState().setSession({
+      access_token: "test-access-token",
+      refresh_token: "test-refresh-token",
+      token_type: "bearer",
+      expires_in: 900,
+      user: ALICE,
+    });
+    useDraftStore.getState().clearAllDrafts();
+    useRealtimeControlStore.getState().reset();
+    vi.stubGlobal("fetch", vi.fn());
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    useAuthStore.getState().reset();
+    useDraftStore.getState().clearAllDrafts();
+    useRealtimeControlStore.getState().reset();
+  });
+
+  it("hides DM from sidebar row action menu (non-nested button with 44px target) immediately without confirmation and discards draft", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/hide")) {
+        return new Response(
+          JSON.stringify({ conversation_id: "conv-1", is_hidden: true }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    useDraftStore.getState().setDraft("conv-1", "discard draft on hide");
+    const { queryClient } = renderReactiveShell({ initialPath: "/", width: 1280 });
+
+    const rowBtn = screen.getByRole("button", { name: /^Bob Chen/ });
+    const actionsTrigger = screen.getByRole("button", {
+      name: "Conversation actions for Bob Chen",
+    });
+    // Non-nested buttons (sibling flex row) and 44x44px touch target classes
+    expect(rowBtn.contains(actionsTrigger)).toBe(false);
+    expect(actionsTrigger.contains(rowBtn)).toBe(false);
+    expect(actionsTrigger.className).toMatch(/min-h-11/);
+    expect(actionsTrigger.className).toMatch(/min-w-11/);
+
+    await user.click(actionsTrigger);
+    await user.click(screen.getByRole("menuitem", { name: "Hide chat" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /Bob Chen/ })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
+    expect(useDraftStore.getState().getDraft("conv-1")).toBe("");
+    for (const flt of ["all", "dm", "unread"] as const) {
+      const cached = queryClient.getQueryData<
+        InfiniteData<ConversationListResponse, string | undefined>
+      >(getConversationsFilterKey(flt));
+      expect(cached?.pages[0]?.items.map((i) => i.id)).not.toContain("conv-1");
+    }
+  });
+
+  it("hiding open DM from header menu closes active view cleanly on mobile with focus restored to list and zero unavailable notice", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/hide")) {
+        return new Response(
+          JSON.stringify({ conversation_id: "conv-1", is_hidden: true }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/messages")) {
+        return new Response(JSON.stringify(makeMessagesPage().pages[0]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    useDraftStore.getState().setDraft("conv-1", "mobile hide draft");
+    renderReactiveShell({ initialPath: "/conversations/conv-1", width: 390 });
+
+    expect(await screen.findByText("Message 1 from Bob")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Conversation options" }));
+    await user.click(screen.getByRole("menuitem", { name: "Hide chat" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("navigation", { name: "Conversation list" })).toBeInTheDocument();
+    });
+    expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Bob Chen/ })).not.toBeInTheDocument();
+    expect(useDraftStore.getState().getDraft("conv-1")).toBe("");
+    expect(document.activeElement).toBe(
+      screen.getByRole("navigation", { name: "Conversation list" }),
+    );
+  });
+
+  it("closes active view cleanly on dm_hidden WS event without unavailable notice", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/messages")) {
+        return new Response(JSON.stringify(makeMessagesPage().pages[0]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const { queryClient } = renderReactiveShell({ initialPath: "/conversations/conv-1", width: 1280 });
+    expect(await screen.findByText("Message 1 from Bob")).toBeInTheDocument();
+
+    act(() => {
+      applyRealtimeServerEvent(queryClient, {
+        v: 1,
+        type: "dm_hidden",
+        event_id: "evt-hide-ws",
+        occurred_at: "2026-12-27T12:05:00Z",
+        payload: { conversation_id: "conv-1" },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Bob Chen" })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByText("That conversation is not available.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Bob Chen/ })).not.toBeInTheDocument();
+  });
+
+  it("reopens hidden DM via direct URL calling openDm once without looping", async () => {
+    const fetchMock = vi.mocked(fetch);
+    let openDmCalls = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/conversations/conv-1")) {
+        return new Response(JSON.stringify({ ...CONV_OLDER, is_hidden: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.endsWith("/api/v1/conversations/dm")) {
+        openDmCalls += 1;
+        return new Response(
+          JSON.stringify({
+            conversation: { ...CONV_OLDER, is_hidden: false },
+            created: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/messages")) {
+        return new Response(JSON.stringify(makeMessagesPage().pages[0]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const { queryClient } = renderReactiveShell({
+      initialPath: "/conversations/conv-1",
+      width: 1280,
+      initialConversations: [CONV_NEWER],
+      seedMessages: true,
+    });
+
+    await waitFor(() => {
+      expect(openDmCalls).toBe(1);
+    });
+    expect(await screen.findByText("Message 1 from Bob")).toBeInTheDocument();
+    expect(
+      queryClient.getQueryData<ConversationSummaryResponse>([
+        ...CONVERSATIONS_QUERY_KEY,
+        "detail",
+        "conv-1",
+      ])?.is_hidden,
+    ).toBe(false);
+    expect(openDmCalls).toBe(1);
+  });
+
+  it("shows honest English role=alert error on Hide failure (429 and offline) without removing row or draft", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/hide")) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "rate_limited",
+              message: "Too many requests. Please try again later.",
+              field_errors: {},
+            },
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    useDraftStore.getState().setDraft("conv-1", "keep draft on hide error");
+    renderReactiveShell({ initialPath: "/", width: 1280 });
+
+    await user.click(screen.getByRole("button", { name: "Conversation actions for Bob Chen" }));
+    await user.click(screen.getByRole("menuitem", { name: "Hide chat" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Too many requests. Please try again later.",
+    );
+    expect(screen.getByRole("button", { name: /^Bob Chen/ })).toBeInTheDocument();
+    expect(useDraftStore.getState().getDraft("conv-1")).toBe("keep draft on hide error");
+
+    // Offline network failure fallback
+    fetchMock.mockImplementationOnce(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await user.click(screen.getByRole("button", { name: "Conversation actions for Bob Chen" }));
+    await user.click(screen.getByRole("menuitem", { name: "Hide chat" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not hide this chat. Please check your connection and try again.",
+    );
+    expect(screen.getByRole("button", { name: /^Bob Chen/ })).toBeInTheDocument();
+    expect(useDraftStore.getState().getDraft("conv-1")).toBe("keep draft on hide error");
   });
 });

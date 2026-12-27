@@ -1517,7 +1517,7 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
     });
     await user.type(searchInput, "mar");
 
-    const marcoButton = await screen.findByRole("button", { name: /Marco Diaz/i });
+    const marcoButton = await screen.findByRole("button", { name: /^Marco Diaz/i });
     await user.click(marcoButton);
 
     await waitFor(() => {
@@ -1529,7 +1529,7 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
 
     await waitFor(() => {
       const listNav = screen.getByRole("navigation", { name: "Conversation list" });
-      expect(within(listNav).getByRole("button", { name: /Marco Diaz/i })).toHaveAttribute(
+      expect(within(listNav).getByRole("button", { name: /^Marco Diaz/i })).toHaveAttribute(
         "aria-current",
         "page",
       );
@@ -1691,7 +1691,7 @@ describe("AppShell messaging feed and composer integration (Phase 6)", () => {
 
     renderShell({ initialEntry: "/", conversations: dmConversations, width: 390 });
 
-    const listButton = screen.getByRole("button", { name: /Marco Diaz/i });
+    const listButton = screen.getByRole("button", { name: /^Marco Diaz/i });
     await user.click(listButton);
 
     const heading = await screen.findByRole("heading", { level: 1, name: "Marco Diaz" });
@@ -1708,7 +1708,7 @@ describe("AppShell messaging feed and composer integration (Phase 6)", () => {
     await user.click(backButton);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Marco Diaz/i })).toHaveFocus();
+      expect(screen.getByRole("button", { name: /^Marco Diaz/i })).toHaveFocus();
     });
   });
 
@@ -1907,7 +1907,7 @@ describe("AppShell messaging feed and composer integration (Phase 6)", () => {
       expect(feedA.scrollTop).toBe(100);
 
       // Switch to Bruno's conversation (now both will be cached).
-      await user.click(screen.getByRole("button", { name: /Bruno Vega/i }));
+      await user.click(screen.getByRole("button", { name: /^Bruno Vega/i }));
       expect(await screen.findByText("Latest from Bruno")).toBeInTheDocument();
       const feedB = screen.getByTestId("message-feed-scroll");
       expect(feedB).not.toBe(feedA);
@@ -1917,7 +1917,7 @@ describe("AppShell messaging feed and composer integration (Phase 6)", () => {
       feedB.scrollTop = 50;
       fireEvent.scroll(feedB);
 
-      await user.click(screen.getByRole("button", { name: /Alice Lane/i }));
+      await user.click(screen.getByRole("button", { name: /^Alice Lane/i }));
       expect(await screen.findByText("Latest from Alice")).toBeInTheDocument();
       const feedARevisited = screen.getByTestId("message-feed-scroll");
       expect(feedARevisited).not.toBe(feedB);

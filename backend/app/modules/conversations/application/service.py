@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import (
     CONVERSATION_CLEAR_USER_RULE,
+    CONVERSATION_HIDE_USER_RULE,
     CONVERSATION_READ_USER_RULE,
     DM_OPEN_USER_RULE,
     SIDEBAR_SEARCH_USER_RULE,
@@ -25,6 +26,7 @@ from app.modules.conversations.domain.entities import (
     CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
+    HideConversationResult,
     OpenDmResult,
     ParticipantVisibility,
     ReadStateResult,
@@ -38,7 +40,11 @@ from app.modules.conversations.infrastructure.repository import (
     ConversationsRepository,
 )
 from app.modules.realtime.domain.events import (
+    ConversationSnapshotPayload,
     DmClearedPayload,
+    DmHiddenPayload,
+    DmUnhiddenPayload,
+    PartnerPayload,
     ReadStateUpdatedPayload,
     build_event_envelope,
 )
@@ -103,7 +109,7 @@ class ConversationsService:
             raise ConversationUnavailableError()
 
         now_utc = datetime.now(UTC)
-        conversation_id, created = await self._repo.get_or_create_dm(
+        conversation_id, created, unhidden = await self._repo.get_or_create_dm(
             caller_id=current_user_id,
             partner_id=recipient_id,
             low_id=low_id,
@@ -118,7 +124,44 @@ class ConversationsService:
         )
         if summary is None:
             raise ConversationUnavailableError()
-        return OpenDmResult(conversation=summary, created=created)
+
+        if unhidden and self._realtime_broker is not None:
+            try:
+                event = build_event_envelope(
+                    "dm_unhidden",
+                    DmUnhiddenPayload(
+                        conversation=ConversationSnapshotPayload(
+                            id=summary.id,
+                            type=summary.type,
+                            title=summary.resolved_title,
+                            partner=PartnerPayload(
+                                id=summary.partner.id,
+                                display_name=summary.partner.display_name,
+                                username=summary.partner.username,
+                            ),
+                            created_at=summary.created_at,
+                            last_message_at=summary.last_message_at,
+                            effective_activity_at=summary.resolved_effective_activity_at,
+                            last_message_preview=summary.last_message_preview,
+                            last_message_sender_id=summary.last_message_sender_id,
+                            unread_count=summary.unread_count,
+                            first_unread_seq=summary.first_unread_seq,
+                            last_read_seq=summary.last_read_seq,
+                        )
+                    ),
+                )
+                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for dm_unhidden",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "dm_unhidden",
+                        "conversation_id": str(summary.id),
+                    },
+                )
+
+        return OpenDmResult(conversation=summary, created=created, unhidden=unhidden)
 
     async def get_conversation(
         self,
@@ -163,6 +206,49 @@ class ConversationsService:
         if visibility is None:
             raise ConversationUnavailableError()
         return visibility
+
+    async def hide_conversation(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+    ) -> HideConversationResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"conv_hide:user:{current_user_id}",
+                CONVERSATION_HIDE_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        result = await self._repo.hide_conversation(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+        )
+        if result is None:
+            raise ConversationUnavailableError()
+
+        await self._session.commit()
+
+        if result.changed and self._realtime_broker is not None:
+            try:
+                event = build_event_envelope(
+                    "dm_hidden",
+                    DmHiddenPayload(conversation_id=result.conversation_id),
+                )
+                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for dm_hidden",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "dm_hidden",
+                        "conversation_id": str(result.conversation_id),
+                    },
+                )
+
+        return result
 
     async def clear_conversation(
         self,

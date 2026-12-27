@@ -18,6 +18,7 @@ from app.modules.conversations.domain.entities import (
     CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
+    HideConversationResult,
     ParticipantVisibility,
     ReadStateResult,
     SidebarFilter,
@@ -44,7 +45,7 @@ class ConversationsRepository:
         low_id: UUID,
         high_id: UUID,
         now_utc: datetime,
-    ) -> tuple[UUID, bool]:
+    ) -> tuple[UUID, bool, bool]:
         insert_conv_stmt = (
             pg_insert(ConversationModel)
             .values(
@@ -71,6 +72,21 @@ class ConversationsRepository:
             conversation_id = existing_id
             created = False
 
+        unhidden = False
+        if not created:
+            existing_hidden_stmt = (
+                select(ConversationMemberModel.is_hidden)
+                .where(
+                    ConversationMemberModel.conversation_id == conversation_id,
+                    ConversationMemberModel.user_id == caller_id,
+                )
+                .with_for_update()
+            )
+            existing_hidden = (
+                await self._session.execute(existing_hidden_stmt)
+            ).scalar_one_or_none()
+            unhidden = bool(existing_hidden)
+
         # Upsert member rows in canonical (low_id, high_id) order so concurrent
         # symmetrical A->B and B->A calls never deadlock on opposing row locks.
         for member_id in (low_id, high_id):
@@ -91,7 +107,8 @@ class ConversationsRepository:
                                 member_insert.excluded.opened_at,
                                 ConversationMemberModel.joined_at,
                             ),
-                        )
+                        ),
+                        "is_hidden": False,
                     },
                 )
             else:
@@ -100,7 +117,7 @@ class ConversationsRepository:
                 )
             await self._session.execute(member_stmt)
 
-        return conversation_id, created
+        return conversation_id, created, unhidden
 
     async def list_visible_dms(
         self,
@@ -188,6 +205,7 @@ class ConversationsRepository:
                   )
             ) unread ON TRUE
             WHERE c.type = 'dm'
+              AND cm.is_hidden = FALSE
               AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
               {filter_clause}
               {cursor_clause}
@@ -541,6 +559,40 @@ class ConversationsRepository:
             advanced=advanced,
         )
 
+    async def hide_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> HideConversationResult | None:
+        member_stmt = (
+            select(ConversationMemberModel.is_hidden)
+            .where(
+                ConversationMemberModel.conversation_id == conversation_id,
+                ConversationMemberModel.user_id == user_id,
+            )
+            .with_for_update()
+        )
+        row = (await self._session.execute(member_stmt)).one_or_none()
+        if row is None:
+            return None
+
+        changed = not bool(row.is_hidden)
+        if changed:
+            await self._session.execute(
+                text(
+                    "UPDATE conversation_members SET is_hidden = TRUE "
+                    "WHERE conversation_id = :conversation_id AND user_id = :user_id"
+                ),
+                {"conversation_id": conversation_id, "user_id": user_id},
+            )
+
+        return HideConversationResult(
+            conversation_id=conversation_id,
+            is_hidden=True,
+            changed=changed,
+        )
+
     async def clear_conversation(
         self,
         *,
@@ -718,6 +770,7 @@ class ConversationsRepository:
                   )
             ) unread ON TRUE
             WHERE c.type = 'dm'
+              AND cm.is_hidden = FALSE
               AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
               AND {match_clause}
             ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id ASC
@@ -768,6 +821,7 @@ class ConversationsRepository:
                         (c.dm_user_low_id = :user_id AND c.dm_user_high_id = u.id)
                         OR (c.dm_user_high_id = :user_id AND c.dm_user_low_id = u.id)
                     )
+                    AND cm.is_hidden = FALSE
                     AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
               )
             ORDER BY lower(u.display_name) ASC, u.username_normalized ASC, u.id ASC

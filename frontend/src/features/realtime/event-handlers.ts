@@ -2,6 +2,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import {
   CONVERSATIONS_QUERY_KEY,
   applyConversationClearedToCaches,
+  removeConversationFromCaches,
 } from "@/features/conversations/api";
 import type {
   ConversationListResponse,
@@ -25,6 +26,8 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   "pong",
   "message_created",
   "read_state_updated",
+  "dm_hidden",
+  "dm_unhidden",
   "dm_cleared",
   "message_edited",
   "message_deleted",
@@ -99,6 +102,12 @@ function hasValidPayload(type: string, payload: unknown): boolean {
         isNonEmptyString(payload.conversation_id) &&
         typeof payload.unread_count === "number"
       );
+    case "dm_hidden":
+      return isNonEmptyString(payload.conversation_id);
+    case "dm_unhidden": {
+      const conv = payload.conversation;
+      return isRecord(conv) && isNonEmptyString(conv.id);
+    }
     case "dm_cleared":
       return (
         isNonEmptyString(payload.conversation_id) &&
@@ -198,14 +207,14 @@ function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversatio
     unread_count: conv.unread_count,
     first_unread_seq: conv.first_unread_seq,
     last_read_seq: conv.last_read_seq,
+    is_hidden: false,
   };
 }
 
-function applyMessageCreatedToConversationsCache(
+function upsertConversationSnapshotInCache(
   queryClient: QueryClient,
-  event: MessageCreatedEvent,
+  incoming: RealtimeConversationSummary,
 ): void {
-  const incoming = event.payload.conversation;
   const cachedItem = toCachedSummary(incoming);
   if (!cachedItem) {
     return;
@@ -374,11 +383,17 @@ export function applyRealtimeServerEvent(
 ): void {
   switch (event.type) {
     case "message_created":
-      applyMessageCreatedToConversationsCache(queryClient, event);
+      upsertConversationSnapshotInCache(queryClient, event.payload.conversation);
       applyMessageCreatedToMessagesCache(queryClient, event);
       return;
     case "read_state_updated":
       applyReadStateUpdated(queryClient, event);
+      return;
+    case "dm_hidden":
+      removeConversationFromCaches(queryClient, event.payload.conversation_id);
+      return;
+    case "dm_unhidden":
+      upsertConversationSnapshotInCache(queryClient, event.payload.conversation);
       return;
     case "dm_cleared":
       applyConversationClearedToCaches(queryClient, event.payload);
