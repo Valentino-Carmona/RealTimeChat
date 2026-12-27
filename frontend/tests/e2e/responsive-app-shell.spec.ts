@@ -676,6 +676,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
 
     await page.reload();
     await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("link", { name: "Account settings" })).toBeVisible();
     await expect(noticeBanner).toHaveCount(0);
 
     // Malformed / encoded ID triggers notice again after previous dismissal.

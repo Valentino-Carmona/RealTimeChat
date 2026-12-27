@@ -311,7 +311,7 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
     await page.setViewportSize({ width: 1280, height: 720 });
     await signInViaUi(page, alice.user.username, password);
 
-    // (a) Invalid ticket closes with 4401.
+    // (a) Invalid ticket is rejected before upgrade (browsers report 1006 for unaccepted close; WS clients see 4401).
     const invalidCloseCode = await page.evaluate(
       (wsUrl) =>
         new Promise<number>((resolve) => {
@@ -320,9 +320,9 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
         }),
       WS_BASE_URL,
     );
-    expect(invalidCloseCode).toBe(4401);
+    expect([1006, 4401]).toContain(invalidCloseCode);
 
-    // Reused ticket closes with 4401.
+    // Reused ticket is rejected before upgrade.
     const ticket = await issueWsTicketViaApi(request, alice.access_token);
     const firstClose = await page.evaluate(
       ({ wsUrl, rawTicket }) =>
@@ -343,7 +343,7 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
         }),
       { wsUrl: WS_BASE_URL, rawTicket: ticket },
     );
-    expect(reuseCloseCode).toBe(4401);
+    expect([1006, 4401]).toContain(reuseCloseCode);
 
     // (b) Open raw WS listener for Alice and revoke via logout -> closes 4401 with zero post-revocation events.
     const revokeTicket = await issueWsTicketViaApi(request, alice.access_token);
@@ -396,13 +396,24 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
     const forgotResp = await request.post(`${API_BASE_URL}/api/v1/auth/password-recovery/request`, {
       data: { email: alice.user.email },
     });
-    expect(forgotResp.status()).toBe(200);
-    const outboxResp = await request.get(`${API_BASE_URL}/api/v1/__test__/outbox`);
-    const outbox = (await outboxResp.json()) as Array<{ recovery_token?: string | null }>;
-    const recoveryToken = [...outbox].reverse().find((item) => item.recovery_token)?.recovery_token;
-    expect(recoveryToken).toBeTruthy();
+    expect(forgotResp.status()).toBe(202);
+    let recoveryToken: string | null = null;
+    await expect
+      .poll(async () => {
+        const outboxResp = await request.get(`${API_BASE_URL}/api/v1/__test__/outbox`);
+        const outbox = (await outboxResp.json()) as Array<{ email_type?: string; text_content?: string }>;
+        const resetEmail = [...outbox].reverse().find((item) => item.email_type === "password_recovery");
+        const match = resetEmail?.text_content?.match(/reset-password\?token=([^\s]+)/);
+        recoveryToken = match?.[1] ?? null;
+        return recoveryToken;
+      })
+      .toBeTruthy();
     const confirmResp = await request.post(`${API_BASE_URL}/api/v1/auth/password-recovery/confirm`, {
-      data: { token: recoveryToken, new_password: "NewStr0ng!Pass2" },
+      data: {
+        token: recoveryToken,
+        new_password: "NewStr0ng!Pass2",
+        confirm_password: "NewStr0ng!Pass2",
+      },
     });
     expect(confirmResp.status()).toBe(200);
     expect(await resetClosePromise).toBe(4401);
@@ -424,12 +435,10 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
       password,
     });
 
-    // Seed 52 partners in batches of 5 resetting rate limits between batches (register limit is 5/60s).
+    // Seed 52 partners resetting rate limits between registrations so auth limits don't throttle seeding.
     const partners: AuthSessionResponse[] = [];
     for (let i = 0; i < 52; i += 1) {
-      if (i > 0 && i % 5 === 0) {
-        await resetRateLimits(request);
-      }
+      await resetRateLimits(request);
       partners.push(
         await registerViaApi(request, {
           displayName: `Partner ${String(i + 1).padStart(2, "0")} ${tag}`,
@@ -868,7 +877,7 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
 
     // Load older page containing msg #1 -> Unread messages divider appears above msg #1.
     await page.getByRole("button", { name: "Load older messages" }).click();
-    await expect(page.getByText("Deep unread 1")).toBeVisible();
+    await expect(page.getByText("Deep unread 1", { exact: true })).toBeVisible();
     await expect(page.getByRole("separator", { name: "Unread messages" })).toBeVisible();
 
     // Send msg #62 while scrolled up so it stays honestly unread after viewing #1..#61.
