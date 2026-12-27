@@ -196,7 +196,7 @@ async def test_send_to_connection_and_close_connection_are_serialized() -> None:
         broker.send_to_connection(conn_id, {"v": 1, "type": "pong", "payload": {}}),
         broker.publish_to_user(user_id, {"v": 1, "type": "message_created", "payload": {}}),
     )
-    assert results == [True, 1]
+    assert tuple(results) == (True, 1)
     assert ws.overlap_detected is False
     assert len(ws.sent) == 2
 
