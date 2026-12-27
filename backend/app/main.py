@@ -24,6 +24,7 @@ from app.modules.accounts.infrastructure.security import get_dummy_password_hash
 from app.modules.conversations.api.router import conversations_router
 from app.modules.messaging.api.router import messaging_router
 from app.modules.messaging.api.test_router import test_messaging_router
+from app.modules.realtime.api.router import realtime_router
 from app.modules.realtime.domain.ports import RealtimeBroker
 from app.modules.realtime.infrastructure.in_memory_broker import InMemoryRealtimeBroker
 from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
@@ -167,6 +168,7 @@ def create_app(
     app.include_router(accounts_router)
     app.include_router(conversations_router)
     app.include_router(messaging_router)
+    app.include_router(realtime_router)
 
     if resolved_settings.app_env == "test" and resolved_settings.email_provider == "stub":
         app.include_router(test_outbox_router)

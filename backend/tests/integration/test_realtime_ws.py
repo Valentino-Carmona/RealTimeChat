@@ -229,7 +229,6 @@ def test_ws_rejects_missing_unknown_expired_and_reused_tickets(
 
 def test_ws_rejects_disallowed_origin_and_missing_origin_in_production(
     ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
-    migrated_database_url: str,
 ) -> None:
     _, tc, _ = ws_env
     alice = _register_user(
@@ -251,8 +250,7 @@ def test_ws_rejects_disallowed_origin_and_missing_origin_in_production(
     prod_settings = Settings(
         _env_file=None,
         APP_ENV="production",
-        DATABASE_URL=migrated_database_url,
-        DATABASE_MIGRATION_URL=migrated_database_url,
+        DATABASE_URL="postgresql+asyncpg://prod_user:strong-secret@db.internal:5432/app",
         JWT_SECRET_KEY="p" * 32,
         CORS_ALLOWED_ORIGINS="https://chat.example.com",
         FRONTEND_BASE_URL="https://chat.example.com",
