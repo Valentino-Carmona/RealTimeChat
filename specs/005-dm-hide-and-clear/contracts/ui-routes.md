@@ -43,7 +43,7 @@ Extends `specs/002-responsive-app-shell/contracts/ui-routes.md`, `specs/003-dire
 
 - When a signed-in user navigates directly to `/conversations/:conversationId` for a DM they previously hid:
   1. `useConversationDetail` fetches `GET /api/v1/conversations/:conversationId` and receives `is_hidden: true`.
-  2. `AppShell` invokes `openDm.mutate(detail.partner.id)` once (guarded by a ref per `conversationId` so it never loops and never fires after a `dm_hidden` close).
+  2. `AppShell` invokes `openDm.mutate(detail.partner.id)` once (guarded by a ref per `conversationId` so it never loops and never fires after a `dm_hidden` close; the ref resets whenever `conversationId` changes away or when Hide / `dm_hidden` fires for that `conversationId`, so a subsequent direct-link visit to a re-hidden DM in the same SPA session still un-hides cleanly).
   3. The DM reappears in the sidebar across all active sessions of that user (`dm_unhidden`) and displays all un-cleared messages and preserved unread state (or empty if previously cleared).
 
 ---

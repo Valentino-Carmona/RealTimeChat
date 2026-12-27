@@ -29,7 +29,7 @@ This contract defines the two new direct message control endpoints and the backw
   - Sets `conversation_members.is_hidden = TRUE` strictly for `(conversation_id, current_user.id)`.
   - Idempotent if already hidden (`200 OK`, `is_hidden: true`).
   - Zero mutation to `cleared_at`, `cleared_before_seq`, `last_read_seq`, `last_read_at`, `conversations`, `messages`, or the other participant's row.
-  - Post-commit: publishes `dm_hidden` WebSocket event strictly to all active sessions of `current_user.id` (never to the other participant).
+  - Post-commit: if `is_hidden` transitioned `FALSE -> TRUE` (`changed == True`), publishes `dm_hidden` WebSocket event strictly to all active sessions of `current_user.id` (never to the other participant).
 
 ---
 

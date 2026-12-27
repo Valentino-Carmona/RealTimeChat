@@ -32,7 +32,7 @@
 ## Notes
 
 - **Iteration 1 (2026-12-27)**: All 16 checklist items passed (16/16).
-  - Verified 100% coverage of upstream stories `US-13` (P1, 4 acceptance scenarios) and `US-12` (P2, 3 acceptance scenarios) with full traceability across `INV-1`–`INV-8`, `FR-001`–`FR-021`, `SC-001`–`SC-007`, and `A-001`–`A-007`.
+  - Verified 100% coverage of upstream stories `US-13` (P1, 4 acceptance scenarios) and `US-12` (P2, 3 acceptance scenarios) with full traceability across `INV-1`–`INV-8`, `FR-001`–`FR-022`, `SC-001`–`SC-007`, and `A-001`–`A-005`.
   - Verified continuity with `.specify/memory/constitution.md` (v1.1.0), `docs/sprint-roadmap.md`, and prior specs `001`–`004` (including `004` `INV-5` directory reappearance for hidden DMs, `002` `INV-2`/`INV-3` active-view closure without spurious unavailable notices, and Sprint 5 `007-message-actions-and-search` handoff for `US-13` Scenario 2 / `US-34`).
   - Zero `[NEEDS CLARIFICATION]` markers remain; zero implementation details leak into `spec.md`.
   - Specification is ready for `/speckit-clarify` or `/speckit-plan`.

@@ -8,7 +8,7 @@
 
 `005-dm-hide-and-clear` builds directly on `001-accounts-and-sessions`, `002-responsive-app-shell`, `003-direct-messages-and-text-core`, and `004-realtime-sidebar-and-navigation` to deliver permanent per-user direct message clearing (`US-13`) and non-destructive per-user sidebar hiding with search/direct-link and incoming-message reappearance (`US-12`).
 
-The backend extends `conversation_members` via Alembic migration `0005_dm_hide_and_clear.py` (`is_hidden`, `cleared_at`, `cleared_before_seq`, check constraints, and a partial visible-membership index), adds `POST /api/v1/conversations/{conversation_id}/hide` and `POST /api/v1/conversations/{conversation_id}/clear` with user-keyed rate limits, enforces the single authoritative `(m.created_at, m.seq) > (cm.cleared_at, cm.cleared_before_seq)` cutoff across feeds, pagination, previews, unread counts, and the Sprint 5 search seam, automatically un-hides on reopen (`POST /api/v1/conversations/dm`) or incoming message (`POST /api/v1/conversations/{id}/messages`), and broadcasts strictly user-scoped `dm_hidden`, `dm_unhidden`, and `dm_cleared` `v: 1` WebSocket events via `RealtimeBroker.publish_to_user`. The frontend adds zero-dependency WCAG 2.2 AA `ConversationActionMenu` (in both sidebar DM rows and open DM headers) and `ClearConversationDialog` (with mandatory confirmation, focus trap, and `Escape` isolation), discards unsent in-memory drafts on Hide and confirmed Clear, closes active views cleanly without spurious unavailable notices on Hide, and displays honest English errors across desktop and mobile — with zero new dependencies, zero external services, and 100% backward compatibility with `001`–`004`.
+The backend extends `conversation_members` via Alembic migration `0007_dm_hide_and_clear.py` (`is_hidden`, `cleared_at`, `cleared_before_seq`, check constraints, and a partial visible-membership index), adds `POST /api/v1/conversations/{conversation_id}/hide` and `POST /api/v1/conversations/{conversation_id}/clear` with user-keyed rate limits, enforces the single authoritative `(m.created_at, m.seq) > (cm.cleared_at, cm.cleared_before_seq)` cutoff across feeds, pagination, previews, unread counts, and the Sprint 5 search seam, automatically un-hides on reopen (`POST /api/v1/conversations/dm`) or incoming message (`POST /api/v1/conversations/{id}/messages`), and broadcasts strictly user-scoped `dm_hidden`, `dm_unhidden`, and `dm_cleared` `v: 1` WebSocket events via `RealtimeBroker.publish_to_user`. The frontend adds zero-dependency WCAG 2.2 AA `ConversationActionMenu` (in both sidebar DM rows and open DM headers) and `ClearConversationDialog` (with mandatory confirmation, focus trap, and `Escape` isolation), discards unsent in-memory drafts on Hide and confirmed Clear, closes active views cleanly without spurious unavailable notices on Hide, and displays honest English errors across desktop and mobile — with zero new dependencies, zero external services, and 100% backward compatibility with `001`–`004`.
 
 ## Technical Context
 
@@ -16,7 +16,7 @@ The backend extends `conversation_members` via Alembic migration `0005_dm_hide_a
 **Primary Dependencies** (zero additions):
 - *Backend*: FastAPI, Pydantic v2, Uvicorn (single async worker), SQLAlchemy 2.0 async (`asyncpg`), Alembic, `pwdlib[argon2]`, `PyJWT`, `httpx`, `websockets`
 - *Frontend*: React `19.0.0`, `react-dom` `19.0.0`, `react-router-dom` `7.2.0`, Vite `6.1.0`, Tailwind CSS `4.0.6` (`@tailwindcss/vite`), `@tanstack/react-query` `5.66.0`, `zustand` `5.0.3`, `lucide-react` `0.475.0`, `@radix-ui/react-label`, `@radix-ui/react-slot`, `class-variance-authority`, `clsx`, `tailwind-merge`  
-**Storage**: PostgreSQL 17 (`postgres:17-alpine` locally/CI; Neon PostgreSQL Free Tier with PgBouncer transaction pooling in prod). Existing migrations `0001`–`0004`; new migration `0005_dm_hide_and_clear.py` extends `conversation_members` with `is_hidden`, `cleared_at`, `cleared_before_seq`, check constraints, and `idx_conversation_members_user_visible`. Zero new browser `localStorage` keys.  
+**Storage**: PostgreSQL 17 (`postgres:17-alpine` locally/CI; Neon PostgreSQL Free Tier with PgBouncer transaction pooling in prod). Existing migrations `0001`–`0006`; new migration `0007_dm_hide_and_clear.py` (`down_revision = "0006_read_state_temporal_check"`) extends `conversation_members` with `is_hidden`, `cleared_at`, `cleared_before_seq`, check constraints, and `idx_conversation_members_user_visible`. Zero new browser `localStorage` keys.  
 **Testing**:
 - *Backend*: `ruff check`, `ruff format --check`, `mypy --strict app tests`, Alembic round-trip (`upgrade -> downgrade -> upgrade`), `pytest --cov=app` (`fail_under = 85`, unit + real PostgreSQL integration + WebSocket tests)
 - *Frontend*: `ESLint`, `tsc --noEmit`, `Vitest` + React Testing Library + `jsdom` (`test:coverage`), `Playwright` E2E (Chromium)  
@@ -31,9 +31,9 @@ The backend extends `conversation_members` via Alembic migration `0005_dm_hide_a
 - `InMemoryRateLimiter` user-keyed rules (`CONVERSATION_HIDE_USER_RULE`: `30/60s`, `CONVERSATION_CLEAR_USER_RULE`: `10/60s`); `Cache-Control: no-store` already active on `/api/v1/conversations*`
 - WCAG 2.2 AA (`>= 4.5:1` contrast, `>= 44x44px` primary touch targets, focus trapping & restoration, `Escape` overlay isolation, `0` horizontal overflow down to `320px`), 100% English UI; `.agents/skills/shadcn/SKILL.md` explicitly NOT applicable
 - Full backward compatibility with `001`–`004` routes, schemas, and automated tests  
-**Scale/Scope**: Sprint 4 part 1 (`005-dm-hide-and-clear`) — 2 backlog stories (`US-13`, `US-12`, 7 SP), 22 functional requirements (`FR-001`–`FR-022`), 8 invariants (`INV-1`–`INV-8`), 7 success criteria (`SC-001`–`SC-007`), 1 Alembic migration (`0005`), 2 new REST endpoints (+ additive `is_hidden` on `ConversationSummaryResponse`), 3 new `v: 1` WebSocket events (`dm_hidden`, `dm_unhidden`, `dm_cleared`).
+**Scale/Scope**: Sprint 4 part 1 (`005-dm-hide-and-clear`) — 2 backlog stories (`US-13`, `US-12`, 7 SP), 22 functional requirements (`FR-001`–`FR-022`), 8 invariants (`INV-1`–`INV-8`), 7 success criteria (`SC-001`–`SC-007`), 1 Alembic migration (`0007`), 2 new REST endpoints (+ additive `is_hidden` on `ConversationSummaryResponse`), 3 new `v: 1` WebSocket events (`dm_hidden`, `dm_unhidden`, `dm_cleared`).
 
-> **Environment Note (verified 2026-12-27)**: Active feature directory is `specs/005-dm-hide-and-clear`. Backend currently contains `app/core/*`, `app/modules/{accounts,conversations,messaging,realtime}/*`, and Alembic revisions `0001`–`0004`. Frontend contains `features/{accounts,shell,conversations,messaging,realtime}/*`. `.specify/extensions.yml` does not exist.
+> **Environment Note (verified 2026-12-27)**: Active feature directory is `specs/005-dm-hide-and-clear`. Backend currently contains `app/core/*`, `app/modules/{accounts,conversations,messaging,realtime}/*`, and Alembic revisions `0001`–`0006` (head: `0006_read_state_temporal_check`). Frontend contains `features/{accounts,shell,conversations,messaging,realtime}/*`. `.specify/extensions.yml` does not exist.
 
 ## Constitution Check
 
@@ -59,7 +59,7 @@ The backend extends `conversation_members` via Alembic migration `0005_dm_hide_a
 ## Phase 0 & Phase 1 Artifacts
 
 - **Phase 0 Research**: [research.md](research.md) — 9 decisions (`R-01`–`R-09`) in strict `Decision / Rationale / Alternatives considered` format resolving clear-cutoff tie-breaking, read-cursor alignment, search/direct-link/incoming-message un-hide paths, user-scoped convergence events, rate limits, zero-dependency WCAG 2.2 AA menu/dialog components, sidebar row semantics, Sprint 5 search cutoff seam, and clean active-view closure.
-- **Phase 1 Data Model**: [data-model.md](data-model.md) — Alembic migration `0005_dm_hide_and_clear.py`, visibility predicate, state machine, atomic SQL transitions, and backend/frontend state models.
+- **Phase 1 Data Model**: [data-model.md](data-model.md) — Alembic migration `0007_dm_hide_and_clear.py`, visibility predicate, state machine, atomic SQL transitions, and backend/frontend state models.
 - **Phase 1 Contracts**:
   - [contracts/rest-api.md](contracts/rest-api.md) — `POST /api/v1/conversations/{id}/hide`, `POST /api/v1/conversations/{id}/clear`, backward-compatible updates on 7 existing endpoints, and rate limits.
   - [contracts/websocket-protocol.md](contracts/websocket-protocol.md) — User-scoped `v: 1` events (`dm_hidden`, `dm_unhidden`, `dm_cleared`) and interaction with `message_created`.
@@ -118,7 +118,7 @@ The backend extends `conversation_members` via Alembic migration `0005_dm_hide_a
 | Clearing empty or already-cleared DM | Idempotent monotonic update (`cleared_before_seq = max(prev, 0)`, `cleared_at = max(prev, now_utc)`) (`R-01`) |
 | Hiding cleared DM then reopening via search | `get_or_create_dm` resets `is_hidden = FALSE` only; `(cleared_at, cleared_before_seq)` stays intact (`R-03`) |
 | Combined sidebar search while DM is hidden | Excluded from `Conversations`; `NOT EXISTS (... AND cm.is_hidden = FALSE)` keeps partner discoverable in `People` (`R-03`) |
-| Concurrent message around Clear or Hide | `SELECT ... FOR UPDATE` on `conversations` serializes Clear vs `send_message`; `(created_at, seq) > (cleared_at, cleared_before_seq)` breaks microsecond ties deterministically; `send_message` resets `is_hidden = FALSE` (`R-01`, `R-03`) |
+| Concurrent message around Clear or Hide | `SELECT ... FOR UPDATE` on `conversations` serializes Clear vs `send_message`; `create_message_and_touch_conversation` clamps `effective_created_at = max(created_at, now_utc, max_cm_cleared_at)` under the lock so post-clear commits always satisfy `(created_at, seq) > (cleared_at, cleared_before_seq)`; `send_message` resets `is_hidden = FALSE` (`R-01`, `R-03`) |
 | Canceling Clear confirmation | Cancel / backdrop / `Escape` is a 100% no-op with zero API call and focus restoration (`R-06`) |
 | Multi-device / multi-tab concurrency | `dm_hidden`, `dm_unhidden`, `dm_cleared` published strictly via `publish_to_user(current_user_id, ...)` (`R-04`) |
 | Unsent composer draft on Clear or Hide | `useDraftStore.getState().clearDraft(id)` on local success and WS convergence (`R-04`, `R-09`) |
@@ -153,7 +153,7 @@ specs/005-dm-hide-and-clear/
 RealTimeChat/
 ├── backend/
 │   ├── alembic/versions/
-│   │   └── 0005_dm_hide_and_clear.py    # New migration: is_hidden, cleared_at, cleared_before_seq, checks, partial index
+│   │   └── 0007_dm_hide_and_clear.py    # New migration (down_revision: 0006_read_state_temporal_check): is_hidden, cleared_at, cleared_before_seq, checks, partial index
 │   ├── app/
 │   │   ├── core/
 │   │   │   └── rate_limit.py            # Add CONVERSATION_HIDE_USER_RULE & CONVERSATION_CLEAR_USER_RULE
@@ -174,7 +174,7 @@ RealTimeChat/
 │   │       │       └── router.py        # Add POST /{conversation_id}/hide & POST /{conversation_id}/clear; pass realtime_broker to open_or_create_dm
 │   │       └── messaging/
 │   │           ├── infrastructure/
-│   │           │   └── repository.py    # Un-hide hidden members in create_message_and_touch_conversation; apply_message_visibility_cutoff in list_messages_page
+│   │           │   └── repository.py    # Clamp effective_created_at under lock & un-hide hidden members in create_message_and_touch_conversation; apply_message_visibility_cutoff in list_messages_page
 │   │           └── application/
 │   │               └── service.py       # Use get_participant_visibility in list_messages
 │   └── tests/
@@ -183,13 +183,12 @@ RealTimeChat/
 │           └── test_dm_hide_and_clear.py # Hide/Clear isolation, cutoff + pagination, tie-breaking, search/direct-link/incoming un-hide, multi-tab WS, auth/404/429
 └── frontend/
     ├── src/
-    │   ├── app/
-    │   │   └── router.tsx               # Pass onConversationHidden & onConversationCleared callbacks between RealtimeProvider / AppShell (or wire inside RealConversationsShell)
     │   └── features/
     │       ├── realtime/
     │       │   ├── types.ts             # Add DmHiddenEvent, DmUnhiddenEvent, DmClearedEvent
-    │       │   ├── event-handlers.ts    # Handle dm_hidden, dm_unhidden, dm_cleared cache updates & draft discard
-    │       │   └── use-realtime-sync.ts # Accept optional onConversationHidden / onConversationCleared callbacks
+    │       │   ├── control-store.ts     # Lightweight Zustand store (useRealtimeControlStore) for clearGenerationById & dm_hidden active-route convergence handler (keeps RealtimeProvider above <Outlet /> and WS alive on /settings)
+    │       │   ├── event-handlers.ts    # Handle dm_hidden, dm_unhidden, dm_cleared cache updates, draft discard & control-store signals
+    │       │   └── use-realtime-sync.ts # Dispatch parsed events through applyRealtimeServerEvent (zero prop drilling across <Outlet />)
     │       ├── conversations/
     │       │   ├── types.ts             # Additive is_hidden; HideConversationResponse, ClearConversationResponse
     │       │   ├── api.ts               # Add useHideConversation, useClearConversation, cache removal/clear helpers

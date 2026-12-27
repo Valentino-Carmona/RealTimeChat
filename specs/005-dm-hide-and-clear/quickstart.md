@@ -13,7 +13,7 @@ This guide covers prerequisites, setup, automated quality gates, and end-to-end 
   ```powershell
   docker compose up -d postgres
   ```
-- **Apply Alembic migrations (including `0005_dm_hide_and_clear`)**:
+- **Apply Alembic migrations (including `0007_dm_hide_and_clear`)**:
   ```powershell
   cd backend
   uv run alembic upgrade head
@@ -41,7 +41,7 @@ cd backend
 uv run ruff check app tests
 uv run ruff format --check app tests
 uv run mypy --strict app tests
-uv run alembic upgrade head; uv run alembic downgrade 0004_realtime_sidebar_read; uv run alembic upgrade head
+uv run alembic upgrade head; uv run alembic downgrade 0006_read_state_temporal_check; uv run alembic upgrade head
 uv run pytest --cov=app
 
 # Frontend gates

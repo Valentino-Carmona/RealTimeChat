@@ -2,14 +2,14 @@
 
 **Feature**: `005-dm-hide-and-clear` | **Date**: 2026-12-27 | **Spec**: [spec.md](spec.md)
 
-This document defines the additive PostgreSQL schema changes (Alembic migration `0005_dm_hide_and_clear.py`), derived SQL projections, atomic state transitions, and frontend state models required for `US-12` and `US-13`. All existing `001`–`004` tables and invariants remain intact.
+This document defines the additive PostgreSQL schema changes (Alembic migration `0007_dm_hide_and_clear.py`), derived SQL projections, atomic state transitions, and frontend state models required for `US-12` and `US-13`. All existing `001`–`004` tables and invariants remain intact.
 
 ---
 
-## 1. Database Schema Changes (Alembic Migration `0005_dm_hide_and_clear`)
+## 1. Database Schema Changes (Alembic Migration `0007_dm_hide_and_clear`)
 
-**Revision ID**: `0005_dm_hide_and_clear`  
-**Down Revision**: `0004_realtime_sidebar_read`
+**Revision ID**: `0007_dm_hide_and_clear`  
+**Down Revision**: `0006_read_state_temporal_check`
 
 ### 1.1 Extended Table: `conversation_members`
 
@@ -96,9 +96,9 @@ This single predicate governs:
 ### 3.2 Hide Mutation (`ConversationsRepository.hide_conversation`)
 
 1. Lock member row: `SELECT is_hidden FROM conversation_members WHERE conversation_id = :cid AND user_id = :uid FOR UPDATE`. If missing → `None` (`404 conversation_unavailable`).
-2. `UPDATE conversation_members SET is_hidden = TRUE WHERE conversation_id = :cid AND user_id = :uid`.
+2. Compute `changed = not bool(row.is_hidden)`. If `changed`, execute `UPDATE conversation_members SET is_hidden = TRUE WHERE conversation_id = :cid AND user_id = :uid`.
 3. Commit. No other columns or rows are modified.
-4. Post-commit: `RealtimeBroker.publish_to_user(current_user_id, dm_hidden)`.
+4. Post-commit: if `changed` is `True`, `RealtimeBroker.publish_to_user(current_user_id, dm_hidden)` (matching `ReadStateResult.advanced` and `OpenDmResult.unhidden` to avoid redundant WS events on idempotent retries).
 
 ### 3.3 Clear Mutation (`ConversationsRepository.clear_conversation`)
 
@@ -129,10 +129,12 @@ This single predicate governs:
 - Never modifies `cleared_at`, `cleared_before_seq`, `last_read_seq`, or `last_read_at`.
 - Returns `(conversation_id, created, unhidden)`. If `unhidden` is `True`, service publishes `dm_unhidden` to `current_user_id`.
 
-### 3.5 Automatic Un-hide on Incoming Message (`MessagingRepository.create_message_and_touch_conversation`)
+### 3.5 Automatic Un-hide & Cutoff-Safe Timestamp on Incoming Message (`MessagingRepository.create_message_and_touch_conversation`)
 
-- Under the existing `conversations` `FOR UPDATE` lock, after inserting `MessageModel` and updating `conversations.last_message_at`:
-  `UPDATE conversation_members SET is_hidden = FALSE WHERE conversation_id = :cid AND is_hidden = TRUE`.
+- Under the existing `conversations` `FOR UPDATE` lock:
+  1. Compute `max_cleared_at` across `conversation_members` for `:cid` (`SELECT MAX(cleared_at) FROM conversation_members WHERE conversation_id = :cid`) and clamp `effective_created_at = max(v for v in (created_at, datetime.now(UTC), max_cleared_at) if v is not None)` before inserting `MessageModel`. This guarantees any message committed after a concurrent `clear_conversation` satisfies `(m.created_at, m.seq) > (cm.cleared_at, cm.cleared_before_seq)`.
+  2. Insert `MessageModel` with `created_at = effective_created_at` and update `conversations.last_message_at`.
+  3. Execute `UPDATE conversation_members SET is_hidden = FALSE WHERE conversation_id = :cid AND is_hidden = TRUE`.
 - Post-commit: existing `message_created` broadcast delivers the updated `ConversationSummary` to each participant's active sessions.
 
 ---
@@ -151,8 +153,10 @@ This single predicate governs:
 
 - `ConversationSummaryResponse` (`features/conversations/types.ts`): add optional `is_hidden?: boolean`.
 - `HideConversationResponse` & `ClearConversationResponse` (`features/conversations/types.ts`).
+- `useRealtimeControlStore` (`features/realtime/control-store.ts`, lightweight Zustand store aligned with `useDraftStore` and `useAuthStore`):
+  - `clearGenerationById: Record<string, number>` — incremented via `bumpClearGeneration(conversationId)` on local Clear success and `dm_cleared` WS event; read by `AppShell` into `<MessageFeed key={`${activeConversation.id}:${clearGeneration}`} />` so visit-scoped unread divider and `"Jump to latest"` state reset immediately (`FR-006`, `INV-4`) with zero `<Outlet />` prop drilling while `RealtimeProvider` stays mounted above `<Outlet />` (keeping WS alive on `/settings`).
+  - `hiddenHandler: ((conversationId: string) => void) | null` + `registerHiddenHandler` / `notifyConversationHidden` — `AppShell` registers its clean active-view closure handler on mount (and unregisters on unmount) so `dm_hidden` in `event-handlers.ts` immediately closes the active view cleanly without `"That conversation is not available."` and resets mobile focus/refs.
 - `AppShell` local UI state:
   - `clearDialogConversation: ConversationSummary | null` — controls `ClearConversationDialog` visibility and target DM.
-  - `clearGenerationById: Record<string, number>` — incremented on local Clear success and `dm_cleared` WS event; combined into `<MessageFeed key={`${activeConversation.id}:${clearGeneration}`} />` so visit-scoped unread divider and `"Jump to latest"` state reset immediately (`FR-006`, `INV-4`).
   - `isMenuOpen: boolean` (or active overlay tracking) — prevents `AppShell`'s global `Escape` listener from deselecting the active conversation while a menu or confirmation dialog is open (`INV-8`).
 - `useDraftStore` (`features/messaging/draft-store.ts`): existing `clearDraft(conversationId)` invoked on Hide success, Clear confirm success, `dm_hidden`, and `dm_cleared` (`FR-022`, `INV-5`).

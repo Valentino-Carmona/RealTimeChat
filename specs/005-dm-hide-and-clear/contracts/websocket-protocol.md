@@ -30,10 +30,10 @@ Emitted when the acting user hides a direct message (`POST /api/v1/conversations
 }
 ```
 
-**Client Handling (`applyRealtimeServerEvent` + `AppShell` callback)**:
+**Client Handling (`applyRealtimeServerEvent` + `useRealtimeControlStore`)**:
 1. Remove `conversation_id` from all cached `["conversations", ...]` list queries (`all`, `dm`, `groups`, `unread`) and remove `["conversations", "detail", conversation_id]`.
 2. Discard any unsent in-memory composer draft (`useDraftStore.getState().clearDraft(conversation_id)`).
-3. If `activeConversationId === conversation_id`, immediately navigate to `/` (`replace: true, state: null`) without displaying `"That conversation is not available."` (`FR-014`, `FR-018`).
+3. Invoke `useRealtimeControlStore.getState().notifyConversationHidden(conversation_id)`: if `AppShell` has `activeConversationId === conversation_id`, immediately navigate to `/` (`replace: true, state: null`) without displaying `"That conversation is not available."`, reset the direct-link un-hide guard ref for `conversation_id`, and restore mobile focus to the list container (`FR-014`, `FR-018`).
 
 ---
 
@@ -71,8 +71,8 @@ Emitted when the acting user reopens a previously hidden direct message via sear
 ```
 
 **Client Handling (`applyRealtimeServerEvent`)**:
-1. Upsert `payload.conversation` into matching cached `["conversations", ...]` queries (`all`, `dm`, and `unread` when `unread_count > 0`) sorted by `(effective_activity_at DESC, id ASC)`.
-2. Update `["conversations", "detail", conversation.id]` if present.
+1. Upsert `payload.conversation` (with `is_hidden: false` explicitly normalized in `toCachedSummary` for both `dm_unhidden` and `message_created`) into matching cached `["conversations", ...]` queries (`all`, `dm`, and `unread` when `unread_count > 0`) sorted by `(effective_activity_at DESC, id ASC)`.
+2. Update `["conversations", "detail", conversation.id]` if present (ensuring `is_hidden: false`).
 3. MUST NOT change the session's active open conversation or route (`FR-015`, `FR-018`).
 
 ---
@@ -97,7 +97,7 @@ Emitted when the acting user confirms Clear on a direct message (`POST /api/v1/c
 }
 ```
 
-**Client Handling (`applyRealtimeServerEvent` + `AppShell` callback)**:
+**Client Handling (`applyRealtimeServerEvent` + `useRealtimeControlStore`)**:
 1. Update all cached `["conversations", ...]` queries for `conversation_id`:
    - `last_message_preview: null`
    - `last_message_sender_id: null`
@@ -106,9 +106,9 @@ Emitted when the acting user confirms Clear on a direct message (`POST /api/v1/c
    - `last_read_seq: payload.last_read_seq`
    - Keep `effective_activity_at` and `last_message_at` unchanged (no sidebar reorder).
    - Remove `conversation_id` from the `unread` filter cache.
-2. Update `["messages", conversation_id]` cache: prune every cached message where `(Date.parse(m.created_at) < Date.parse(cleared_at)) || (Date.parse(m.created_at) === Date.parse(cleared_at) && m.seq <= cleared_before_seq)`. If zero messages remain, set to a single empty page `{ items: [], has_more: false, next_cursor: null }`; otherwise preserve remaining post-clear messages with `has_more: false, next_cursor: null`.
+2. Update `["messages", conversation_id]` cache: prune every cached message at or prior to the monotonic cutoff using `m.seq <= cleared_before_seq` as the primary authoritative bound (avoiding JS `Date.parse()` sub-millisecond truncation against PostgreSQL microsecond `TIMESTAMPTZ`), combined with microsecond-safe UTC string comparison when `cleared_before_seq === 0` or timestamps differ. If zero messages remain, set to a single empty page `{ items: [], has_more: false, next_cursor: null }`; otherwise preserve remaining post-clear messages with `has_more: false, next_cursor: null`.
 3. Discard any unsent in-memory composer draft (`useDraftStore.getState().clearDraft(conversation_id)`).
-4. Notify `AppShell` to increment `clearGenerationById[conversation_id]` so `MessageFeed` immediately resets visit-scoped unread divider and `"Jump to latest"` state (`FR-006`, `INV-4`).
+4. Call `useRealtimeControlStore.getState().bumpClearGeneration(conversation_id)` so `AppShell` re-keys `MessageFeed` and immediately resets visit-scoped unread divider and `"Jump to latest"` state (`FR-006`, `INV-4`).
 
 ---
 
