@@ -14,6 +14,7 @@ from app.modules.accounts.api.dependencies import (
 )
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.conversations.api.schemas import (
+    CombinedSearchResponse,
     ConversationListResponse,
     ConversationSummaryResponse,
     MarkReadRequest,
@@ -121,3 +122,25 @@ async def mark_conversation_read(
         requested_seq=payload.last_read_seq,
     )
     return MarkReadResponse.from_result(result)
+
+
+search_router = APIRouter(prefix="/api/v1", tags=["search"])
+
+
+@search_router.get(
+    "/search",
+    response_model=CombinedSearchResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def search_combined(
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    q: Annotated[str, Query(max_length=100)] = "",
+) -> CombinedSearchResponse:
+    service = ConversationsService(session=session, rate_limiter=rate_limiter)
+    result = await service.search_combined(
+        current_user_id=current_user.id,
+        raw_query=q,
+    )
+    return CombinedSearchResponse.from_result(result)

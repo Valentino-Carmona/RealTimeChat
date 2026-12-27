@@ -5,11 +5,21 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import CONVERSATION_READ_USER_RULE, DM_OPEN_USER_RULE, RateLimiter
+from app.core.rate_limit import (
+    CONVERSATION_READ_USER_RULE,
+    DM_OPEN_USER_RULE,
+    SIDEBAR_SEARCH_USER_RULE,
+    RateLimiter,
+)
+from app.modules.accounts.domain.entities import (
+    MAX_DIRECTORY_RESULTS,
+    normalize_directory_query,
+)
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.conversations.application.cursor import decode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
     OpenDmResult,
@@ -189,3 +199,27 @@ class ConversationsService:
             await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
 
         return result
+
+    async def search_combined(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_query: str,
+    ) -> CombinedSearchResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"sidebar_search:user:{current_user_id}",
+                SIDEBAR_SEARCH_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        normalized = normalize_directory_query(raw_query)
+        if normalized is None:
+            return CombinedSearchResult(conversations=[], users=[])
+
+        return await self._repo.search_combined(
+            user_id=current_user_id,
+            normalized=normalized,
+            limit=MAX_DIRECTORY_RESULTS,
+        )

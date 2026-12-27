@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.accounts.api.schemas import DirectoryUserEntryResponse
 from app.modules.conversations.domain.entities import (
+    CombinedSearchResult,
     ConversationSummary,
     OpenDmResult,
     ReadStateResult,
@@ -93,4 +94,18 @@ class OpenDmResponse(BaseModel):
         return cls(
             conversation=ConversationSummaryResponse.from_entity(result.conversation),
             created=result.created,
+        )
+
+
+class CombinedSearchResponse(BaseModel):
+    conversations: list[ConversationSummaryResponse]
+    users: list[DirectoryUserEntryResponse]
+
+    @classmethod
+    def from_result(cls, result: CombinedSearchResult) -> CombinedSearchResponse:
+        return cls(
+            conversations=[
+                ConversationSummaryResponse.from_entity(item) for item in result.conversations
+            ],
+            users=[DirectoryUserEntryResponse.from_entity(user) for user in result.users],
         )
