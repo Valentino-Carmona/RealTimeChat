@@ -13,7 +13,7 @@ from app.modules.accounts.domain.entities import DirectoryUserEntry
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.conversations.application.service import ConversationsService
-from app.modules.conversations.domain.entities import ConversationSummary
+from app.modules.conversations.domain.entities import ConversationPage, ConversationSummary
 from app.modules.conversations.domain.errors import ConversationUnavailableError
 from app.modules.conversations.infrastructure.repository import ConversationsRepository
 from app.modules.messaging.application.cursor import encode_message_cursor
@@ -39,9 +39,10 @@ async def test_conversations_service_uses_injected_repositories() -> None:
     conv_id = uuid4()
     expected = _make_summary(conv_id, bob_id)
 
+    expected_page = ConversationPage(items=[expected], has_more=False, next_cursor=None)
     session = AsyncMock(spec=AsyncSession)
     repo = AsyncMock(spec=ConversationsRepository)
-    repo.list_visible_dms.return_value = [expected]
+    repo.list_visible_dms.return_value = expected_page
     repo.get_or_create_dm.return_value = (conv_id, True)
     repo.get_conversation_for_member.return_value = expected
     repo.is_member.return_value = True
@@ -57,8 +58,8 @@ async def test_conversations_service_uses_injected_repositories() -> None:
     )
 
     listed = await service.list_visible_dms(current_user_id=alice_id, limit=10)
-    assert listed == [expected]
-    repo.list_visible_dms.assert_awaited_once_with(user_id=alice_id, limit=10)
+    assert listed == expected_page
+    repo.list_visible_dms.assert_awaited_once_with(user_id=alice_id, limit=10, cursor=None)
 
     opened = await service.open_or_create_dm(current_user_id=alice_id, raw_recipient_id=str(bob_id))
     assert opened.created is True

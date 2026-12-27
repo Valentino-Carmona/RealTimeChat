@@ -11,6 +11,7 @@ const CURRENT_USER: UserProfile = {
   username: "alice_v",
   email: "alice@example.com",
   created_at: "2026-12-01T10:00:00Z",
+  updated_at: "2026-12-01T10:00:00Z",
 };
 
 function renderSidebar(

@@ -183,6 +183,6 @@ class ConversationsService:
                     last_read_at=result.last_read_at,
                 ),
             )
-            await self._realtime_broker.publish_to_user(current_user_id, event)
+            await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
 
         return result

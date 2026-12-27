@@ -390,8 +390,9 @@ class ConversationsRepository:
             "WHERE conversation_id = :conversation_id"
         )
         max_seq = int(
-            (await self._session.execute(max_seq_stmt, {"conversation_id": conversation_id}))
-            .scalar_one()
+            (
+                await self._session.execute(max_seq_stmt, {"conversation_id": conversation_id})
+            ).scalar_one()
         )
         effective_seq = max_seq if requested_seq is None else min(requested_seq, max_seq)
 

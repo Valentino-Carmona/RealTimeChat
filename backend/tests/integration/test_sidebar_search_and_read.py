@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -11,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import CONVERSATION_READ_USER_RULE, InMemoryRateLimiter
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
-from app.modules.realtime.domain.events import EventEnvelope
 
 pytestmark = pytest.mark.asyncio
 
@@ -260,8 +260,8 @@ async def test_list_and_get_conversation_include_preview_unread_and_empty_dm_con
     assert m2.status_code == 201
     m2_seq = m2.json()["seq"]
 
-    # Alice's sidebar: dm_id on top (unread=1 from Bob, preview collapsed & truncated to 200 + ellipsis),
-    # empty_id below (preview=None, unread=0, sender=None).
+    # Alice's sidebar: dm_id on top (unread=1 from Bob, preview collapsed and
+    # truncated to 200 chars + ellipsis), empty_id below (preview=None, unread=0, sender=None).
     alice_list = await client.get("/api/v1/conversations", headers=alice_headers)
     assert alice_list.status_code == 200
     items = alice_list.json()["items"]
@@ -332,11 +332,11 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
     bob_headers = _auth_headers(bob)
     charlie_headers = _auth_headers(charlie)
 
-    published: list[tuple[UUID, EventEnvelope]] = []
+    published: list[tuple[UUID, dict[str, Any]]] = []
     broker = app.state.realtime_broker
     original_publish = broker.publish_to_user
 
-    async def _spy_publish(user_id: UUID, event: EventEnvelope) -> None:
+    async def _spy_publish(user_id: UUID, event: dict[str, Any]) -> None:
         published.append((user_id, event))
         await original_publish(user_id, event)
 
@@ -432,8 +432,8 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
     assert first_body["last_read_at"] is not None
     assert len(published) == 1
     assert published[0][0] == UUID(_user_id(bob))
-    assert published[0][1].type == "read_state_updated"
-    assert published[0][1].to_dict()["payload"]["unread_count"] == 2
+    assert published[0][1]["type"] == "read_state_updated"
+    assert published[0][1]["payload"]["unread_count"] == 2
 
     published.clear()
 
@@ -461,9 +461,9 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
     assert clamp_body["first_unread_seq"] is None
     assert clamp_body["last_read_at"] is not None
     assert len(published) == 1
-    assert published[0][1].type == "read_state_updated"
-    assert published[0][1].to_dict()["payload"]["last_read_seq"] == seqs[2]
-    assert published[0][1].to_dict()["payload"]["unread_count"] == 0
+    assert published[0][1]["type"] == "read_state_updated"
+    assert published[0][1]["payload"]["last_read_seq"] == seqs[2]
+    assert published[0][1]["payload"]["unread_count"] == 0
 
 
 async def test_mark_conversation_read_enforces_rate_limit(
