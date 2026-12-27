@@ -668,3 +668,59 @@ def test_seam_events_dispatch_through_in_memory_broker(
         assert bob_id != alice_id
         ws_bob.send_json({"v": 1, "type": "ping"})
         assert ws_bob.receive_json()["type"] == "pong"
+
+
+def test_ws_enforces_frame_rate_limit_and_connection_limit(
+    test_settings: Settings,
+) -> None:
+    from app.modules.realtime.api.router import MAX_CLIENT_FRAMES_PER_WINDOW
+    from app.modules.realtime.infrastructure.in_memory_broker import InMemoryRealtimeBroker
+
+    limited_broker = InMemoryRealtimeBroker(
+        max_connections_per_user=1,
+        max_connections_per_session=1,
+        max_global_connections=10,
+    )
+    application = create_app(
+        test_settings,
+        email_sender=FakeEmailSender(),
+        rate_limiter=InMemoryRateLimiter(),
+        realtime_broker=limited_broker,
+        ws_ticket_store=InMemoryWsTicketStore(),
+    )
+    with TestClient(application) as tc:
+        _call_portal(tc, _truncate_db, application.state.db_engine)
+        alice = _register_user(
+            tc,
+            display_name="Alice Limit",
+            username="alice_limit",
+            email="alice_limit@example.com",
+        )
+        t1 = _issue_ticket(tc, alice["access_token"])
+        t2 = _issue_ticket(tc, alice["access_token"])
+
+        with tc.websocket_connect(
+            f"/api/v1/ws?ticket={t1}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as ws1:
+            assert ws1.receive_json()["type"] == "connected"
+            with (
+                pytest.raises(WebSocketDisconnect) as exc_conn_limit,
+                tc.websocket_connect(
+                    f"/api/v1/ws?ticket={t2}",
+                    headers={"origin": ALLOWED_ORIGIN},
+                ),
+            ):
+                pass
+            assert exc_conn_limit.value.code == 1008
+
+            for _ in range(MAX_CLIENT_FRAMES_PER_WINDOW):
+                ws1.send_json({"v": 1, "type": "ping"})
+                assert ws1.receive_json()["type"] == "pong"
+
+            ws1.send_json({"v": 1, "type": "ping"})
+            with pytest.raises(WebSocketDisconnect) as exc_frame_limit:
+                ws1.receive_json()
+            assert exc_frame_limit.value.code == 1008
+
+        _call_portal(tc, _truncate_db, application.state.db_engine)

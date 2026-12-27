@@ -12,7 +12,15 @@ class RealtimeConnection(Protocol):
     async def close(self, code: int = 1000, reason: str | None = None) -> None: ...
 
 
+class ConnectionLimitExceededError(Exception):
+    """Raised when registering a WebSocket connection exceeds configured limits."""
+
+
 class RealtimeBroker(Protocol):
+    def can_accept_connection(self, *, user_id: UUID, session_id: UUID) -> bool:
+        """Return whether a new connection is within user, session, and global limits."""
+        ...
+
     async def register_connection(
         self,
         *,

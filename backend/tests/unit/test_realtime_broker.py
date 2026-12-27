@@ -203,3 +203,71 @@ async def test_send_to_connection_and_close_connection_are_serialized() -> None:
     await broker.close_connection(conn_id, code=1009, reason="Message too large")
     assert ws.closed_codes == [(1009, "Message too large")]
     assert broker.active_connection_count() == 0
+
+
+async def test_connection_limits_per_user_session_and_global() -> None:
+    import pytest
+
+    from app.modules.realtime.domain.ports import ConnectionLimitExceededError
+
+    broker = InMemoryRealtimeBroker(
+        max_connections_per_user=3,
+        max_connections_per_session=2,
+        max_global_connections=4,
+    )
+    user_a = uuid4()
+    user_b = uuid4()
+    session_a1 = uuid4()
+    session_a2 = uuid4()
+    future = datetime.now(UTC) + timedelta(hours=1)
+
+    await broker.register_connection(
+        websocket=FakeWebSocket(),
+        user_id=user_a,
+        session_id=session_a1,
+        session_expires_at=future,
+    )
+    await broker.register_connection(
+        websocket=FakeWebSocket(),
+        user_id=user_a,
+        session_id=session_a1,
+        session_expires_at=future,
+    )
+    assert broker.can_accept_connection(user_id=user_a, session_id=session_a1) is False
+    with pytest.raises(ConnectionLimitExceededError):
+        await broker.register_connection(
+            websocket=FakeWebSocket(),
+            user_id=user_a,
+            session_id=session_a1,
+            session_expires_at=future,
+        )
+
+    await broker.register_connection(
+        websocket=FakeWebSocket(),
+        user_id=user_a,
+        session_id=session_a2,
+        session_expires_at=future,
+    )
+    assert broker.can_accept_connection(user_id=user_a, session_id=uuid4()) is False
+    with pytest.raises(ConnectionLimitExceededError):
+        await broker.register_connection(
+            websocket=FakeWebSocket(),
+            user_id=user_a,
+            session_id=uuid4(),
+            session_expires_at=future,
+        )
+
+    await broker.register_connection(
+        websocket=FakeWebSocket(),
+        user_id=user_b,
+        session_id=uuid4(),
+        session_expires_at=future,
+    )
+    assert broker.can_accept_connection(user_id=uuid4(), session_id=uuid4()) is False
+    with pytest.raises(ConnectionLimitExceededError):
+        await broker.register_connection(
+            websocket=FakeWebSocket(),
+            user_id=uuid4(),
+            session_id=uuid4(),
+            session_expires_at=future,
+        )
