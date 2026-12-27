@@ -316,6 +316,39 @@ def test_json_formatter_redacts_message_body() -> None:
     assert secret_text not in serialized
 
 
+def test_json_formatter_redacts_websocket_ticket() -> None:
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+
+    logger = logging.getLogger("test.ws_ticket_redaction")
+    logger.handlers.clear()
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+    raw_ticket = "ws-ticket-secret-value-123"
+    logger.info(
+        "ws handshake /api/v1/ws?ticket=%s&v=1",
+        raw_ticket,
+        extra={
+            "event": "ws_debug",
+            "ticket": raw_ticket,
+            "ws_ticket": raw_ticket,
+        },
+    )
+
+    serialized = stream.getvalue()
+    payload = json.loads(serialized.strip())
+    assert payload["ticket"] == "[REDACTED]"
+    assert payload["ws_ticket"] == "[REDACTED]"
+    assert "ticket=[REDACTED]&v=1" in payload["message"]
+    assert raw_ticket not in serialized
+    assert redact_sensitive_data(f"/api/v1/ws?ticket={raw_ticket}") == (
+        "/api/v1/ws?ticket=[REDACTED]"
+    )
+
+
 @pytest.mark.parametrize(
     "path",
     [
