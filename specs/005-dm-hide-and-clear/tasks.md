@@ -50,7 +50,7 @@
 
 ### Frontend Shared Zero-Dependency WCAG 2.2 AA Action Menu Primitive
 
-- [ ] T007 [P] [RED] Write failing unit tests for `ConversationActionMenu` (WAI-ARIA `aria-haspopup="menu"`, `aria-expanded`, `aria-controls`, `role="menu"`, `role="menuitem"`, `44x44px` trigger and `min-h-11` menu items, `ArrowDown`/`ArrowUp`/`Home`/`End` keyboard navigation, outside-click dismissal, and `Escape` calling `preventDefault`/`stopPropagation` and restoring focus to trigger) in `frontend/tests/unit/conversation-action-menu.test.tsx` (covers FR-003, FR-012, FR-021, INV-5, INV-8, R-06, R-07)
+- [X] T007 [P] [RED] Write failing unit tests for `ConversationActionMenu` (WAI-ARIA `aria-haspopup="menu"`, `aria-expanded`, `aria-controls`, `role="menu"`, `role="menuitem"`, `44x44px` trigger and `min-h-11` menu items, `ArrowDown`/`ArrowUp`/`Home`/`End` keyboard navigation, outside-click dismissal, and `Escape` calling `preventDefault`/`stopPropagation` and restoring focus to trigger) in `frontend/tests/unit/conversation-action-menu.test.tsx` (covers FR-003, FR-012, FR-021, INV-5, INV-8, R-06, R-07)
 - [ ] T008 [GREEN] Implement zero-dependency WCAG 2.2 AA `ConversationActionMenu` in `frontend/src/features/conversations/components/ConversationActionMenu.tsx` to pass T007 (depends on T007; covers FR-003, FR-012, FR-021, INV-5, INV-8, R-06, R-07)
 
 **Checkpoint**: Foundational schema (`0007`), domain/WS control events, rate limits, and shared accessible menu primitive are green. User story phases can now execute.
