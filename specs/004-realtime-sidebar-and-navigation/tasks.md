@@ -171,7 +171,7 @@
 
 ### Components: `UnreadDivider` & `JumpToLatestButton`
 
-- [ ] T043 [P] [US5] [RED] Write failing unit tests for `UnreadDivider` (`role="separator"`, exact `"Unread messages"` text, contrast tokens) and `JumpToLatestButton` (`min-h-11`, `>= 44x44px`, exact `"Jump to latest"` label, waiting count badge `1..99` / `"99+"`, exact `aria-label` when `pendingNewCount > 0`) in `frontend/tests/unit/unread-and-jump-controls.test.tsx` (covers FR-023, FR-026, FR-027, FR-031, INV-6, INV-8)
+- [X] T043 [P] [US5] [RED] Write failing unit tests for `UnreadDivider` (`role="separator"`, exact `"Unread messages"` text, contrast tokens) and `JumpToLatestButton` (`min-h-11`, `>= 44x44px`, exact `"Jump to latest"` label, waiting count badge `1..99` / `"99+"`, exact `aria-label` when `pendingNewCount > 0`) in `frontend/tests/unit/unread-and-jump-controls.test.tsx` (covers FR-023, FR-026, FR-027, FR-031, INV-6, INV-8)
 - [ ] T044 [US5] [GREEN] Implement `frontend/src/features/messaging/components/UnreadDivider.tsx` and `frontend/src/features/messaging/components/JumpToLatestButton.tsx` to pass T043 (depends on T004, T043; covers FR-023, FR-026, FR-027, FR-031, INV-6, INV-8)
 
 ### `VisitReadTracker`, `>50` Unread Deferral & Scroll Stability
