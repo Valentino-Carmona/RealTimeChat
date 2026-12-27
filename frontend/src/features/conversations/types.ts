@@ -28,6 +28,7 @@ export interface ConversationSummaryResponse {
   unread_count?: number;
   first_unread_seq?: number | null;
   last_read_seq?: number | null;
+  is_hidden?: boolean;
 }
 
 export interface ConversationListResponse {
@@ -47,4 +48,17 @@ export interface MarkReadResponse {
 export interface OpenDmResponse {
   conversation: ConversationSummaryResponse;
   created: boolean;
+}
+
+export interface HideConversationResponse {
+  conversation_id: string;
+  is_hidden: boolean;
+}
+
+export interface ClearConversationResponse {
+  conversation_id: string;
+  cleared_at: string;
+  cleared_before_seq: number;
+  last_read_seq: number | null;
+  unread_count: number;
 }
