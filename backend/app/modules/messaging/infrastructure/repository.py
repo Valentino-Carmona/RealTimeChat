@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Select, func, select, tuple_, update
@@ -17,10 +16,10 @@ from app.modules.messaging.domain.entities import MessageRecord
 from app.modules.messaging.infrastructure.models import MessageModel
 
 
-def apply_message_visibility_cutoff[TStmt: Select[Any]](
-    stmt: TStmt,
+def apply_message_visibility_cutoff[*Ts](
+    stmt: Select[*Ts],
     visibility: ParticipantVisibility | None,
-) -> TStmt:
+) -> Select[*Ts]:
     """Apply the authoritative per-user DM clear cutoff to any message query.
 
     Shared seam for feed pagination and Sprint 5 (US-34) in-conversation search.

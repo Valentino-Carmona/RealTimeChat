@@ -77,7 +77,7 @@ export function ConversationActionMenu({
         triggerRef.current?.focus();
       }
     },
-    [setOpenState],
+    [setOpenState, triggerRef],
   );
 
   const getEnabledIndices = useCallback((): number[] => {

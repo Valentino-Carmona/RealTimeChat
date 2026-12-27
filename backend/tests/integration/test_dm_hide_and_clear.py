@@ -381,7 +381,9 @@ async def test_clear_dm_auth_not_found_and_rate_limit(
         headers=_auth_headers(bob),
     )
     assert logout_resp.status_code in (200, 204)
-    revoked = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=_auth_headers(bob))
+    revoked = await client.post(
+        f"/api/v1/conversations/{conv_id}/clear", headers=_auth_headers(bob)
+    )
     assert revoked.status_code == 401
 
 
@@ -639,4 +641,3 @@ async def test_messages_endpoint_enforces_clear_cutoff_pagination_and_fresh_mess
     )
     assert alice_post_skew.status_code == 200
     assert [m["body"] for m in alice_post_skew.json()["items"]] == ["Post-skew fresh message"]
-

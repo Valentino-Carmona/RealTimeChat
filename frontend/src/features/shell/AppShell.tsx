@@ -420,6 +420,22 @@ export function AppShell({
     setShowMediaRejectedNotice(false);
   }, [activeConversationId]);
 
+  const activeHeaderMenuItems = useMemo<ConversationActionMenuItem[]>(() => {
+    if (!activeConversation || activeConversation.type === "group") {
+      return [];
+    }
+    return [
+      {
+        id: "clear-chat",
+        label: "Clear chat",
+        icon: Trash2,
+        destructive: true,
+        disabled: clearConversation.isPending,
+        onSelect: () => handleOpenClearDialog(activeConversation),
+      },
+    ];
+  }, [activeConversation, clearConversation.isPending, handleOpenClearDialog]);
+
   if (!user) {
     return null;
   }
@@ -509,22 +525,6 @@ export function AppShell({
       <ArrowLeft aria-hidden="true" className="h-5 w-5" />
     </Button>
   );
-
-  const activeHeaderMenuItems = useMemo<ConversationActionMenuItem[]>(() => {
-    if (!activeConversation || activeConversation.type === "group") {
-      return [];
-    }
-    return [
-      {
-        id: "clear-chat",
-        label: "Clear chat",
-        icon: Trash2,
-        destructive: true,
-        disabled: clearConversation.isPending,
-        onSelect: () => handleOpenClearDialog(activeConversation),
-      },
-    ];
-  }, [activeConversation, clearConversation.isPending, handleOpenClearDialog]);
 
   const activeHeaderActionsMenu =
     activeConversation && activeHeaderMenuItems.length > 0 ? (

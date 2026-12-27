@@ -44,9 +44,10 @@ export function ClearConversationDialog({
   }, [open, restoreFocusRef]);
 
   useEffect(() => {
+    const restoreTarget = restoreFocusRef?.current ?? null;
     return () => {
       if (wasOpenRef.current) {
-        const target = restoreFocusRef?.current ?? previousFocusedElementRef.current;
+        const target = restoreTarget ?? previousFocusedElementRef.current;
         previousFocusedElementRef.current = null;
         wasOpenRef.current = false;
         target?.focus();
