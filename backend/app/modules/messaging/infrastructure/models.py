@@ -39,6 +39,12 @@ class MessageModel(Base):
             desc("created_at"),
             desc("seq"),
         ),
+        Index(
+            "idx_messages_conversation_seq_sender",
+            "conversation_id",
+            desc("seq"),
+            "sender_id",
+        ),
         Index("idx_messages_sender_id", "sender_id"),
     )
 
