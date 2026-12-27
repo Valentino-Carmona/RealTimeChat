@@ -433,7 +433,7 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
     assert len(published) == 1
     assert published[0][0] == UUID(_user_id(bob))
     assert published[0][1].type == "read_state_updated"
-    assert published[0][1].payload["unread_count"] == 2
+    assert published[0][1].to_dict()["payload"]["unread_count"] == 2
 
     published.clear()
 
@@ -462,8 +462,8 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
     assert clamp_body["last_read_at"] is not None
     assert len(published) == 1
     assert published[0][1].type == "read_state_updated"
-    assert published[0][1].payload["last_read_seq"] == seqs[2]
-    assert published[0][1].payload["unread_count"] == 0
+    assert published[0][1].to_dict()["payload"]["last_read_seq"] == seqs[2]
+    assert published[0][1].to_dict()["payload"]["unread_count"] == 0
 
 
 async def test_mark_conversation_read_enforces_rate_limit(

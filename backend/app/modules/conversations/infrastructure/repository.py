@@ -12,6 +12,7 @@ from app.modules.conversations.application.cursor import encode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
     ConversationPage,
     ConversationSummary,
+    ReadStateResult,
     format_message_preview,
 )
 from app.modules.conversations.infrastructure.models import (
@@ -357,3 +358,104 @@ class ConversationsRepository:
             )
             results.append((row.viewer_id, summary))
         return results
+
+    async def mark_conversation_read(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: UUID,
+        requested_seq: int | None,
+        now_utc: datetime,
+    ) -> ReadStateResult | None:
+        member_stmt = (
+            select(
+                ConversationMemberModel.last_read_seq,
+                ConversationMemberModel.last_read_at,
+            )
+            .where(
+                ConversationMemberModel.conversation_id == conversation_id,
+                ConversationMemberModel.user_id == user_id,
+            )
+            .with_for_update()
+        )
+        member_row = (await self._session.execute(member_stmt)).one_or_none()
+        if member_row is None:
+            return None
+
+        prev_seq: int | None = member_row.last_read_seq
+        prev_read_at: datetime | None = member_row.last_read_at
+
+        max_seq_stmt = text(
+            "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM messages "
+            "WHERE conversation_id = :conversation_id"
+        )
+        max_seq = int(
+            (await self._session.execute(max_seq_stmt, {"conversation_id": conversation_id}))
+            .scalar_one()
+        )
+        effective_seq = max_seq if requested_seq is None else min(requested_seq, max_seq)
+
+        new_seq = prev_seq
+        new_read_at = prev_read_at
+        advanced = False
+
+        if max_seq > 0 and effective_seq > 0:
+            prev_coalesced = prev_seq if prev_seq is not None else 0
+            if effective_seq > prev_coalesced:
+                update_stmt = text(
+                    """
+                    UPDATE conversation_members
+                    SET last_read_seq = GREATEST(COALESCE(last_read_seq, 0), :effective_seq),
+                        last_read_at = CASE
+                            WHEN COALESCE(last_read_seq, 0) < :effective_seq THEN :now_utc
+                            ELSE last_read_at
+                        END
+                    WHERE conversation_id = :conversation_id
+                      AND user_id = :user_id
+                    RETURNING last_read_seq, last_read_at
+                    """
+                )
+                updated = (
+                    await self._session.execute(
+                        update_stmt,
+                        {
+                            "effective_seq": effective_seq,
+                            "now_utc": now_utc,
+                            "conversation_id": conversation_id,
+                            "user_id": user_id,
+                        },
+                    )
+                ).one()
+                new_seq = int(updated.last_read_seq) if updated.last_read_seq is not None else None
+                new_read_at = updated.last_read_at
+                advanced = True
+
+        unread_stmt = text(
+            """
+            SELECT
+                COUNT(*)::bigint AS unread_count,
+                MIN(m.seq) AS first_unread_seq
+            FROM messages m
+            WHERE m.conversation_id = :conversation_id
+              AND m.sender_id <> :user_id
+              AND m.seq > :cursor_seq
+            """
+        )
+        unread_row = (
+            await self._session.execute(
+                unread_stmt,
+                {
+                    "conversation_id": conversation_id,
+                    "user_id": user_id,
+                    "cursor_seq": new_seq if new_seq is not None else 0,
+                },
+            )
+        ).one()
+        return ReadStateResult(
+            conversation_id=conversation_id,
+            last_read_seq=new_seq,
+            unread_count=int(unread_row.unread_count),
+            first_unread_seq=unread_row.first_unread_seq,
+            last_read_at=new_read_at,
+            advanced=advanced,
+        )

@@ -4,16 +4,46 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.accounts.api.schemas import DirectoryUserEntryResponse
-from app.modules.conversations.domain.entities import ConversationSummary, OpenDmResult
+from app.modules.conversations.domain.entities import (
+    ConversationSummary,
+    OpenDmResult,
+    ReadStateResult,
+)
+
+MAX_BIGINT = 9_223_372_036_854_775_807
 
 
 class OpenDmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     recipient_id: str
+
+
+class MarkReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    last_read_seq: int | None = Field(default=None, ge=0, le=MAX_BIGINT)
+
+
+class MarkReadResponse(BaseModel):
+    conversation_id: UUID
+    last_read_seq: int | None
+    unread_count: int
+    first_unread_seq: int | None
+    last_read_at: datetime | None
+
+    @classmethod
+    def from_result(cls, result: ReadStateResult) -> MarkReadResponse:
+        return cls(
+            conversation_id=result.conversation_id,
+            last_read_seq=result.last_read_seq,
+            unread_count=result.unread_count,
+            first_unread_seq=result.first_unread_seq,
+            last_read_at=result.last_read_at,
+        )
 
 
 class ConversationSummaryResponse(BaseModel):

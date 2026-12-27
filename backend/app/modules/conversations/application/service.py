@@ -5,7 +5,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import DM_OPEN_USER_RULE, RateLimiter
+from app.core.rate_limit import CONVERSATION_READ_USER_RULE, DM_OPEN_USER_RULE, RateLimiter
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.conversations.application.cursor import decode_sidebar_cursor
@@ -13,6 +13,7 @@ from app.modules.conversations.domain.entities import (
     ConversationPage,
     ConversationSummary,
     OpenDmResult,
+    ReadStateResult,
     canonical_dm_pair,
     parse_identifier,
 )
@@ -21,6 +22,11 @@ from app.modules.conversations.infrastructure.repository import (
     DEFAULT_SIDEBAR_PAGE_SIZE,
     ConversationsRepository,
 )
+from app.modules.realtime.domain.events import (
+    ReadStateUpdatedPayload,
+    build_event_envelope,
+)
+from app.modules.realtime.domain.ports import RealtimeBroker
 
 
 class ConversationsService:
@@ -31,6 +37,7 @@ class ConversationsService:
         rate_limiter: RateLimiter | None = None,
         repo: ConversationsRepository | None = None,
         accounts_repo: AccountsRepository | None = None,
+        realtime_broker: RealtimeBroker | None = None,
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
@@ -38,6 +45,7 @@ class ConversationsService:
         self._accounts_repo = (
             accounts_repo if accounts_repo is not None else AccountsRepository(session)
         )
+        self._realtime_broker = realtime_broker
 
     async def list_visible_dms(
         self,
@@ -135,3 +143,46 @@ class ConversationsService:
             latest_message_sender_id=latest_message_sender_id,
             latest_message_created_at=latest_message_created_at,
         )
+
+    async def mark_conversation_read(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+        requested_seq: int | None,
+    ) -> ReadStateResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"conv_read:user:{current_user_id}",
+                CONVERSATION_READ_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        now_utc = datetime.now(UTC)
+        result = await self._repo.mark_conversation_read(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+            requested_seq=requested_seq,
+            now_utc=now_utc,
+        )
+        if result is None:
+            raise ConversationUnavailableError()
+
+        await self._session.commit()
+
+        if result.advanced and self._realtime_broker is not None:
+            event = build_event_envelope(
+                "read_state_updated",
+                ReadStateUpdatedPayload(
+                    conversation_id=result.conversation_id,
+                    last_read_seq=result.last_read_seq,
+                    unread_count=result.unread_count,
+                    first_unread_seq=result.first_unread_seq,
+                    last_read_at=result.last_read_at,
+                ),
+            )
+            await self._realtime_broker.publish_to_user(current_user_id, event)
+
+        return result
