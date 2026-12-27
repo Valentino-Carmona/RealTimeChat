@@ -150,6 +150,20 @@ async def test_request_input_length_and_body_size_limits() -> None:
             )
             assert resp.status_code == 413
             assert resp.json()["error"]["code"] == "payload_too_large"
+
+            async def chunked_oversized() -> Any:
+                chunk = b"x" * (MAX_REQUEST_BODY_BYTES // 2 + 1024)
+                yield chunk
+                yield chunk
+
+            chunked_resp = await client.post(
+                "/api/v1/auth/login",
+                content=chunked_oversized(),
+                headers={"Content-Type": "application/json"},
+            )
+            assert chunked_resp.status_code == 413
+            assert chunked_resp.json()["error"]["code"] == "payload_too_large"
+            assert chunked_resp.headers.get("X-Content-Type-Options") == "nosniff"
     finally:
         await engine.dispose()
 

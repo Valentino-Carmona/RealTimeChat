@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import Settings, get_settings
 from app.core.database import build_async_engine, build_session_factory
@@ -39,6 +40,105 @@ _NO_STORE_PREFIXES = (
     "/api/v1/search",
 )
 MAX_REQUEST_BODY_BYTES = 64 * 1024
+_BODY_EXEMPT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+class _RequestBodyLimitMiddleware:
+    """Enforce MAX_REQUEST_BODY_BYTES for both Content-Length and chunked HTTP bodies."""
+
+    def __init__(self, app: ASGIApp, *, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> None:
+        self._app = app
+        self._max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        path: str = scope.get("path", "")
+        method: str = scope.get("method", "GET").upper()
+        if path.startswith("/api/v1/__test__/") or method in _BODY_EXEMPT_METHODS:
+            await self._app(scope, receive, send)
+            return
+
+        content_length_raw: bytes | None = None
+        for name, value in scope.get("headers", ()):
+            if name.lower() == b"content-length":
+                content_length_raw = value
+                break
+
+        if content_length_raw is not None:
+            try:
+                content_length = int(content_length_raw.decode("ascii"))
+            except (UnicodeDecodeError, ValueError):
+                response = JSONResponse(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    content=build_error_payload(
+                        code="invalid_request",
+                        message="Invalid Content-Length header.",
+                    ),
+                )
+                await response(scope, receive, send)
+                return
+            if content_length > self._max_bytes:
+                response = JSONResponse(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    content=build_error_payload(
+                        code="payload_too_large",
+                        message="Request body is too large.",
+                    ),
+                )
+                await response(scope, receive, send)
+                return
+            if content_length < 0:
+                response = JSONResponse(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    content=build_error_payload(
+                        code="invalid_request",
+                        message="Invalid Content-Length header.",
+                    ),
+                )
+                await response(scope, receive, send)
+                return
+            await self._app(scope, receive, send)
+            return
+
+        chunks: list[bytes] = []
+        total_bytes = 0
+        more_body = True
+        while more_body:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            body_chunk = message.get("body", b"")
+            total_bytes += len(body_chunk)
+            if total_bytes > self._max_bytes:
+                response = JSONResponse(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    content=build_error_payload(
+                        code="payload_too_large",
+                        message="Request body is too large.",
+                    ),
+                )
+                await response(scope, receive, send)
+                return
+            if body_chunk:
+                chunks.append(body_chunk)
+            more_body = bool(message.get("more_body", False))
+
+        buffered_body = b"".join(chunks)
+        body_sent = False
+
+        async def replay_receive() -> Message:
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": buffered_body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        await self._app(scope, replay_receive, send)
 
 
 def _build_email_sender(settings: Settings) -> EmailSender:
@@ -98,31 +198,13 @@ def create_app(
 
     register_exception_handlers(app)
 
+    app.add_middleware(_RequestBodyLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
+
     @app.middleware("http")
     async def security_headers_middleware(
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
-        if not request.url.path.startswith("/api/v1/__test__/"):
-            raw_content_length = request.headers.get("content-length")
-            if raw_content_length is not None:
-                try:
-                    if int(raw_content_length) > MAX_REQUEST_BODY_BYTES:
-                        return JSONResponse(
-                            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                            content=build_error_payload(
-                                code="payload_too_large",
-                                message="Request body is too large.",
-                            ),
-                        )
-                except ValueError:
-                    return JSONResponse(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        content=build_error_payload(
-                            code="invalid_request",
-                            message="Invalid Content-Length header.",
-                        ),
-                    )
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
