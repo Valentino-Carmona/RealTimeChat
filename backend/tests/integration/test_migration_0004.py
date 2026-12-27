@@ -197,5 +197,23 @@ async def test_migration_0004_columns_indexes_constraints_and_round_trip(
                 )
             )
             assert [r[0] for r in cols_after_up.fetchall()] == ["last_read_at", "last_read_seq"]
+            trgm_idx = await conn.execute(
+                text(
+                    """
+                    SELECT c.relname, i.indisvalid
+                    FROM pg_index i
+                    JOIN pg_class c ON c.oid = i.indexrelid
+                    WHERE c.relname IN (
+                        'idx_users_username_norm_trgm',
+                        'idx_users_display_name_lower_trgm'
+                    )
+                    ORDER BY c.relname
+                    """
+                )
+            )
+            assert trgm_idx.fetchall() == [
+                ("idx_users_display_name_lower_trgm", True),
+                ("idx_users_username_norm_trgm", True),
+            ]
     finally:
         await engine.dispose()
