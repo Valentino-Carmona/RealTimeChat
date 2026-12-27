@@ -1,0 +1,36 @@
+#!/bin/sh
+# Sourced by nginx /docker-entrypoint.sh before 20-envsubst-on-templates.sh
+
+export PORT="${PORT:-8080}"
+
+raw_api_url="$(printf '%s' "${VITE_API_BASE_URL:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+case "$raw_api_url" in
+    https://*)
+        host_part="${raw_api_url#https://}"
+        host_part="${host_part%%/*}"
+        host_part="${host_part%%\?*}"
+        host_part="${host_part%%#*}"
+        if [ -n "$host_part" ]; then
+            CSP_CONNECT_SRC="'self' https://${host_part} wss://${host_part}"
+        else
+            CSP_CONNECT_SRC="'self'"
+        fi
+        ;;
+    http://*)
+        host_part="${raw_api_url#http://}"
+        host_part="${host_part%%/*}"
+        host_part="${host_part%%\?*}"
+        host_part="${host_part%%#*}"
+        if [ -n "$host_part" ]; then
+            CSP_CONNECT_SRC="'self' http://${host_part} ws://${host_part}"
+        else
+            CSP_CONNECT_SRC="'self'"
+        fi
+        ;;
+    *)
+        CSP_CONNECT_SRC="'self'"
+        ;;
+esac
+
+export CSP_CONNECT_SRC
