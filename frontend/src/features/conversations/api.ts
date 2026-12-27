@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type {
+  ClearConversationResponse,
   CombinedSearchResponse,
   ConversationListResponse,
   ConversationSummaryResponse,
@@ -14,6 +15,10 @@ import type {
   OpenDmResponse,
   SidebarFilter,
 } from "@/features/conversations/types";
+import { getMessagesQueryKey } from "@/features/messaging/api";
+import { useDraftStore } from "@/features/messaging/draft-store";
+import type { MessagePageResponse } from "@/features/messaging/types";
+import { useRealtimeControlStore } from "@/features/realtime/control-store";
 import type { ConversationSummary } from "@/features/shell/conversation-data";
 import { apiRequest } from "@/lib/api-client";
 
@@ -327,5 +332,129 @@ export function useConversationDetail(
         `/api/v1/conversations/${encodeURIComponent(conversationId!)}`,
         { signal },
       ),
+  });
+}
+
+function normalizeUtcForCompare(raw: string): string {
+  // Normalize ISO-8601 UTC timestamp to fixed microsecond precision for lexical comparison.
+  const withoutOffset = raw.endsWith("Z")
+    ? raw.slice(0, -1)
+    : raw.replace(/\+00:00$/, "");
+  const [datePart, fracPart = ""] = withoutOffset.split(".");
+  return `${datePart}.${fracPart.padEnd(6, "0").slice(0, 6)}Z`;
+}
+
+export function applyConversationClearedToCaches(
+  queryClient: ReturnType<typeof useQueryClient>,
+  payload: ClearConversationResponse,
+): void {
+  const { conversation_id, cleared_at, cleared_before_seq, last_read_seq, unread_count } = payload;
+
+  const queries = queryClient.getQueriesData<
+    ConversationListResponse | InfiniteData<ConversationListResponse, string | undefined>
+  >({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+  });
+
+  for (const [queryKey, cached] of queries) {
+    if (!cached) {
+      continue;
+    }
+    if (queryKey[1] === "detail") {
+      if (queryKey[2] === conversation_id) {
+        queryClient.setQueryData(queryKey, {
+          ...(cached as unknown as ConversationSummaryResponse),
+          last_message_preview: null,
+          last_message_sender_id: null,
+          unread_count,
+          first_unread_seq: null,
+          last_read_seq,
+        });
+      }
+      continue;
+    }
+
+    const isUnreadTab = queryKey[1] === "unread";
+    const updateItems = (
+      items: readonly ConversationSummaryResponse[],
+    ): ConversationSummaryResponse[] => {
+      if (isUnreadTab) {
+        return items.filter((item) => item.id !== conversation_id);
+      }
+      return items.map((item) =>
+        item.id === conversation_id
+          ? {
+              ...item,
+              last_message_preview: null,
+              last_message_sender_id: null,
+              unread_count,
+              first_unread_seq: null,
+              last_read_seq,
+            }
+          : item,
+      );
+    };
+
+    if (isInfiniteConversationData(cached)) {
+      queryClient.setQueryData(queryKey, {
+        ...cached,
+        pages: cached.pages.map((page) => ({
+          ...page,
+          items: updateItems(page.items),
+        })),
+      });
+    } else if ("items" in cached && Array.isArray(cached.items)) {
+      queryClient.setQueryData(queryKey, {
+        ...cached,
+        items: updateItems(cached.items),
+      });
+    }
+  }
+
+  const messagesKey = getMessagesQueryKey(conversation_id);
+  const currentMessages = queryClient.getQueryData<
+    InfiniteData<MessagePageResponse, string | undefined>
+  >(messagesKey);
+
+  if (currentMessages) {
+    const normalizedCutoff = normalizeUtcForCompare(cleared_at);
+    const survivingItems = currentMessages.pages.flatMap((page) => page.items).filter((msg) => {
+      if (msg.seq <= cleared_before_seq) {
+        return false;
+      }
+      const normalizedMsg = normalizeUtcForCompare(msg.created_at);
+      return normalizedMsg >= normalizedCutoff;
+    });
+
+    queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(messagesKey, {
+      pages: [
+        {
+          items: survivingItems,
+          has_more: false,
+          next_cursor: null,
+        },
+      ],
+      pageParams: [undefined],
+    });
+  }
+
+  useDraftStore.getState().clearDraft(conversation_id);
+  useRealtimeControlStore.getState().bumpClearGeneration(conversation_id);
+}
+
+export function useClearConversation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (conversationId: string) =>
+      apiRequest<ClearConversationResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/clear`,
+        {
+          method: "POST",
+        },
+      ),
+    onSuccess: (data) => {
+      applyConversationClearedToCaches(queryClient, data);
+    },
   });
 }

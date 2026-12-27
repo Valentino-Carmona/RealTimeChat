@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import (
+    CONVERSATION_CLEAR_USER_RULE,
     CONVERSATION_READ_USER_RULE,
     DM_OPEN_USER_RULE,
     SIDEBAR_SEARCH_USER_RULE,
@@ -20,10 +21,12 @@ from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.conversations.application.cursor import decode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    ClearConversationResult,
     CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
     OpenDmResult,
+    ParticipantVisibility,
     ReadStateResult,
     SidebarFilter,
     canonical_dm_pair,
@@ -35,6 +38,7 @@ from app.modules.conversations.infrastructure.repository import (
     ConversationsRepository,
 )
 from app.modules.realtime.domain.events import (
+    DmClearedPayload,
     ReadStateUpdatedPayload,
     build_event_envelope,
 )
@@ -144,6 +148,72 @@ class ConversationsService:
         ):
             raise ConversationUnavailableError()
         return conversation_id
+
+    async def get_participant_visibility(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+    ) -> ParticipantVisibility:
+        conversation_id = parse_identifier(raw_conversation_id)
+        visibility = await self._repo.get_participant_visibility(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+        )
+        if visibility is None:
+            raise ConversationUnavailableError()
+        return visibility
+
+    async def clear_conversation(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+    ) -> ClearConversationResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"conv_clear:user:{current_user_id}",
+                CONVERSATION_CLEAR_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        now_utc = datetime.now(UTC)
+        result = await self._repo.clear_conversation(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+            now_utc=now_utc,
+        )
+        if result is None:
+            raise ConversationUnavailableError()
+
+        await self._session.commit()
+
+        if self._realtime_broker is not None:
+            try:
+                event = build_event_envelope(
+                    "dm_cleared",
+                    DmClearedPayload(
+                        conversation_id=result.conversation_id,
+                        cleared_at=result.cleared_at,
+                        cleared_before_seq=result.cleared_before_seq,
+                        last_read_seq=result.last_read_seq,
+                        unread_count=result.unread_count,
+                    ),
+                )
+                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for dm_cleared",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "dm_cleared",
+                        "conversation_id": str(result.conversation_id),
+                    },
+                )
+
+        return result
 
     async def get_participant_summaries_for_message(
         self,

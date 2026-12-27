@@ -159,3 +159,44 @@ def test_conversation_hide_and_clear_domain_entities() -> None:
     assert clear_res.cleared_before_seq == 10
     assert clear_res.last_read_seq == 10
     assert clear_res.unread_count == 0
+
+
+def test_apply_message_visibility_cutoff_helper() -> None:
+    from sqlalchemy import select
+    from sqlalchemy.dialects.postgresql.base import PGDialect
+
+    from app.modules.messaging.infrastructure.models import MessageModel
+    from app.modules.messaging.infrastructure.repository import (
+        apply_message_visibility_cutoff,
+    )
+
+    pg_dialect = PGDialect()  # type: ignore[no-untyped-call]
+    conv_id = uuid4()
+    base_stmt = select(MessageModel.id).where(MessageModel.conversation_id == conv_id)
+
+    # Null cutoff leaves query unchanged.
+    no_cutoff = ParticipantVisibility(
+        conversation_id=conv_id,
+        cleared_at=None,
+        cleared_before_seq=None,
+    )
+    stmt_unfiltered = apply_message_visibility_cutoff(base_stmt, no_cutoff)
+    sql_unfiltered = str(stmt_unfiltered.compile(dialect=pg_dialect))
+    assert "messages.created_at, messages.seq" not in sql_unfiltered
+
+    # Active cutoff appends tuple > (cleared_at, cleared_before_seq).
+    cutoff_time = datetime(2026, 12, 27, 12, 5, 0, tzinfo=UTC)
+    active_cutoff = ParticipantVisibility(
+        conversation_id=conv_id,
+        cleared_at=cutoff_time,
+        cleared_before_seq=10,
+    )
+    stmt_filtered = apply_message_visibility_cutoff(base_stmt, active_cutoff)
+    sql_filtered = str(
+        stmt_filtered.compile(
+            dialect=pg_dialect,
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+    assert "(messages.created_at, messages.seq) >" in sql_filtered
+    assert "10" in sql_filtered

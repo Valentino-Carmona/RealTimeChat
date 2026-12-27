@@ -14,6 +14,7 @@ from app.modules.accounts.api.dependencies import (
 )
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.conversations.api.schemas import (
+    ClearConversationResponse,
     CombinedSearchResponse,
     ConversationListResponse,
     ConversationSummaryResponse,
@@ -122,6 +123,30 @@ async def mark_conversation_read(
         requested_seq=payload.last_read_seq,
     )
     return MarkReadResponse.from_result(result)
+
+
+@conversations_router.post(
+    "/{conversation_id}/clear",
+    response_model=ClearConversationResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def clear_conversation(
+    conversation_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> ClearConversationResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.clear_conversation(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+    )
+    return ClearConversationResponse.from_result(result)
 
 
 search_router = APIRouter(prefix="/api/v1", tags=["search"])

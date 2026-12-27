@@ -1,4 +1,4 @@
-import { ArrowLeft, X } from "lucide-react";
+import { ArrowLeft, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
@@ -6,11 +6,17 @@ import { Button } from "@/components/ui/button";
 import { useLogout } from "@/features/accounts/api";
 import {
   toConversationSummary,
+  useClearConversation,
   useConversationDetail,
   useMarkConversationRead,
   useOpenDm,
 } from "@/features/conversations/api";
+import { ClearConversationDialog } from "@/features/conversations/components/ClearConversationDialog";
 import { CombinedSidebarSearch } from "@/features/conversations/components/CombinedSidebarSearch";
+import {
+  ConversationActionMenu,
+  type ConversationActionMenuItem,
+} from "@/features/conversations/components/ConversationActionMenu";
 import type { DirectoryUserEntry, SidebarFilter } from "@/features/conversations/types";
 import {
   flattenMessagePages,
@@ -20,10 +26,11 @@ import {
 import { MessageComposer } from "@/features/messaging/components/MessageComposer";
 import { MessageFeed } from "@/features/messaging/components/MessageFeed";
 import { toUserMessageFeedItem } from "@/features/messaging/types";
+import { useRealtimeControlStore } from "@/features/realtime/control-store";
 import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
 import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
 import { ShellSidebar } from "@/features/shell/components/ShellSidebar";
-import { useConversations } from "@/features/shell/conversation-data";
+import { type ConversationSummary, useConversations } from "@/features/shell/conversation-data";
 import { useViewportMode } from "@/features/shell/use-viewport-mode";
 import { ApiError } from "@/lib/api-client";
 import { useAuthStore } from "@/lib/auth-store";
@@ -92,6 +99,7 @@ export function AppShell({
   const user = useAuthStore((state) => state.user);
   const logout = useLogout();
   const openDm = useOpenDm();
+  const clearConversation = useClearConversation();
   const markConversationRead = useMarkConversationRead();
   const viewportMode = useViewportMode();
   const conversations = useConversations();
@@ -104,7 +112,12 @@ export function AppShell({
   const [actionError, setActionError] = useState<string | null>(null);
   const [isDirectorySearchActive, setIsDirectorySearchActive] = useState(false);
   const [ownSendSignal, setOwnSendSignal] = useState(0);
+  const [clearDialogConversation, setClearDialogConversation] =
+    useState<ConversationSummary | null>(null);
+  const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
+  const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const isOverlayOpen = clearDialogConversation !== null || isActionMenuOpen;
   const isControlledFilter = onFilterChange !== undefined;
   const effectiveFilter = isControlledFilter ? (activeFilter ?? "all") : internalFilter;
   const handleFilterChange = onFilterChange ?? setInternalFilter;
@@ -153,6 +166,9 @@ export function AppShell({
 
   const activeConversation = listConversation ?? detailConversation;
   const activeConversationId = activeConversation?.id ?? null;
+  const clearGeneration = useRealtimeControlStore((state) =>
+    activeConversationId ? (state.clearGenerationById[activeConversationId] ?? 0) : 0,
+  );
 
   const messagesQuery = useMessagesInfiniteQuery(activeConversationId, {
     enabled: Boolean(user) && activeConversationId !== null,
@@ -344,7 +360,7 @@ export function AppShell({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || isOverlayOpen) {
         return;
       }
 
@@ -360,7 +376,37 @@ export function AppShell({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [activeConversationId, handleBackToList]);
+  }, [activeConversationId, handleBackToList, isOverlayOpen]);
+
+  const handleOpenClearDialog = useCallback((conversation: ConversationSummary) => {
+    setActionError(null);
+    setClearDialogConversation(conversation);
+  }, []);
+
+  const handleCancelClearDialog = useCallback(() => {
+    if (!clearConversation.isPending) {
+      setClearDialogConversation(null);
+    }
+  }, [clearConversation.isPending]);
+
+  const handleConfirmClearDialog = useCallback(async () => {
+    if (!clearDialogConversation) {
+      return;
+    }
+    const targetId = clearDialogConversation.id;
+    setActionError(null);
+    try {
+      await clearConversation.mutateAsync(targetId);
+      setClearDialogConversation(null);
+    } catch (error) {
+      setClearDialogConversation(null);
+      const message =
+        error instanceof ApiError && error.code === "rate_limited"
+          ? error.message
+          : "Could not clear this chat. Please check your connection and try again.";
+      setActionError(message);
+    }
+  }, [clearConversation, clearDialogConversation]);
 
   const handleMediaRejected = useCallback(() => {
     setShowMediaRejectedNotice(true);
@@ -373,6 +419,22 @@ export function AppShell({
   useEffect(() => {
     setShowMediaRejectedNotice(false);
   }, [activeConversationId]);
+
+  const activeHeaderMenuItems = useMemo<ConversationActionMenuItem[]>(() => {
+    if (!activeConversation || activeConversation.type === "group") {
+      return [];
+    }
+    return [
+      {
+        id: "clear-chat",
+        label: "Clear chat",
+        icon: Trash2,
+        destructive: true,
+        disabled: clearConversation.isPending,
+        onSelect: () => handleOpenClearDialog(activeConversation),
+      },
+    ];
+  }, [activeConversation, clearConversation.isPending, handleOpenClearDialog]);
 
   if (!user) {
     return null;
@@ -464,6 +526,17 @@ export function AppShell({
     </Button>
   );
 
+  const activeHeaderActionsMenu =
+    activeConversation && activeHeaderMenuItems.length > 0 ? (
+      <ConversationActionMenu
+        triggerLabel="Conversation options"
+        items={activeHeaderMenuItems}
+        disabled={clearConversation.isPending}
+        triggerRef={headerMenuTriggerRef}
+        onOpenChange={setIsActionMenuOpen}
+      />
+    ) : null;
+
   const activeFeedElement = activeConversation ? (
     messagesQuery.isLoading ? (
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-8">
@@ -473,7 +546,7 @@ export function AppShell({
       </div>
     ) : (
       <MessageFeed
-        key={activeConversation.id}
+        key={`${activeConversation.id}:${clearGeneration}`}
         conversationType={activeConversation.type ?? "dm"}
         currentUserId={user.id}
         items={feedItems}
@@ -481,8 +554,10 @@ export function AppShell({
         isLoadingOlder={messagesQuery.isFetchingNextPage}
         onLoadOlder={handleLoadOlderMessages}
         emptyPrompt="No messages yet. Say hello to start the conversation."
-        initialFirstUnreadSeq={activeConversation.firstUnreadSeq ?? null}
-        initialUnreadCount={activeConversation.unreadCount ?? 0}
+        initialFirstUnreadSeq={
+          clearGeneration > 0 ? null : (activeConversation.firstUnreadSeq ?? null)
+        }
+        initialUnreadCount={clearGeneration > 0 ? 0 : (activeConversation.unreadCount ?? 0)}
         ownSendSignal={ownSendSignal}
         onMarkRead={handleMarkRead}
       />
@@ -522,6 +597,8 @@ export function AppShell({
           {activeConversation ? (
             <ConversationPanel
               conversation={activeConversation}
+              actionsMenu={activeHeaderActionsMenu}
+              errorNotice={actionErrorNotice}
               feed={activeFeedElement}
               composer={activeComposerElement}
               showMediaRejectedNotice={showMediaRejectedNotice}
@@ -547,6 +624,8 @@ export function AppShell({
           conversation={activeConversation}
           titleHeadingRef={titleHeadingRef}
           backButton={mobileBackButton}
+          actionsMenu={activeHeaderActionsMenu}
+          errorNotice={actionErrorNotice}
           feed={activeFeedElement}
           composer={activeComposerElement}
           showMediaRejectedNotice={showMediaRejectedNotice}
@@ -576,6 +655,16 @@ export function AppShell({
           onLoadMoreConversations={onLoadMoreConversations}
         />
       )}
+
+      <ClearConversationDialog
+        open={clearDialogConversation !== null}
+        isPending={clearConversation.isPending}
+        restoreFocusRef={headerMenuTriggerRef}
+        onCancel={handleCancelClearDialog}
+        onConfirm={() => {
+          void handleConfirmClearDialog();
+        }}
+      />
 
       <Outlet />
     </div>

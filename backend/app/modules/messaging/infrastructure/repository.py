@@ -1,15 +1,38 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import Select, func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.accounts.infrastructure.models import UserModel
-from app.modules.conversations.infrastructure.models import ConversationModel
+from app.modules.conversations.domain.entities import ParticipantVisibility
+from app.modules.conversations.infrastructure.models import (
+    ConversationMemberModel,
+    ConversationModel,
+)
 from app.modules.messaging.domain.entities import MessageRecord
 from app.modules.messaging.infrastructure.models import MessageModel
+
+
+def apply_message_visibility_cutoff[*Ts](
+    stmt: Select[*Ts],
+    visibility: ParticipantVisibility | None,
+) -> Select[*Ts]:
+    """Apply the authoritative per-user DM clear cutoff to any message query.
+
+    Shared seam for feed pagination and Sprint 5 (US-34) in-conversation search.
+    """
+    if visibility is None or visibility.cleared_at is None:
+        return stmt
+    cleared_before_seq = (
+        visibility.cleared_before_seq if visibility.cleared_before_seq is not None else 0
+    )
+    return stmt.where(
+        tuple_(MessageModel.created_at, MessageModel.seq)
+        > (visibility.cleared_at, cleared_before_seq)
+    )
 
 
 class MessagingRepository:
@@ -32,11 +55,23 @@ class MessagingRepository:
             .with_for_update()
         )
 
+        max_cleared_at = (
+            await self._session.execute(
+                select(func.max(ConversationMemberModel.cleared_at)).where(
+                    ConversationMemberModel.conversation_id == conversation_id
+                )
+            )
+        ).scalar_one_or_none()
+        candidates = [created_at, datetime.now(UTC)]
+        if max_cleared_at is not None:
+            candidates.append(max_cleared_at)
+        effective_created_at = max(candidates)
+
         model = MessageModel(
             conversation_id=conversation_id,
             sender_id=sender_id,
             body=body,
-            created_at=created_at,
+            created_at=effective_created_at,
         )
         self._session.add(model)
         await self._session.flush()
@@ -46,9 +81,9 @@ class MessagingRepository:
             .where(ConversationModel.id == conversation_id)
             .values(
                 last_message_at=func.greatest(
-                    func.coalesce(ConversationModel.last_message_at, created_at),
+                    func.coalesce(ConversationModel.last_message_at, effective_created_at),
                     ConversationModel.created_at,
-                    created_at,
+                    effective_created_at,
                 )
             )
         )
@@ -69,6 +104,7 @@ class MessagingRepository:
         conversation_id: UUID,
         limit: int,
         before: tuple[datetime, int] | None,
+        visibility: ParticipantVisibility | None = None,
     ) -> tuple[list[MessageRecord], bool]:
         stmt = (
             select(
@@ -83,6 +119,7 @@ class MessagingRepository:
             .join(UserModel, UserModel.id == MessageModel.sender_id)
             .where(MessageModel.conversation_id == conversation_id)
         )
+        stmt = apply_message_visibility_cutoff(stmt, visibility)
         if before is not None:
             before_created_at, before_seq = before
             stmt = stmt.where(

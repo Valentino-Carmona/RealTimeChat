@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
 } from "react";
 import { cn } from "@/lib/utils";
 
@@ -26,6 +27,7 @@ export interface ConversationActionMenuProps {
   className?: string;
   triggerClassName?: string;
   menuClassName?: string;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
   onOpenChange?: (open: boolean) => void;
 }
 
@@ -37,6 +39,7 @@ export function ConversationActionMenu({
   className,
   triggerClassName,
   menuClassName,
+  triggerRef: externalTriggerRef,
   onOpenChange,
 }: ConversationActionMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -44,7 +47,8 @@ export function ConversationActionMenu({
   const onOpenChangeRef = useRef(onOpenChange);
   const menuId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const internalTriggerRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = externalTriggerRef ?? internalTriggerRef;
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const pendingFocusRef = useRef<"first" | "last" | null>(null);
 
@@ -73,7 +77,7 @@ export function ConversationActionMenu({
         triggerRef.current?.focus();
       }
     },
-    [setOpenState],
+    [setOpenState, triggerRef],
   );
 
   const getEnabledIndices = useCallback((): number[] => {

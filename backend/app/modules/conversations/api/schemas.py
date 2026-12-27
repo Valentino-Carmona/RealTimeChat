@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.accounts.api.schemas import DirectoryUserEntryResponse
 from app.modules.conversations.domain.entities import (
+    ClearConversationResult,
     CombinedSearchResult,
     ConversationSummary,
     OpenDmResult,
@@ -47,6 +48,24 @@ class MarkReadResponse(BaseModel):
         )
 
 
+class ClearConversationResponse(BaseModel):
+    conversation_id: UUID
+    cleared_at: datetime
+    cleared_before_seq: int
+    last_read_seq: int | None
+    unread_count: int
+
+    @classmethod
+    def from_result(cls, result: ClearConversationResult) -> ClearConversationResponse:
+        return cls(
+            conversation_id=result.conversation_id,
+            cleared_at=result.cleared_at,
+            cleared_before_seq=result.cleared_before_seq,
+            last_read_seq=result.last_read_seq,
+            unread_count=result.unread_count,
+        )
+
+
 class ConversationSummaryResponse(BaseModel):
     id: UUID
     type: Literal["dm", "group"]
@@ -60,6 +79,7 @@ class ConversationSummaryResponse(BaseModel):
     unread_count: int
     first_unread_seq: int | None
     last_read_seq: int | None
+    is_hidden: bool = False
 
     @classmethod
     def from_entity(cls, entity: ConversationSummary) -> ConversationSummaryResponse:
@@ -76,6 +96,7 @@ class ConversationSummaryResponse(BaseModel):
             unread_count=entity.unread_count,
             first_unread_seq=entity.first_unread_seq,
             last_read_seq=entity.last_read_seq,
+            is_hidden=entity.is_hidden,
         )
 
 

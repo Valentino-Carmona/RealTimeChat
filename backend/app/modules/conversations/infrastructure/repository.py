@@ -14,9 +14,11 @@ from app.modules.accounts.domain.entities import (
 )
 from app.modules.conversations.application.cursor import encode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    ClearConversationResult,
     CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
+    ParticipantVisibility,
     ReadStateResult,
     SidebarFilter,
     format_message_preview,
@@ -144,6 +146,7 @@ class ConversationsRepository:
                 c.last_message_at AS last_message_at,
                 COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
+                cm.is_hidden AS is_hidden,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -164,6 +167,10 @@ class ConversationsRepository:
                 SELECT m.body, m.sender_id
                 FROM messages m
                 WHERE m.conversation_id = c.id
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
                 ORDER BY m.created_at DESC, m.seq DESC
                 LIMIT 1
             ) latest ON TRUE
@@ -175,6 +182,10 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> :user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
             ) unread ON TRUE
             WHERE c.type = 'dm'
               AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
@@ -205,6 +216,7 @@ class ConversationsRepository:
                 unread_count=int(row.unread_count),
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
+                is_hidden=bool(row.is_hidden),
             )
             for row in page_rows
         ]
@@ -230,6 +242,7 @@ class ConversationsRepository:
                 c.last_message_at AS last_message_at,
                 COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
+                cm.is_hidden AS is_hidden,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -250,6 +263,10 @@ class ConversationsRepository:
                 SELECT m.body, m.sender_id
                 FROM messages m
                 WHERE m.conversation_id = c.id
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
                 ORDER BY m.created_at DESC, m.seq DESC
                 LIMIT 1
             ) latest ON TRUE
@@ -261,6 +278,10 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> :user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
             ) unread ON TRUE
             WHERE c.id = :conversation_id
               AND c.type = 'dm'
@@ -290,6 +311,30 @@ class ConversationsRepository:
             unread_count=int(row.unread_count),
             first_unread_seq=row.first_unread_seq,
             last_read_seq=row.last_read_seq,
+            is_hidden=bool(row.is_hidden),
+        )
+
+    async def get_participant_visibility(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> ParticipantVisibility | None:
+        stmt = select(
+            ConversationMemberModel.conversation_id,
+            ConversationMemberModel.cleared_at,
+            ConversationMemberModel.cleared_before_seq,
+        ).where(
+            ConversationMemberModel.conversation_id == conversation_id,
+            ConversationMemberModel.user_id == user_id,
+        )
+        row = (await self._session.execute(stmt)).one_or_none()
+        if row is None:
+            return None
+        return ParticipantVisibility(
+            conversation_id=row.conversation_id,
+            cleared_at=row.cleared_at,
+            cleared_before_seq=row.cleared_before_seq,
         )
 
     async def is_member(self, *, conversation_id: UUID, user_id: UUID) -> bool:
@@ -322,6 +367,7 @@ class ConversationsRepository:
                 c.created_at AS created_at,
                 c.last_message_at AS last_message_at,
                 cm.last_read_seq AS last_read_seq,
+                cm.is_hidden AS is_hidden,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -341,6 +387,10 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> cm.user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
             ) unread ON TRUE
             WHERE cm.conversation_id = :conversation_id
               AND c.type = 'dm'
@@ -371,6 +421,7 @@ class ConversationsRepository:
                 unread_count=int(row.unread_count),
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
+                is_hidden=bool(row.is_hidden),
             )
             results.append((row.viewer_id, summary))
         return results
@@ -387,6 +438,8 @@ class ConversationsRepository:
             select(
                 ConversationMemberModel.last_read_seq,
                 ConversationMemberModel.last_read_at,
+                ConversationMemberModel.cleared_at,
+                ConversationMemberModel.cleared_before_seq,
             )
             .where(
                 ConversationMemberModel.conversation_id == conversation_id,
@@ -400,6 +453,10 @@ class ConversationsRepository:
 
         prev_seq: int | None = member_row.last_read_seq
         prev_read_at: datetime | None = member_row.last_read_at
+        cleared_at: datetime | None = member_row.cleared_at
+        cleared_before_seq: int = (
+            int(member_row.cleared_before_seq) if member_row.cleared_before_seq is not None else 0
+        )
 
         max_seq_stmt = text(
             "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM messages "
@@ -457,6 +514,10 @@ class ConversationsRepository:
             WHERE m.conversation_id = :conversation_id
               AND m.sender_id <> :user_id
               AND m.seq > :cursor_seq
+              AND (
+                  CAST(:cleared_at AS TIMESTAMPTZ) IS NULL
+                  OR (m.created_at, m.seq) > (CAST(:cleared_at AS TIMESTAMPTZ), :cleared_before_seq)
+              )
             """
         )
         unread_row = (
@@ -466,6 +527,8 @@ class ConversationsRepository:
                     "conversation_id": conversation_id,
                     "user_id": user_id,
                     "cursor_seq": new_seq if new_seq is not None else 0,
+                    "cleared_at": cleared_at,
+                    "cleared_before_seq": cleared_before_seq,
                 },
             )
         ).one()
@@ -476,6 +539,111 @@ class ConversationsRepository:
             first_unread_seq=unread_row.first_unread_seq,
             last_read_at=new_read_at,
             advanced=advanced,
+        )
+
+    async def clear_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: UUID,
+        now_utc: datetime,
+    ) -> ClearConversationResult | None:
+        # Lock conversation row first (matching send_message) to avoid deadlocks
+        # and serialize clear cutoffs against concurrent message inserts.
+        conv_stmt = (
+            select(ConversationModel.id)
+            .where(
+                ConversationModel.id == conversation_id,
+                ConversationModel.type == "dm",
+            )
+            .with_for_update()
+        )
+        if (await self._session.execute(conv_stmt)).scalar_one_or_none() is None:
+            return None
+
+        member_stmt = (
+            select(
+                ConversationMemberModel.joined_at,
+                ConversationMemberModel.last_read_seq,
+                ConversationMemberModel.last_read_at,
+                ConversationMemberModel.cleared_at,
+                ConversationMemberModel.cleared_before_seq,
+            )
+            .where(
+                ConversationMemberModel.conversation_id == conversation_id,
+                ConversationMemberModel.user_id == user_id,
+            )
+            .with_for_update()
+        )
+        member_row = (await self._session.execute(member_stmt)).one_or_none()
+        if member_row is None:
+            return None
+
+        ceiling_stmt = text(
+            """
+            SELECT
+                COALESCE(MAX(seq), 0)::bigint AS max_seq,
+                MAX(created_at) AS max_created_at
+            FROM messages
+            WHERE conversation_id = :conversation_id
+            """
+        )
+        ceiling = (
+            await self._session.execute(ceiling_stmt, {"conversation_id": conversation_id})
+        ).one()
+        max_seq = int(ceiling.max_seq)
+        max_created_at: datetime | None = ceiling.max_created_at
+
+        prev_cleared_at: datetime | None = member_row.cleared_at
+        prev_cleared_seq: int = (
+            int(member_row.cleared_before_seq) if member_row.cleared_before_seq is not None else 0
+        )
+
+        effective_cleared_at = max(
+            v for v in (prev_cleared_at, now_utc, max_created_at) if v is not None
+        )
+        effective_cleared_seq = max(prev_cleared_seq, max_seq)
+
+        update_stmt = text(
+            """
+            UPDATE conversation_members
+            SET cleared_at = :effective_cleared_at,
+                cleared_before_seq = :effective_cleared_seq,
+                last_read_seq = CASE
+                    WHEN :max_seq > 0 THEN GREATEST(COALESCE(last_read_seq, 0), :max_seq)
+                    ELSE last_read_seq
+                END,
+                last_read_at = CASE
+                    WHEN :max_seq > 0 AND COALESCE(last_read_seq, 0) < :max_seq
+                        THEN GREATEST(:now_utc, joined_at)
+                    ELSE last_read_at
+                END
+            WHERE conversation_id = :conversation_id
+              AND user_id = :user_id
+            RETURNING cleared_at, cleared_before_seq, last_read_seq
+            """
+        )
+        updated = (
+            await self._session.execute(
+                update_stmt,
+                {
+                    "effective_cleared_at": effective_cleared_at,
+                    "effective_cleared_seq": effective_cleared_seq,
+                    "max_seq": max_seq,
+                    "now_utc": now_utc,
+                    "conversation_id": conversation_id,
+                    "user_id": user_id,
+                },
+            )
+        ).one()
+        return ClearConversationResult(
+            conversation_id=conversation_id,
+            cleared_at=updated.cleared_at,
+            cleared_before_seq=int(updated.cleared_before_seq),
+            last_read_seq=(
+                int(updated.last_read_seq) if updated.last_read_seq is not None else None
+            ),
+            unread_count=0,
         )
 
     async def search_combined(
@@ -508,6 +676,7 @@ class ConversationsRepository:
                 c.last_message_at AS last_message_at,
                 COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
+                cm.is_hidden AS is_hidden,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -528,6 +697,10 @@ class ConversationsRepository:
                 SELECT m.body, m.sender_id
                 FROM messages m
                 WHERE m.conversation_id = c.id
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
                 ORDER BY m.created_at DESC, m.seq DESC
                 LIMIT 1
             ) latest ON TRUE
@@ -539,6 +712,10 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> :user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
             ) unread ON TRUE
             WHERE c.type = 'dm'
               AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
@@ -566,6 +743,7 @@ class ConversationsRepository:
                 unread_count=int(row.unread_count),
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
+                is_hidden=bool(row.is_hidden),
             )
             for row in conv_rows
         ]
