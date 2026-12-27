@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -38,6 +39,8 @@ from app.modules.realtime.domain.events import (
     build_event_envelope,
 )
 from app.modules.realtime.domain.ports import RealtimeBroker
+
+logger = logging.getLogger(__name__)
 
 
 class ConversationsService:
@@ -186,17 +189,27 @@ class ConversationsService:
         await self._session.commit()
 
         if result.advanced and self._realtime_broker is not None:
-            event = build_event_envelope(
-                "read_state_updated",
-                ReadStateUpdatedPayload(
-                    conversation_id=result.conversation_id,
-                    last_read_seq=result.last_read_seq,
-                    unread_count=result.unread_count,
-                    first_unread_seq=result.first_unread_seq,
-                    last_read_at=result.last_read_at,
-                ),
-            )
-            await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
+            try:
+                event = build_event_envelope(
+                    "read_state_updated",
+                    ReadStateUpdatedPayload(
+                        conversation_id=result.conversation_id,
+                        last_read_seq=result.last_read_seq,
+                        unread_count=result.unread_count,
+                        first_unread_seq=result.first_unread_seq,
+                        last_read_at=result.last_read_at,
+                    ),
+                )
+                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for read_state_updated",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "read_state_updated",
+                        "conversation_id": str(result.conversation_id),
+                    },
+                )
 
         return result
 
