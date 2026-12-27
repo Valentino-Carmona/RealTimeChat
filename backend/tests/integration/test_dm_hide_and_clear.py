@@ -13,7 +13,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings
-from app.core.rate_limit import CONVERSATION_CLEAR_USER_RULE, InMemoryRateLimiter
+from app.core.rate_limit import (
+    CONVERSATION_CLEAR_USER_RULE,
+    CONVERSATION_HIDE_USER_RULE,
+    InMemoryRateLimiter,
+)
 from app.main import create_app
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
@@ -641,3 +645,331 @@ async def test_messages_endpoint_enforces_clear_cutoff_pagination_and_fresh_mess
     )
     assert alice_post_skew.status_code == 200
     assert [m["body"] for m in alice_post_skew.json()["items"]] == ["Post-skew fresh message"]
+
+
+@pytest.mark.asyncio
+async def test_hide_dm_excludes_from_sidebar_and_search_preserves_unread_and_partner(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_hide_1",
+        email="alice_hide_1@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_hide_1",
+        email="bob_hide_1@example.com",
+    )
+    carol = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Carol",
+        username="carol_hide_1",
+        email="carol_hide_1@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    carol_h = _auth_headers(carol)
+
+    dm_ab = await _open_dm(client, alice_h, _user_id(bob))
+    dm_ac = await _open_dm(client, alice_h, _user_id(carol))
+    conv_ab_id = str(dm_ab["id"])
+    conv_ac_id = str(dm_ac["id"])
+
+    # Bob sends 3 unread messages to Alice.
+    for i in range(1, 4):
+        await _send_message(client, bob_h, conv_ab_id, f"Unread {i}")
+    await _send_message(client, carol_h, conv_ac_id, "Carol ping")
+
+    # Alice hides DM(A, B).
+    hide_resp = await client.post(f"/api/v1/conversations/{conv_ab_id}/hide", headers=alice_h)
+    assert hide_resp.status_code == 200, hide_resp.text
+    assert hide_resp.json() == {"conversation_id": conv_ab_id, "is_hidden": True}
+
+    # Idempotent retry succeeds cleanly.
+    hide_again = await client.post(f"/api/v1/conversations/{conv_ab_id}/hide", headers=alice_h)
+    assert hide_again.status_code == 200, hide_again.text
+    assert hide_again.json() == {"conversation_id": conv_ab_id, "is_hidden": True}
+
+    # Excluded from all sidebar filters for Alice.
+    for flt in ("all", "dm", "groups", "unread"):
+        list_resp = await client.get(f"/api/v1/conversations?filter={flt}", headers=alice_h)
+        assert list_resp.status_code == 200
+        ids = [item["id"] for item in list_resp.json()["items"]]
+        assert conv_ab_id not in ids
+
+    # GET detail returns is_hidden: true side-effect-free (does not un-hide).
+    detail = await client.get(f"/api/v1/conversations/{conv_ab_id}", headers=alice_h)
+    assert detail.status_code == 200
+    assert detail.json()["is_hidden"] is True
+    assert detail.json()["unread_count"] == 3
+    list_after_detail = await client.get("/api/v1/conversations?filter=all", headers=alice_h)
+    assert conv_ab_id not in [item["id"] for item in list_after_detail.json()["items"]]
+
+    # Combined search excludes hidden DM from conversations but keeps Bob in users (People).
+    search_resp = await client.get("/api/v1/search?q=Bob", headers=alice_h)
+    assert search_resp.status_code == 200
+    assert search_resp.json()["conversations"] == []
+    assert [u["id"] for u in search_resp.json()["users"]] == [_user_id(bob)]
+
+    # Partner Bob's sidebar, preview, and messages are 100% untouched.
+    bob_list = await client.get("/api/v1/conversations?filter=all", headers=bob_h)
+    assert bob_list.status_code == 200
+    assert [item["id"] for item in bob_list.json()["items"]] == [conv_ab_id]
+    assert bob_list.json()["items"][0]["is_hidden"] is False
+    assert bob_list.json()["items"][0]["last_message_preview"] == "Unread 3"
+
+    # Reopening via POST /api/v1/conversations/dm reopens the exact thread with 0 duplicates
+    # and preserves unread_count == 3 and all 3 messages.
+    reopen_resp = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": _user_id(bob)},
+        headers=alice_h,
+    )
+    assert reopen_resp.status_code == 200, reopen_resp.text
+    reopened = reopen_resp.json()["conversation"]
+    assert reopened["id"] == conv_ab_id
+    assert reopened["is_hidden"] is False
+    assert reopened["unread_count"] == 3
+    assert reopen_resp.json()["created"] is False
+
+    # Now hide again and verify incoming message from Bob reappears at top with unread 4.
+    hide_2 = await client.post(f"/api/v1/conversations/{conv_ab_id}/hide", headers=alice_h)
+    assert hide_2.status_code == 200
+    await _send_message(client, bob_h, conv_ab_id, "Unread 4 incoming")
+
+    after_incoming = await client.get("/api/v1/conversations?filter=all", headers=alice_h)
+    assert after_incoming.status_code == 200
+    items = after_incoming.json()["items"]
+    assert items[0]["id"] == conv_ab_id
+    assert items[0]["is_hidden"] is False
+    assert items[0]["last_message_preview"] == "Unread 4 incoming"
+    assert items[0]["unread_count"] == 4
+
+    # Only 1 DM exists between Alice and Bob in PostgreSQL.
+    conv_count = (
+        await db_session.execute(
+            text(
+                "SELECT COUNT(*) FROM conversations "
+                "WHERE type = 'dm' AND id = :cid"
+            ),
+            {"cid": UUID(conv_ab_id)},
+        )
+    ).scalar_one()
+    assert conv_count == 1
+
+
+@pytest.mark.asyncio
+async def test_hide_cleared_dm_then_reopen_preserves_clear_cutoff(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_clr_hide",
+        email="alice_clr_hide@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_clr_hide",
+        email="bob_clr_hide@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    dm = await _open_dm(client, alice_h, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    await _send_message(client, bob_h, conv_id, "Secret before clear")
+    clear_resp = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+    assert clear_resp.status_code == 200
+    hide_resp = await client.post(f"/api/v1/conversations/{conv_id}/hide", headers=alice_h)
+    assert hide_resp.status_code == 200
+
+    reopen_resp = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": _user_id(bob)},
+        headers=alice_h,
+    )
+    assert reopen_resp.status_code == 200
+    assert reopen_resp.json()["conversation"]["id"] == conv_id
+    assert reopen_resp.json()["conversation"]["is_hidden"] is False
+    assert reopen_resp.json()["conversation"]["last_message_preview"] is None
+    assert reopen_resp.json()["conversation"]["unread_count"] == 0
+
+    msgs = await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=alice_h)
+    assert msgs.status_code == 200
+    assert msgs.json() == {"items": [], "has_more": False, "next_cursor": None}
+
+
+@pytest.mark.asyncio
+async def test_hide_dm_auth_not_found_and_rate_limit(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_hide_auth",
+        email="alice_hide_auth@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_hide_auth",
+        email="bob_hide_auth@example.com",
+    )
+    charlie = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Charlie",
+        username="charlie_hide_auth",
+        email="charlie_hide_auth@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    charlie_h = _auth_headers(charlie)
+    dm = await _open_dm(client, alice_h, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    # Unauthenticated -> 401
+    unauth = await client.post(f"/api/v1/conversations/{conv_id}/hide")
+    assert unauth.status_code == 401
+
+    # Non-participant, missing UUID, and malformed UUID -> identical 404 conversation_unavailable
+    for bad_id, hdrs in [
+        (conv_id, charlie_h),
+        (str(uuid4()), alice_h),
+        ("not-a-uuid", alice_h),
+    ]:
+        r = await client.post(f"/api/v1/conversations/{bad_id}/hide", headers=hdrs)
+        assert r.status_code == 404, r.text
+        assert r.json()["error"]["code"] == "conversation_unavailable"
+
+    # Rate limit: 30 / 60s per user
+    for _ in range(CONVERSATION_HIDE_USER_RULE.max_attempts):
+        ok = await client.post(f"/api/v1/conversations/{conv_id}/hide", headers=bob_h)
+        assert ok.status_code == 200, ok.text
+    throttled = await client.post(f"/api/v1/conversations/{conv_id}/hide", headers=bob_h)
+    assert throttled.status_code == 429, throttled.text
+    assert throttled.json()["error"]["code"] == "rate_limited"
+    assert int(throttled.headers.get("retry-after", "0")) >= 1
+
+    # Revoked session -> 401
+    logout_resp = await client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": bob["refresh_token"]},
+        headers=bob_h,
+    )
+    assert logout_resp.status_code in (200, 204)
+    revoked = await client.post(f"/api/v1/conversations/{conv_id}/hide", headers=bob_h)
+    assert revoked.status_code == 401
+
+
+def test_hide_and_unhide_ws_events_isolated_and_incoming_message_unhides(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = ws_env
+    alice = _sync_register(
+        tc,
+        display_name="Alice",
+        username="alice_ws_hide",
+        email="alice_ws_hide@example.com",
+    )
+    bob = _sync_register(
+        tc,
+        display_name="Bob",
+        username="bob_ws_hide",
+        email="bob_ws_hide@example.com",
+    )
+    alice_h = {"Authorization": f"Bearer {alice['access_token']}"}
+    bob_h = {"Authorization": f"Bearer {bob['access_token']}"}
+
+    dm_resp = tc.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": bob["user"]["id"]},
+        headers=alice_h,
+    )
+    assert dm_resp.status_code == 201
+    conv_id = str(dm_resp.json()["conversation"]["id"])
+
+    msg_resp = tc.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Before hide"},
+        headers=bob_h,
+    )
+    assert msg_resp.status_code == 201
+
+    alice_ticket = _issue_ticket(tc, alice["access_token"])
+    bob_ticket = _issue_ticket(tc, bob["access_token"])
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_ticket}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as alice_ws,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_ticket}",
+            headers={"origin": ALLOWED_ORIGIN},
+        ) as bob_ws,
+    ):
+        assert alice_ws.receive_json()["type"] == "connected"
+        assert bob_ws.receive_json()["type"] == "connected"
+
+        # 1. Hide emits dm_hidden strictly to Alice.
+        hide_resp = tc.post(f"/api/v1/conversations/{conv_id}/hide", headers=alice_h)
+        assert hide_resp.status_code == 200, hide_resp.text
+        alice_hidden = alice_ws.receive_json()
+        assert alice_hidden["v"] == 1
+        assert alice_hidden["type"] == "dm_hidden"
+        assert alice_hidden["payload"] == {"conversation_id": conv_id}
+
+        bob_ws.send_json({"v": 1, "type": "ping"})
+        assert bob_ws.receive_json()["type"] == "pong"
+
+        # 2. Reopening via POST /api/v1/conversations/dm emits dm_unhidden strictly to Alice.
+        reopen_resp = tc.post(
+            "/api/v1/conversations/dm",
+            json={"recipient_id": bob["user"]["id"]},
+            headers=alice_h,
+        )
+        assert reopen_resp.status_code == 200, reopen_resp.text
+        alice_unhidden = alice_ws.receive_json()
+        assert alice_unhidden["v"] == 1
+        assert alice_unhidden["type"] == "dm_unhidden"
+        assert alice_unhidden["payload"]["conversation"]["id"] == conv_id
+        assert alice_unhidden["payload"]["conversation"]["unread_count"] == 1
+
+        bob_ws.send_json({"v": 1, "type": "ping"})
+        assert bob_ws.receive_json()["type"] == "pong"
+
+        # 3. Hide again, then Bob sends a message -> Alice gets message_created with unread 2.
+        hide_resp2 = tc.post(f"/api/v1/conversations/{conv_id}/hide", headers=alice_h)
+        assert hide_resp2.status_code == 200
+        assert alice_ws.receive_json()["type"] == "dm_hidden"
+
+        msg2_resp = tc.post(
+            f"/api/v1/conversations/{conv_id}/messages",
+            json={"body": "Wake up hidden DM"},
+            headers=bob_h,
+        )
+        assert msg2_resp.status_code == 201
+        alice_msg_evt = alice_ws.receive_json()
+        assert alice_msg_evt["type"] == "message_created"
+        assert alice_msg_evt["payload"]["conversation"]["id"] == conv_id
+        assert alice_msg_evt["payload"]["conversation"]["unread_count"] == 2
+        assert alice_msg_evt["payload"]["conversation"]["last_message_preview"] == (
+            "Wake up hidden DM"
+        )
