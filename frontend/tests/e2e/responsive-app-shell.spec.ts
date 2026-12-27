@@ -186,8 +186,8 @@ async function assertNoProhibitedControls(page: Page, contextLabel: string): Pro
   const nonSearchInputs = page.locator('input:not([type="search"])');
   await expect(nonSearchInputs, `Unexpected non-search inputs in ${contextLabel}`).toHaveCount(0);
 
-  // Zero fake filter chips, new group button, or duplicate settings shortcuts inside empty states.
-  for (const label of ["All", "Direct messages", "Groups", "Unread", "New group", "Manage display name"]) {
+  // Zero new group button or duplicate settings shortcuts inside empty states.
+  for (const label of ["New group", "Manage display name"]) {
     await expect(
       page.getByRole("button", { name: label, exact: true }),
       `Unexpected button "${label}" in ${contextLabel}`,
@@ -676,6 +676,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
 
     await page.reload();
     await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("link", { name: "Account settings" })).toBeVisible();
     await expect(noticeBanner).toHaveCount(0);
 
     // Malformed / encoded ID triggers notice again after previous dismissal.
@@ -695,7 +696,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
     await page.locator(`button[data-conversation-id="${dmAId}"]`).click();
     await expect(page).toHaveURL(new RegExp(`/conversations/${dmAId}$`));
 
-    await page.route("**/api/v1/conversations", async (route) => {
+    await page.route("**/api/v1/conversations?*", async (route) => {
       if (route.request().method() !== "GET") {
         await route.continue();
         return;
@@ -704,7 +705,7 @@ test.describe("Responsive app shell end-to-end journeys (V-01..V-07)", () => {
       const body = (await response.json()) as { items: Array<{ id: string }> };
       await route.fulfill({
         response,
-        json: { items: body.items.filter((item) => item.id !== dmAId) },
+        json: { ...body, items: body.items.filter((item) => item.id !== dmAId) },
       });
     });
     await page.route(`**/api/v1/conversations/${dmAId}`, async (route) => {

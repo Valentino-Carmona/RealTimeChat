@@ -16,6 +16,14 @@ from app.modules.messaging.application.cursor import (
 from app.modules.messaging.domain.entities import MessagePage, MessageRecord
 from app.modules.messaging.domain.validators import validate_message_body
 from app.modules.messaging.infrastructure.repository import MessagingRepository
+from app.modules.realtime.domain.events import (
+    ConversationSnapshotPayload,
+    MessageCreatedPayload,
+    MessageItemPayload,
+    PartnerPayload,
+    build_event_envelope,
+)
+from app.modules.realtime.domain.ports import RealtimeBroker
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +36,7 @@ class MessagingService:
         rate_limiter: RateLimiter | None = None,
         repo: MessagingRepository | None = None,
         conversations_service: ConversationsService | None = None,
+        realtime_broker: RealtimeBroker | None = None,
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
@@ -37,6 +46,7 @@ class MessagingService:
             if conversations_service is not None
             else ConversationsService(session=session)
         )
+        self._realtime_broker = realtime_broker
 
     async def list_messages(
         self,
@@ -102,4 +112,59 @@ class MessagingService:
                 "seq": record.seq,
             },
         )
+        if self._realtime_broker is not None:
+            try:
+                participant_summaries = (
+                    await self._conversations.get_participant_summaries_for_message(
+                        conversation_id=conversation_id,
+                        latest_message_body=record.body,
+                        latest_message_sender_id=record.sender_id,
+                        latest_message_created_at=record.created_at,
+                    )
+                )
+                message_payload = MessageItemPayload(
+                    id=record.id,
+                    seq=record.seq,
+                    conversation_id=record.conversation_id,
+                    sender_id=record.sender_id,
+                    sender_display_name=record.sender_display_name,
+                    body=record.body,
+                    created_at=record.created_at,
+                )
+                for viewer_id, summary in participant_summaries:
+                    event = build_event_envelope(
+                        "message_created",
+                        MessageCreatedPayload(
+                            conversation=ConversationSnapshotPayload(
+                                id=summary.id,
+                                type=summary.type,
+                                title=summary.resolved_title,
+                                partner=PartnerPayload(
+                                    id=summary.partner.id,
+                                    display_name=summary.partner.display_name,
+                                    username=summary.partner.username,
+                                ),
+                                created_at=summary.created_at,
+                                last_message_at=summary.last_message_at,
+                                effective_activity_at=summary.resolved_effective_activity_at,
+                                last_message_preview=summary.last_message_preview,
+                                last_message_sender_id=summary.last_message_sender_id,
+                                unread_count=summary.unread_count,
+                                first_unread_seq=summary.first_unread_seq,
+                                last_read_seq=summary.last_read_seq,
+                            ),
+                            message=message_payload,
+                        ),
+                    )
+                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for message_created",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "message_created",
+                        "conversation_id": str(conversation_id),
+                        "message_id": str(record.id),
+                    },
+                )
         return record

@@ -150,6 +150,20 @@ async def test_request_input_length_and_body_size_limits() -> None:
             )
             assert resp.status_code == 413
             assert resp.json()["error"]["code"] == "payload_too_large"
+
+            async def chunked_oversized() -> Any:
+                chunk = b"x" * (MAX_REQUEST_BODY_BYTES // 2 + 1024)
+                yield chunk
+                yield chunk
+
+            chunked_resp = await client.post(
+                "/api/v1/auth/login",
+                content=chunked_oversized(),
+                headers={"Content-Type": "application/json"},
+            )
+            assert chunked_resp.status_code == 413
+            assert chunked_resp.json()["error"]["code"] == "payload_too_large"
+            assert chunked_resp.headers.get("X-Content-Type-Options") == "nosniff"
     finally:
         await engine.dispose()
 
@@ -314,6 +328,39 @@ def test_json_formatter_redacts_message_body() -> None:
     assert payload["nested"]["message_body"] == "[REDACTED]"
     assert payload["nested"]["conversation_id"] == "abc"
     assert secret_text not in serialized
+
+
+def test_json_formatter_redacts_websocket_ticket() -> None:
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+
+    logger = logging.getLogger("test.ws_ticket_redaction")
+    logger.handlers.clear()
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+    raw_ticket = "ws-ticket-secret-value-123"
+    logger.info(
+        "ws handshake /api/v1/ws?ticket=%s&v=1",
+        raw_ticket,
+        extra={
+            "event": "ws_debug",
+            "ticket": raw_ticket,
+            "ws_ticket": raw_ticket,
+        },
+    )
+
+    serialized = stream.getvalue()
+    payload = json.loads(serialized.strip())
+    assert payload["ticket"] == "[REDACTED]"
+    assert payload["ws_ticket"] == "[REDACTED]"
+    assert "ticket=[REDACTED]&v=1" in payload["message"]
+    assert raw_ticket not in serialized
+    assert redact_sensitive_data(f"/api/v1/ws?ticket={raw_ticket}") == (
+        "/api/v1/ws?ticket=[REDACTED]"
+    )
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Literal, Protocol
+from uuid import UUID, uuid4
+
+EVENT_PROTOCOL_VERSION = 1
+
+EventType = Literal[
+    "connected",
+    "pong",
+    "message_created",
+    "read_state_updated",
+    "message_edited",
+    "message_deleted",
+    "group_updated",
+]
+
+GroupAction = Literal[
+    "renamed",
+    "member_added",
+    "member_removed",
+    "role_promoted",
+    "role_demoted",
+    "member_left",
+]
+
+
+def format_utc_timestamp(value: datetime) -> str:
+    utc_value = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return utc_value.isoformat().replace("+00:00", "Z")
+
+
+class SerializablePayload(Protocol):
+    def to_dict(self) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class EventEnvelope[TPayload: SerializablePayload]:
+    type: EventType
+    payload: TPayload
+    event_id: UUID = field(default_factory=uuid4)
+    occurred_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    v: int = EVENT_PROTOCOL_VERSION
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "v": self.v,
+            "type": self.type,
+            "event_id": str(self.event_id),
+            "occurred_at": format_utc_timestamp(self.occurred_at),
+            "payload": self.payload.to_dict(),
+        }
+
+
+def build_event_envelope[TPayload: SerializablePayload](
+    event_type: EventType,
+    payload: TPayload,
+    *,
+    event_id: UUID | None = None,
+    occurred_at: datetime | None = None,
+) -> EventEnvelope[TPayload]:
+    return EventEnvelope(
+        type=event_type,
+        payload=payload,
+        event_id=uuid4() if event_id is None else event_id,
+        occurred_at=datetime.now(UTC) if occurred_at is None else occurred_at,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectedPayload:
+    server_time: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"server_time": format_utc_timestamp(self.server_time)}
+
+
+@dataclass(frozen=True, slots=True)
+class PongPayload:
+    def to_dict(self) -> dict[str, Any]:
+        return {}
+
+
+@dataclass(frozen=True, slots=True)
+class PartnerPayload:
+    id: UUID
+    display_name: str
+    username: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "display_name": self.display_name,
+            "username": self.username,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationSnapshotPayload:
+    id: UUID
+    type: Literal["dm", "group"]
+    title: str
+    partner: PartnerPayload
+    created_at: datetime
+    last_message_at: datetime | None
+    effective_activity_at: datetime
+    last_message_preview: str | None
+    last_message_sender_id: UUID | None
+    unread_count: int
+    first_unread_seq: int | None
+    last_read_seq: int | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "type": self.type,
+            "title": self.title,
+            "partner": self.partner.to_dict(),
+            "created_at": format_utc_timestamp(self.created_at),
+            "last_message_at": (
+                None if self.last_message_at is None else format_utc_timestamp(self.last_message_at)
+            ),
+            "effective_activity_at": format_utc_timestamp(self.effective_activity_at),
+            "last_message_preview": self.last_message_preview,
+            "last_message_sender_id": (
+                None if self.last_message_sender_id is None else str(self.last_message_sender_id)
+            ),
+            "unread_count": self.unread_count,
+            "first_unread_seq": self.first_unread_seq,
+            "last_read_seq": self.last_read_seq,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MessageItemPayload:
+    id: UUID
+    seq: int
+    conversation_id: UUID
+    sender_id: UUID
+    sender_display_name: str
+    body: str
+    created_at: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "seq": self.seq,
+            "conversation_id": str(self.conversation_id),
+            "sender_id": str(self.sender_id),
+            "sender_display_name": self.sender_display_name,
+            "body": self.body,
+            "created_at": format_utc_timestamp(self.created_at),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MessageCreatedPayload:
+    conversation: ConversationSnapshotPayload
+    message: MessageItemPayload
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation": self.conversation.to_dict(),
+            "message": self.message.to_dict(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ReadStateUpdatedPayload:
+    conversation_id: UUID
+    last_read_seq: int | None
+    unread_count: int
+    first_unread_seq: int | None
+    last_read_at: datetime | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation_id": str(self.conversation_id),
+            "last_read_seq": self.last_read_seq,
+            "unread_count": self.unread_count,
+            "first_unread_seq": self.first_unread_seq,
+            "last_read_at": (
+                None if self.last_read_at is None else format_utc_timestamp(self.last_read_at)
+            ),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MessageEditedPayload:
+    conversation_id: UUID
+    message_id: UUID
+    seq: int
+    body: str
+    edited_at: datetime
+    affected_reply_ids: Sequence[UUID]
+    updated_preview: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation_id": str(self.conversation_id),
+            "message": {
+                "id": str(self.message_id),
+                "seq": self.seq,
+                "body": self.body,
+                "edited_at": format_utc_timestamp(self.edited_at),
+            },
+            "affected_reply_ids": [str(reply_id) for reply_id in self.affected_reply_ids],
+            "updated_preview": self.updated_preview,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MessageDeletedPayload:
+    conversation_id: UUID
+    message_id: UUID
+    seq: int
+    affected_reply_ids: Sequence[UUID]
+    updated_preview: str | None
+    deleted_placeholder: str = "This message was deleted"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation_id": str(self.conversation_id),
+            "message_id": str(self.message_id),
+            "seq": self.seq,
+            "deleted_placeholder": self.deleted_placeholder,
+            "affected_reply_ids": [str(reply_id) for reply_id in self.affected_reply_ids],
+            "updated_preview": self.updated_preview,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SystemNoticePayload:
+    id: UUID
+    seq: int
+    text: str
+    created_at: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "seq": self.seq,
+            "text": self.text,
+            "created_at": format_utc_timestamp(self.created_at),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class GroupUpdatedPayload:
+    conversation_id: UUID
+    action: GroupAction
+    group_name: str
+    read_only_for_viewer: bool
+    system_notice: SystemNoticePayload
+    effective_activity_at: datetime
+    affected_user_ids: Sequence[UUID]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation_id": str(self.conversation_id),
+            "action": self.action,
+            "group_name": self.group_name,
+            "read_only_for_viewer": self.read_only_for_viewer,
+            "system_notice": self.system_notice.to_dict(),
+            "effective_activity_at": format_utc_timestamp(self.effective_activity_at),
+            "affected_user_ids": [str(user_id) for user_id in self.affected_user_ids],
+        }

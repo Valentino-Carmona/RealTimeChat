@@ -23,6 +23,7 @@ _SENSITIVE_KEY_PARTS = (
     "text_content",
     "message_body",
     "cookie",
+    "ticket",
 )
 
 _STANDARD_LOG_ATTRS = frozenset(
@@ -53,7 +54,7 @@ _STANDARD_LOG_ATTRS = frozenset(
     }
 )
 
-_URL_TOKEN_PATTERN = re.compile(r"([?&]token=)[^&\s\"']+", re.IGNORECASE)
+_URL_TOKEN_PATTERN = re.compile(r"([?&](?:token|ticket)=)[^&\s\"']+", re.IGNORECASE)
 _BEARER_PATTERN = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.IGNORECASE)
 _JWT_PATTERN = re.compile(r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b")
 

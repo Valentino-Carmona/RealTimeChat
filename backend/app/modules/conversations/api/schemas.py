@@ -4,10 +4,17 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.accounts.api.schemas import DirectoryUserEntryResponse
-from app.modules.conversations.domain.entities import ConversationSummary, OpenDmResult
+from app.modules.conversations.domain.entities import (
+    CombinedSearchResult,
+    ConversationSummary,
+    OpenDmResult,
+    ReadStateResult,
+)
+
+MAX_BIGINT = 9_223_372_036_854_775_807
 
 
 class OpenDmRequest(BaseModel):
@@ -16,26 +23,66 @@ class OpenDmRequest(BaseModel):
     recipient_id: str
 
 
+class MarkReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    last_read_seq: int | None = Field(default=None, ge=0, le=MAX_BIGINT)
+
+
+class MarkReadResponse(BaseModel):
+    conversation_id: UUID
+    last_read_seq: int | None
+    unread_count: int
+    first_unread_seq: int | None
+    last_read_at: datetime | None
+
+    @classmethod
+    def from_result(cls, result: ReadStateResult) -> MarkReadResponse:
+        return cls(
+            conversation_id=result.conversation_id,
+            last_read_seq=result.last_read_seq,
+            unread_count=result.unread_count,
+            first_unread_seq=result.first_unread_seq,
+            last_read_at=result.last_read_at,
+        )
+
+
 class ConversationSummaryResponse(BaseModel):
     id: UUID
-    type: Literal["dm"]
+    type: Literal["dm", "group"]
+    title: str
     partner: DirectoryUserEntryResponse
     created_at: datetime
     last_message_at: datetime | None
+    effective_activity_at: datetime
+    last_message_preview: str | None
+    last_message_sender_id: UUID | None
+    unread_count: int
+    first_unread_seq: int | None
+    last_read_seq: int | None
 
     @classmethod
     def from_entity(cls, entity: ConversationSummary) -> ConversationSummaryResponse:
         return cls(
             id=entity.id,
             type=entity.type,
+            title=entity.resolved_title,
             partner=DirectoryUserEntryResponse.from_entity(entity.partner),
             created_at=entity.created_at,
             last_message_at=entity.last_message_at,
+            effective_activity_at=entity.resolved_effective_activity_at,
+            last_message_preview=entity.last_message_preview,
+            last_message_sender_id=entity.last_message_sender_id,
+            unread_count=entity.unread_count,
+            first_unread_seq=entity.first_unread_seq,
+            last_read_seq=entity.last_read_seq,
         )
 
 
 class ConversationListResponse(BaseModel):
     items: list[ConversationSummaryResponse]
+    has_more: bool = False
+    next_cursor: str | None = None
 
 
 class OpenDmResponse(BaseModel):
@@ -47,4 +94,18 @@ class OpenDmResponse(BaseModel):
         return cls(
             conversation=ConversationSummaryResponse.from_entity(result.conversation),
             created=result.created,
+        )
+
+
+class CombinedSearchResponse(BaseModel):
+    conversations: list[ConversationSummaryResponse]
+    users: list[DirectoryUserEntryResponse]
+
+    @classmethod
+    def from_result(cls, result: CombinedSearchResult) -> CombinedSearchResponse:
+        return cls(
+            conversations=[
+                ConversationSummaryResponse.from_entity(item) for item in result.conversations
+            ],
+            users=[DirectoryUserEntryResponse.from_entity(user) for user in result.users],
         )

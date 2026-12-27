@@ -10,16 +10,25 @@ from app.modules.accounts.api.dependencies import (
     get_current_user,
     get_db_session,
     get_rate_limiter,
+    get_realtime_broker,
 )
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.conversations.api.schemas import (
+    CombinedSearchResponse,
     ConversationListResponse,
     ConversationSummaryResponse,
+    MarkReadRequest,
+    MarkReadResponse,
     OpenDmRequest,
     OpenDmResponse,
 )
 from app.modules.conversations.application.service import ConversationsService
-from app.modules.conversations.infrastructure.repository import MAX_VISIBLE_DMS_LIMIT
+from app.modules.conversations.domain.entities import SidebarFilter
+from app.modules.conversations.infrastructure.repository import (
+    DEFAULT_SIDEBAR_PAGE_SIZE,
+    MAX_VISIBLE_DMS_LIMIT,
+)
+from app.modules.realtime.domain.ports import RealtimeBroker
 
 conversations_router = APIRouter(prefix="/api/v1/conversations", tags=["conversations"])
 
@@ -32,12 +41,21 @@ conversations_router = APIRouter(prefix="/api/v1/conversations", tags=["conversa
 async def list_conversations(
     current_user: Annotated[UserAccount, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
-    limit: Annotated[int, Query(ge=1, le=MAX_VISIBLE_DMS_LIMIT)] = MAX_VISIBLE_DMS_LIMIT,
+    sidebar_filter: Annotated[SidebarFilter, Query(alias="filter")] = "all",
+    limit: Annotated[int, Query(ge=1, le=MAX_VISIBLE_DMS_LIMIT)] = DEFAULT_SIDEBAR_PAGE_SIZE,
+    cursor: Annotated[str | None, Query()] = None,
 ) -> ConversationListResponse:
     service = ConversationsService(session=session)
-    items = await service.list_visible_dms(current_user_id=current_user.id, limit=limit)
+    page = await service.list_visible_dms(
+        current_user_id=current_user.id,
+        sidebar_filter=sidebar_filter,
+        limit=limit,
+        cursor=cursor,
+    )
     return ConversationListResponse(
-        items=[ConversationSummaryResponse.from_entity(item) for item in items]
+        items=[ConversationSummaryResponse.from_entity(item) for item in page.items],
+        has_more=page.has_more,
+        next_cursor=page.next_cursor,
     )
 
 
@@ -78,3 +96,51 @@ async def get_conversation(
         raw_conversation_id=conversation_id,
     )
     return ConversationSummaryResponse.from_entity(summary)
+
+
+@conversations_router.post(
+    "/{conversation_id}/read",
+    response_model=MarkReadResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def mark_conversation_read(
+    conversation_id: str,
+    payload: MarkReadRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> MarkReadResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.mark_conversation_read(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+        requested_seq=payload.last_read_seq,
+    )
+    return MarkReadResponse.from_result(result)
+
+
+search_router = APIRouter(prefix="/api/v1", tags=["search"])
+
+
+@search_router.get(
+    "/search",
+    response_model=CombinedSearchResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def search_combined(
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    q: Annotated[str, Query(max_length=100)] = "",
+) -> CombinedSearchResponse:
+    service = ConversationsService(session=session, rate_limiter=rate_limiter)
+    result = await service.search_combined(
+        current_user_id=current_user.id,
+        raw_query=q,
+    )
+    return CombinedSearchResponse.from_result(result)

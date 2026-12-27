@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
 const LOCAL_API_ORIGINS =
-  "http://127.0.0.1:8000 http://localhost:8000 http://127.0.0.1:8001 http://localhost:8001";
+  "http://127.0.0.1:8000 http://localhost:8000 http://127.0.0.1:8001 http://localhost:8001 ws://127.0.0.1:8000 ws://localhost:8000 ws://127.0.0.1:8001 ws://localhost:8001";
 
 const BASE_SECURITY_HEADERS = {
   "X-Frame-Options": "DENY",
@@ -32,7 +32,7 @@ export default defineConfig({
     port: 5173,
     headers: {
       ...BASE_SECURITY_HEADERS,
-      "Content-Security-Policy": `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ${LOCAL_API_ORIGINS}; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`,
+      "Content-Security-Policy": `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ${LOCAL_API_ORIGINS}; frame-ancestors 'none'; base-uri 'self'; form-action 'self';`,
     },
   },
   test: {

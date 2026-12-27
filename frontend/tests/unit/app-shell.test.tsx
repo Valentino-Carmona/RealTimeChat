@@ -203,9 +203,9 @@ describe("AppShell desktop split layout (T007)", () => {
     });
 
     expect(activeRow).toHaveAttribute("aria-current", "page");
-    expect(activeRow).toHaveClass("min-h-11");
+    expect(activeRow).toHaveClass("min-h-[56px]");
     expect(inactiveRow).not.toHaveAttribute("aria-current");
-    expect(inactiveRow).toHaveClass("min-h-11");
+    expect(inactiveRow).toHaveClass("min-h-[56px]");
   });
 
   it("renders authoritative display_name preserving internal spaces, immutable @username casing, and account controls", () => {
@@ -306,13 +306,11 @@ describe("AppShell desktop split layout (T007)", () => {
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
-    // Directory search is active in 003; zero other fake/prohibited controls remain (INV-5 / FR-028)
-    expect(within(sidebar).getByRole("searchbox", { name: "Search users" })).toBeInTheDocument();
+    // Combined sidebar search and quick filters (004) are active; zero other fake/prohibited controls remain (INV-5 / FR-028)
+    expect(
+      within(sidebar).getByRole("searchbox", { name: "Search conversations and users" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /all/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /direct messages/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /groups/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /unread/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /manage display name/i })).not.toBeInTheDocument();
@@ -793,7 +791,7 @@ describe("AppShell mobile single-pane view duality (T016)", () => {
       within(listMain).getByRole("heading", { level: 1, name: "Conversations" }),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(within(listMain).getByRole("button", { name: "Maya Chen" })).toHaveClass("min-h-11");
+    expect(within(listMain).getByRole("button", { name: "Maya Chen" })).toHaveClass("min-h-[56px]");
   });
 
   it("unmounts the list and mounts strictly the active conversation main with 44x44px Back button before h1 without calling requestFullscreen", async () => {
@@ -1190,12 +1188,6 @@ describe("AppShell mobile focus, cold direct-link Back, and resize preservation 
 
 function assertNoFakeOrProhibitedControls(container: HTMLElement) {
   expect(within(container).queryByRole("textbox")).not.toBeInTheDocument();
-  expect(within(container).queryByRole("button", { name: /^all$/i })).not.toBeInTheDocument();
-  expect(
-    within(container).queryByRole("button", { name: /direct messages/i }),
-  ).not.toBeInTheDocument();
-  expect(within(container).queryByRole("button", { name: /^groups$/i })).not.toBeInTheDocument();
-  expect(within(container).queryByRole("button", { name: /^unread$/i })).not.toBeInTheDocument();
   expect(within(container).queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
   expect(within(container).queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
   expect(
@@ -1398,10 +1390,11 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
       "fetch",
       vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.includes("/api/v1/users/search")) {
+        if (url.includes("/api/v1/search")) {
           return new Response(
             JSON.stringify({
-              items: [
+              conversations: [],
+              users: [
                 {
                   id: "user-marco",
                   display_name: "Marco Diaz",
@@ -1432,8 +1425,11 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
     });
 
     const sidebar = screen.getByRole("complementary", { name: "Conversations" });
-    const searchInput = within(sidebar).getByRole("searchbox", { name: "Search users" });
-    expect(within(sidebar).getByText("@maya_c")).toBeInTheDocument();
+    const searchInput = within(sidebar).getByRole("searchbox", {
+      name: "Search conversations and users",
+    });
+    expect(within(sidebar).getByRole("button", { name: "Maya Chen" })).toBeInTheDocument();
+    expect(within(sidebar).queryByText("@maya_c")).not.toBeInTheDocument();
     expect(within(sidebar).getByRole("navigation", { name: "Conversation list" })).toBeInTheDocument();
 
     await user.type(searchInput, "mar");
@@ -1450,10 +1446,11 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
     const user = userEvent.setup();
     const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes("/api/v1/users/search")) {
+      if (url.includes("/api/v1/search")) {
         return new Response(
           JSON.stringify({
-            items: [
+            conversations: [],
+            users: [
               {
                 id: "user-marco",
                 display_name: "Marco Diaz",
@@ -1483,8 +1480,8 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
           { status: 201, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url.endsWith("/api/v1/conversations")) {
-        return new Response(JSON.stringify({ items: [] }), {
+      if (/\/api\/v1\/conversations(\?|$)/.test(url)) {
+        return new Response(JSON.stringify({ items: [], has_more: false, next_cursor: null }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -1515,7 +1512,9 @@ describe("AppShell direct messages and directory integration (US2 - T022)", () =
       </QueryClientProvider>,
     );
 
-    const searchInput = await screen.findByRole("searchbox", { name: "Search users" });
+    const searchInput = await screen.findByRole("searchbox", {
+      name: "Search conversations and users",
+    });
     await user.type(searchInput, "mar");
 
     const marcoButton = await screen.findByRole("button", { name: /Marco Diaz/i });
@@ -2138,10 +2137,6 @@ describe("AppShell strict text-only media rejection (US5 - T054)", () => {
     await screen.findByRole("main", { name: "Active conversation" });
 
     expect(container.querySelector('input[type="file"]')).toBeNull();
-    expect(screen.queryByRole("button", { name: /^all$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /direct messages/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^groups$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^unread$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", {

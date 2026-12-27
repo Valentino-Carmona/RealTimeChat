@@ -19,3 +19,13 @@ class SelfChatNotAllowedError(AppError):
             code="self_chat_not_allowed",
             message="You cannot start a direct message with yourself.",
         )
+
+
+class ConversationValidationError(AppError):
+    def __init__(self, field_errors: dict[str, list[str]]) -> None:
+        super().__init__(
+            status_code=422,
+            code="validation_error",
+            message="Please check the request fields.",
+            field_errors=field_errors,
+        )

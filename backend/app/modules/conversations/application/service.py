@@ -1,24 +1,46 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import DM_OPEN_USER_RULE, RateLimiter
+from app.core.rate_limit import (
+    CONVERSATION_READ_USER_RULE,
+    DM_OPEN_USER_RULE,
+    SIDEBAR_SEARCH_USER_RULE,
+    RateLimiter,
+)
+from app.modules.accounts.domain.entities import (
+    MAX_DIRECTORY_RESULTS,
+    normalize_directory_query,
+)
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
+from app.modules.conversations.application.cursor import decode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    CombinedSearchResult,
+    ConversationPage,
     ConversationSummary,
     OpenDmResult,
+    ReadStateResult,
+    SidebarFilter,
     canonical_dm_pair,
     parse_identifier,
 )
 from app.modules.conversations.domain.errors import ConversationUnavailableError
 from app.modules.conversations.infrastructure.repository import (
-    MAX_VISIBLE_DMS_LIMIT,
+    DEFAULT_SIDEBAR_PAGE_SIZE,
     ConversationsRepository,
 )
+from app.modules.realtime.domain.events import (
+    ReadStateUpdatedPayload,
+    build_event_envelope,
+)
+from app.modules.realtime.domain.ports import RealtimeBroker
+
+logger = logging.getLogger(__name__)
 
 
 class ConversationsService:
@@ -29,6 +51,7 @@ class ConversationsService:
         rate_limiter: RateLimiter | None = None,
         repo: ConversationsRepository | None = None,
         accounts_repo: AccountsRepository | None = None,
+        realtime_broker: RealtimeBroker | None = None,
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
@@ -36,14 +59,23 @@ class ConversationsService:
         self._accounts_repo = (
             accounts_repo if accounts_repo is not None else AccountsRepository(session)
         )
+        self._realtime_broker = realtime_broker
 
     async def list_visible_dms(
         self,
         *,
         current_user_id: UUID,
-        limit: int = MAX_VISIBLE_DMS_LIMIT,
-    ) -> list[ConversationSummary]:
-        return await self._repo.list_visible_dms(user_id=current_user_id, limit=limit)
+        sidebar_filter: SidebarFilter = "all",
+        limit: int = DEFAULT_SIDEBAR_PAGE_SIZE,
+        cursor: str | None = None,
+    ) -> ConversationPage:
+        decoded_cursor = decode_sidebar_cursor(cursor) if cursor is not None else None
+        return await self._repo.list_visible_dms(
+            user_id=current_user_id,
+            sidebar_filter=sidebar_filter,
+            limit=limit,
+            cursor=decoded_cursor,
+        )
 
     async def open_or_create_dm(
         self,
@@ -112,3 +144,95 @@ class ConversationsService:
         ):
             raise ConversationUnavailableError()
         return conversation_id
+
+    async def get_participant_summaries_for_message(
+        self,
+        *,
+        conversation_id: UUID,
+        latest_message_body: str,
+        latest_message_sender_id: UUID,
+        latest_message_created_at: datetime,
+    ) -> list[tuple[UUID, ConversationSummary]]:
+        return await self._repo.get_participant_summaries_for_message(
+            conversation_id=conversation_id,
+            latest_message_body=latest_message_body,
+            latest_message_sender_id=latest_message_sender_id,
+            latest_message_created_at=latest_message_created_at,
+        )
+
+    async def mark_conversation_read(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+        requested_seq: int | None,
+    ) -> ReadStateResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"conv_read:user:{current_user_id}",
+                CONVERSATION_READ_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        now_utc = datetime.now(UTC)
+        result = await self._repo.mark_conversation_read(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+            requested_seq=requested_seq,
+            now_utc=now_utc,
+        )
+        if result is None:
+            raise ConversationUnavailableError()
+
+        await self._session.commit()
+
+        if result.advanced and self._realtime_broker is not None:
+            try:
+                event = build_event_envelope(
+                    "read_state_updated",
+                    ReadStateUpdatedPayload(
+                        conversation_id=result.conversation_id,
+                        last_read_seq=result.last_read_seq,
+                        unread_count=result.unread_count,
+                        first_unread_seq=result.first_unread_seq,
+                        last_read_at=result.last_read_at,
+                    ),
+                )
+                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for read_state_updated",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "read_state_updated",
+                        "conversation_id": str(result.conversation_id),
+                    },
+                )
+
+        return result
+
+    async def search_combined(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_query: str,
+    ) -> CombinedSearchResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"sidebar_search:user:{current_user_id}",
+                SIDEBAR_SEARCH_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        normalized = normalize_directory_query(raw_query)
+        if normalized is None:
+            return CombinedSearchResult(conversations=[], users=[])
+
+        return await self._repo.search_combined(
+            user_id=current_user_id,
+            normalized=normalized,
+            limit=MAX_DIRECTORY_RESULTS,
+        )

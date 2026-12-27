@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -11,14 +12,68 @@ from app.modules.conversations.domain.errors import (
     SelfChatNotAllowedError,
 )
 
+SidebarFilter = Literal["all", "dm", "groups", "unread"]
+
+MESSAGE_PREVIEW_MAX_LENGTH = 200
+_LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
+
+
+def format_message_preview(body: str | None) -> str | None:
+    if not body:
+        return None
+    collapsed = _LINE_BREAK_RE.sub(" ", body)
+    if len(collapsed) <= MESSAGE_PREVIEW_MAX_LENGTH:
+        return collapsed
+    return f"{collapsed[:MESSAGE_PREVIEW_MAX_LENGTH]}…"
+
 
 @dataclass(frozen=True, slots=True)
 class ConversationSummary:
     id: UUID
-    type: Literal["dm"]
+    type: Literal["dm", "group"]
     partner: DirectoryUserEntry
     created_at: datetime
     last_message_at: datetime | None
+    title: str | None = None
+    effective_activity_at: datetime | None = None
+    last_message_preview: str | None = None
+    last_message_sender_id: UUID | None = None
+    unread_count: int = 0
+    first_unread_seq: int | None = None
+    last_read_seq: int | None = None
+
+    @property
+    def resolved_title(self) -> str:
+        return self.partner.display_name if self.title is None else self.title
+
+    @property
+    def resolved_effective_activity_at(self) -> datetime:
+        if self.effective_activity_at is not None:
+            return self.effective_activity_at
+        return self.last_message_at if self.last_message_at is not None else self.created_at
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationPage:
+    items: list[ConversationSummary]
+    has_more: bool
+    next_cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CombinedSearchResult:
+    conversations: list[ConversationSummary]
+    users: list[DirectoryUserEntry]
+
+
+@dataclass(frozen=True, slots=True)
+class ReadStateResult:
+    conversation_id: UUID
+    last_read_seq: int | None
+    unread_count: int
+    first_unread_seq: int | None
+    last_read_at: datetime | None
+    advanced: bool
 
 
 @dataclass(frozen=True, slots=True)

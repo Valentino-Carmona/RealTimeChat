@@ -3,6 +3,7 @@ import {
   formatBubbleTime,
   formatDaySeparatorLabel,
   formatFullDateTime,
+  formatSidebarActivityTime,
   getLocalDayKey,
 } from "@/features/messaging/date-format";
 
@@ -57,5 +58,19 @@ describe("date-format", () => {
 
     expect(formatFullDateTime(afternoon)).toBe("21 December 2026, 14:05");
     expect(formatFullDateTime(midnight)).toBe("3 January 2026, 00:05");
+  });
+
+  it("formats sidebar activity time as HH:MM today, Yesterday, or full date", () => {
+    const now = new Date(2026, 11, 26, 15, 30, 0);
+    const todayMidnight = new Date(2026, 11, 26, 0, 5, 0);
+    const todayAfternoon = new Date(2026, 11, 26, 14, 5, 0);
+    const yesterdayLate = new Date(2026, 11, 25, 23, 59, 0);
+    const olderDate = new Date(2026, 11, 21, 14, 5, 0);
+
+    expect(formatSidebarActivityTime(todayMidnight, now)).toBe("00:05");
+    expect(formatSidebarActivityTime(todayAfternoon, now)).toBe("14:05");
+    expect(formatSidebarActivityTime(todayAfternoon.toISOString(), now)).toBe("14:05");
+    expect(formatSidebarActivityTime(yesterdayLate, now)).toBe("Yesterday");
+    expect(formatSidebarActivityTime(olderDate, now)).toBe("21 December 2026");
   });
 });

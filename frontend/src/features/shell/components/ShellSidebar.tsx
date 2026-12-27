@@ -1,8 +1,11 @@
 import { LogOut, MessageSquare, Settings } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { UserProfile } from "@/features/accounts/types";
+import { SidebarFilterTabs } from "@/features/conversations/components/SidebarFilterTabs";
+import type { SidebarFilter } from "@/features/conversations/types";
+import { formatSidebarActivityTime } from "@/features/messaging/date-format";
 import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
 import type { ConversationSummary } from "@/features/shell/conversation-data";
 import type { ViewportMode } from "@/features/shell/use-viewport-mode";
@@ -21,7 +24,30 @@ export interface ShellSidebarProps {
   notice?: ReactNode;
   directorySearch?: ReactNode;
   isDirectorySearchActive?: boolean;
+  activeFilter?: SidebarFilter;
+  onFilterChange?: (filter: SidebarFilter) => void;
+  hasMoreConversations?: boolean;
+  isFetchingNextPage?: boolean;
+  onLoadMoreConversations?: () => void;
 }
+
+const FILTER_EMPTY_STATE: Record<
+  Exclude<SidebarFilter, "all">,
+  { readonly heading: string; readonly description: string }
+> = {
+  dm: {
+    heading: "No direct messages yet",
+    description: "Search for someone above to start a conversation.",
+  },
+  groups: {
+    heading: "No groups yet",
+    description: "Groups will appear here when you join one.",
+  },
+  unread: {
+    heading: "You're all caught up",
+    description: "No unread conversations right now.",
+  },
+};
 
 export function ShellSidebar({
   user,
@@ -36,9 +62,42 @@ export function ShellSidebar({
   notice,
   directorySearch,
   isDirectorySearchActive = false,
+  activeFilter = "all",
+  onFilterChange,
+  hasMoreConversations = false,
+  isFetchingNextPage = false,
+  onLoadMoreConversations,
 }: ShellSidebarProps) {
   const isDesktop = viewportMode === "desktop";
   const Landmark = isDesktop ? "aside" : "main";
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (
+      !sentinel ||
+      !hasMoreConversations ||
+      isFetchingNextPage ||
+      !onLoadMoreConversations ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onLoadMoreConversations();
+        }
+      },
+      { rootMargin: "120px" },
+    );
+
+    observer.observe(sentinel);
+    return () => {
+      observer.disconnect();
+    };
+  }, [hasMoreConversations, isFetchingNextPage, onLoadMoreConversations]);
 
   return (
     <Landmark
@@ -103,9 +162,33 @@ export function ShellSidebar({
         </div>
       )}
 
+      {onFilterChange && (
+        <div className="shrink-0 border-b border-border px-3 py-2 md:px-4">
+          <SidebarFilterTabs value={activeFilter} onChange={onFilterChange} />
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {isDirectorySearchActive ? null : conversations.length === 0 ? (
-          isDesktop ? (
+          activeFilter !== "all" ? (
+            <div
+              role="status"
+              className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center"
+            >
+              {isDesktop ? (
+                <h2 className="max-w-sm text-balance text-sm font-medium text-foreground">
+                  {FILTER_EMPTY_STATE[activeFilter].heading}
+                </h2>
+              ) : (
+                <h1 className="max-w-sm text-balance text-xl font-semibold tracking-tight text-foreground">
+                  {FILTER_EMPTY_STATE[activeFilter].heading}
+                </h1>
+              )}
+              <p className="mt-2 max-w-sm text-pretty text-sm leading-relaxed text-muted-foreground">
+                {FILTER_EMPTY_STATE[activeFilter].description}
+              </p>
+            </div>
+          ) : isDesktop ? (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
               <h2 className="text-sm font-medium text-muted-foreground">
                 No conversations yet
@@ -129,6 +212,18 @@ export function ShellSidebar({
             >
               {conversations.map((conversation) => {
                 const isActive = conversation.id === activeConversationId;
+                const unreadCount = conversation.unreadCount ?? 0;
+                const badgeText = unreadCount >= 100 ? "99+" : String(unreadCount);
+                const activityLabel = conversation.effectiveActivityAt
+                  ? formatSidebarActivityTime(conversation.effectiveActivityAt)
+                  : "";
+                const rawPreview = conversation.lastMessagePreview ?? "";
+                const isOwnLatestDm =
+                  conversation.type !== "group" &&
+                  Boolean(rawPreview) &&
+                  conversation.lastMessageSenderId === user.id;
+                const previewText = isOwnLatestDm ? `You: ${rawPreview}` : rawPreview;
+
                 return (
                   <button
                     key={conversation.id}
@@ -140,29 +235,64 @@ export function ShellSidebar({
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => onSelectConversation(conversation.id)}
                     className={cn(
-                      "flex min-h-11 w-full min-w-0 flex-col items-start justify-center rounded-md px-3 py-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                      "flex min-h-[56px] w-full min-w-0 flex-col justify-center gap-0.5 rounded-md px-3 py-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                       isActive
                         ? "bg-accent text-accent-foreground"
                         : "text-foreground hover:bg-muted",
                     )}
                   >
-                    <span className="w-full truncate whitespace-pre text-sm font-medium leading-snug">
-                      {conversation.title}
-                    </span>
-                    {conversation.partnerUsername && (
+                    <div className="flex w-full min-w-0 items-baseline justify-between gap-2">
+                      <span className="min-w-0 flex-1 truncate whitespace-pre text-sm font-medium leading-snug">
+                        {conversation.title}
+                      </span>
+                      {activityLabel && (
+                        <span
+                          className={cn(
+                            "shrink-0 text-xs tabular-nums leading-snug",
+                            isActive ? "text-accent-foreground/85" : "text-muted-foreground",
+                          )}
+                        >
+                          {activityLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex w-full min-w-0 items-center justify-between gap-2">
                       <span
                         className={cn(
-                          "w-full truncate text-xs leading-snug",
-                          isActive ? "text-accent-foreground/80" : "text-muted-foreground",
+                          "min-h-[1rem] min-w-0 flex-1 truncate text-xs leading-snug",
+                          isActive ? "text-accent-foreground/85" : "text-muted-foreground",
                         )}
                       >
-                        @{conversation.partnerUsername}
+                        {previewText}
                       </span>
-                    )}
+                      {unreadCount > 0 && (
+                        <span
+                          aria-label={`${unreadCount} unread message${unreadCount === 1 ? "" : "s"}`}
+                          className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-unread-badge px-1.5 text-[11px] font-semibold tabular-nums leading-none text-unread-badge-foreground"
+                        >
+                          {badgeText}
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })}
             </nav>
+            {hasMoreConversations && (
+              <div className="shrink-0 px-2 pb-3 pt-1">
+                <div ref={sentinelRef} aria-hidden="true" className="h-1 w-full" />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  disabled={isFetchingNextPage}
+                  onClick={onLoadMoreConversations}
+                  className="min-h-11 w-full focus-visible:ring-offset-card"
+                >
+                  {isFetchingNextPage ? "Loading more..." : "Load more conversations"}
+                </Button>
+              </div>
+            )}
           </>
         )}
       </div>

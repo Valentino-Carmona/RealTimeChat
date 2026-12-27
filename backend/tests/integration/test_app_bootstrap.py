@@ -141,3 +141,20 @@ async def test_test_outbox_returns_404_outside_test_env() -> None:
 
     assert response.status_code == 404
     assert rate_reset_response.status_code == 404
+
+
+async def test_realtime_state_and_search_ws_ticket_no_store_headers(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+) -> None:
+    from app.modules.realtime.infrastructure.in_memory_broker import InMemoryRealtimeBroker
+    from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
+
+    assert isinstance(app.state.realtime_broker, InMemoryRealtimeBroker)
+    assert isinstance(app.state.ws_ticket_store, InMemoryWsTicketStore)
+
+    for path in ("/api/v1/search", "/api/v1/auth/ws-ticket"):
+        response = await client.get(path)
+        assert response.headers.get("cache-control") == "no-store"
+        assert response.headers.get("pragma") == "no-cache"
+        assert response.headers.get("x-content-type-options") == "nosniff"
