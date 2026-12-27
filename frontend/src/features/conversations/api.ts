@@ -11,6 +11,7 @@ import type {
   ConversationListResponse,
   ConversationSummaryResponse,
   DirectorySearchResponse,
+  HideConversationResponse,
   MarkReadResponse,
   OpenDmResponse,
   SidebarFilter,
@@ -440,6 +441,63 @@ export function applyConversationClearedToCaches(
 
   useDraftStore.getState().clearDraft(conversation_id);
   useRealtimeControlStore.getState().bumpClearGeneration(conversation_id);
+}
+
+export function removeConversationFromCaches(
+  queryClient: ReturnType<typeof useQueryClient>,
+  conversationId: string,
+): void {
+  const queries = queryClient.getQueriesData<
+    ConversationListResponse | InfiniteData<ConversationListResponse, string | undefined>
+  >({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+  });
+
+  for (const [queryKey, cached] of queries) {
+    if (!cached) {
+      continue;
+    }
+    if (queryKey[1] === "detail") {
+      if (queryKey[2] === conversationId) {
+        queryClient.removeQueries({ queryKey, exact: true });
+      }
+      continue;
+    }
+    if (isInfiniteConversationData(cached)) {
+      queryClient.setQueryData(queryKey, {
+        ...cached,
+        pages: cached.pages.map((page) => ({
+          ...page,
+          items: page.items.filter((item) => item.id !== conversationId),
+        })),
+      });
+    } else if ("items" in cached && Array.isArray(cached.items)) {
+      queryClient.setQueryData(queryKey, {
+        ...cached,
+        items: cached.items.filter((item) => item.id !== conversationId),
+      });
+    }
+  }
+
+  useDraftStore.getState().clearDraft(conversationId);
+  useRealtimeControlStore.getState().notifyConversationHidden(conversationId);
+}
+
+export function useHideConversation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (conversationId: string) =>
+      apiRequest<HideConversationResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/hide`,
+        {
+          method: "POST",
+        },
+      ),
+    onSuccess: (data) => {
+      removeConversationFromCaches(queryClient, data.conversation_id);
+    },
+  });
 }
 
 export function useClearConversation() {
