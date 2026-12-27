@@ -49,7 +49,7 @@
 
 ### `InMemoryRealtimeBroker` & Acyclic `SessionDisconnector` Port
 
-- [ ] T009 [RED] Write failing unit tests for `InMemoryRealtimeBroker` (multi-tab per-user publish, participant isolation, `disconnect_sessions`, `disconnect_user`, `update_session_expiry`, per-send `session_expires_at` drop, `5.0s` send timeout eviction) in `backend/tests/unit/test_realtime_broker.py` (depends on T008; covers FR-001, FR-002, FR-003, INV-1, INV-2, R-02)
+- [X] T009 [RED] Write failing unit tests for `InMemoryRealtimeBroker` (multi-tab per-user publish, participant isolation, `disconnect_sessions`, `disconnect_user`, `update_session_expiry`, per-send `session_expires_at` drop, `5.0s` send timeout eviction) in `backend/tests/unit/test_realtime_broker.py` (depends on T008; covers FR-001, FR-002, FR-003, INV-1, INV-2, R-02)
 - [ ] T010 [GREEN] Add `SessionDisconnector` protocol in `backend/app/modules/accounts/domain/ports.py` and implement `InMemoryRealtimeBroker` in `backend/app/modules/realtime/infrastructure/in_memory_broker.py` to pass T009 (depends on T009; covers FR-001, FR-002, FR-003, INV-1, INV-2, R-02)
 
 ### Sidebar Keyset Cursor, Preview Formatter & Migration `0004`
