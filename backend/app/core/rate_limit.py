@@ -33,6 +33,9 @@ REFRESH_IP_RULE = RateLimitRule(max_attempts=30, window_seconds=5 * 60)
 DIRECTORY_SEARCH_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
 DM_OPEN_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
 MESSAGE_SEND_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=10)
+WS_TICKET_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
+SIDEBAR_SEARCH_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
+CONVERSATION_READ_USER_RULE = RateLimitRule(max_attempts=60, window_seconds=10)
 
 
 class RateLimiter(Protocol):
