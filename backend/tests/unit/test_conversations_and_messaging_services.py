@@ -59,7 +59,9 @@ async def test_conversations_service_uses_injected_repositories() -> None:
 
     listed = await service.list_visible_dms(current_user_id=alice_id, limit=10)
     assert listed == expected_page
-    repo.list_visible_dms.assert_awaited_once_with(user_id=alice_id, limit=10, cursor=None)
+    repo.list_visible_dms.assert_awaited_once_with(
+        user_id=alice_id, sidebar_filter="all", limit=10, cursor=None
+    )
 
     opened = await service.open_or_create_dm(current_user_id=alice_id, raw_recipient_id=str(bob_id))
     assert opened.created is True
