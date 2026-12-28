@@ -3,6 +3,7 @@ import { createContext, useContext, type JSX, type ReactNode } from "react";
 export interface ConversationSummary {
   readonly id: string;
   readonly title: string;
+  readonly partnerId?: string;
   readonly partnerUsername?: string;
   readonly type?: "dm" | "group";
   readonly effectiveActivityAt?: string;
@@ -11,6 +12,7 @@ export interface ConversationSummary {
   readonly unreadCount?: number;
   readonly firstUnreadSeq?: number | null;
   readonly lastReadSeq?: number | null;
+  readonly isBlockedByMe?: boolean;
 }
 
 export interface ConversationDataProviderProps {

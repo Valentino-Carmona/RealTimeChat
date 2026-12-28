@@ -29,6 +29,7 @@ export interface ConversationSummaryResponse {
   first_unread_seq?: number | null;
   last_read_seq?: number | null;
   is_hidden?: boolean;
+  is_blocked_by_me?: boolean;
 }
 
 export interface ConversationListResponse {
