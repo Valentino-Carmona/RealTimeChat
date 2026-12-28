@@ -56,7 +56,45 @@ function isSafeHttpUrl(candidate: string): boolean {
   }
 }
 
-export function linkifyPlainText(text: string): ReactNode[] {
+function highlightLiteralMatches(segment: string, query: string, keyPrefix: string): ReactNode[] {
+  const lowerQuery = query.toLowerCase();
+  if (!lowerQuery) {
+    return [segment];
+  }
+
+  const lowerSegment = segment.toLowerCase();
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  let matchIndex = lowerSegment.indexOf(lowerQuery, cursor);
+
+  while (matchIndex !== -1) {
+    if (matchIndex > cursor) {
+      nodes.push(segment.slice(cursor, matchIndex));
+    }
+    const endIndex = matchIndex + query.length;
+    nodes.push(
+      <mark
+        key={`${keyPrefix}-m-${matchIndex}`}
+        data-search-match="true"
+        className="rounded-[2px] bg-[var(--search-highlight)] px-0.5 text-[var(--search-highlight-foreground)]"
+      >
+        {segment.slice(matchIndex, endIndex)}
+      </mark>,
+    );
+    cursor = endIndex;
+    matchIndex = lowerSegment.indexOf(lowerQuery, cursor);
+  }
+
+  if (cursor < segment.length) {
+    nodes.push(segment.slice(cursor));
+  }
+
+  return nodes;
+}
+
+export function linkifyPlainText(text: string, highlightQuery?: string): ReactNode[] {
+  const trimmedQuery = highlightQuery?.trim() ?? "";
+  const hasHighlight = trimmedQuery.length > 0;
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
   URL_CANDIDATE_REGEX.lastIndex = 0;
@@ -67,7 +105,12 @@ export function linkifyPlainText(text: string): ReactNode[] {
     const rawMatch = match[0];
 
     if (matchStart > lastIndex) {
-      nodes.push(text.slice(lastIndex, matchStart));
+      const plain = text.slice(lastIndex, matchStart);
+      if (hasHighlight) {
+        nodes.push(...highlightLiteralMatches(plain, trimmedQuery, `t-${lastIndex}`));
+      } else {
+        nodes.push(plain);
+      }
     }
 
     const { url, trailing } = splitTrailingPunctuation(rawMatch);
@@ -81,12 +124,20 @@ export function linkifyPlainText(text: string): ReactNode[] {
           rel="noopener noreferrer"
           className="underline decoration-current underline-offset-2 [overflow-wrap:anywhere] focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         >
-          {url}
+          {hasHighlight ? highlightLiteralMatches(url, trimmedQuery, `u-${matchStart}`) : url}
         </a>,
       );
       if (trailing.length > 0) {
-        nodes.push(trailing);
+        if (hasHighlight) {
+          nodes.push(
+            ...highlightLiteralMatches(trailing, trimmedQuery, `tr-${matchStart}`),
+          );
+        } else {
+          nodes.push(trailing);
+        }
       }
+    } else if (hasHighlight) {
+      nodes.push(...highlightLiteralMatches(rawMatch, trimmedQuery, `raw-${matchStart}`));
     } else {
       nodes.push(rawMatch);
     }
@@ -96,7 +147,12 @@ export function linkifyPlainText(text: string): ReactNode[] {
   }
 
   if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+    const tail = text.slice(lastIndex);
+    if (hasHighlight) {
+      nodes.push(...highlightLiteralMatches(tail, trimmedQuery, `tail-${lastIndex}`));
+    } else {
+      nodes.push(tail);
+    }
   }
 
   return nodes;

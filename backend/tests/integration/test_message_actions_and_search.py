@@ -18,6 +18,7 @@ from app.core.logging import JsonFormatter
 from app.core.rate_limit import (
     MESSAGE_DELETE_USER_RULE,
     MESSAGE_EDIT_USER_RULE,
+    MESSAGE_SEARCH_USER_RULE,
     InMemoryRateLimiter,
 )
 from app.main import create_app
@@ -1535,3 +1536,339 @@ async def test_quoted_reply_in_blocked_dm_is_isolated_to_blocked_sender(
     )
     assert [m["id"] for m in alice_after.json()["items"]] == [pre_block["id"]]
 
+
+# ---------------------------------------------------------------------------
+# US-34 (Phase 6): GET /api/v1/conversations/{conversation_id}/messages/search
+# ---------------------------------------------------------------------------
+
+
+async def test_search_messages_literal_case_insensitive_and_newest_first(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Search",
+        username="alice_srch1",
+        email="alice_srch1@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Search",
+        username="bob_srch1",
+        email="bob_srch1@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+
+    m1 = await _send_message(client, alice, conv_id, "First DEADLINE reminder")
+    await _send_message(client, bob, conv_id, "Completely unrelated note")
+    m2 = await _send_message(client, bob, conv_id, "Moving the deadline to Friday")
+    m3 = await _send_message(client, alice, conv_id, "Deadline confirmed for 5pm")
+    m_special = await _send_message(client, alice, conv_id, r"Price is 100%_off \*.+?[(^$]")
+
+    resp = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": "  deadline  "},
+        headers=_auth_headers(alice),
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.headers.get("cache-control") == "no-store"
+    data = resp.json()
+    assert data["query"] == "deadline"
+    assert data["total_matches"] == 3
+    assert data["truncated"] is False
+    assert [match["id"] for match in data["matches"]] == [m3["id"], m2["id"], m1["id"]]
+    assert [match["seq"] for match in data["matches"]] == [m3["seq"], m2["seq"], m1["seq"]]
+
+    # Special SQL LIKE and regex characters match strictly as literals.
+    for literal in ("%", "_", "\\", "*", ".", "+", "?", "[", "(", "^", "$"):
+        lit_resp = await client.get(
+            f"/api/v1/conversations/{conv_id}/messages/search",
+            params={"q": literal},
+            headers=_auth_headers(bob),
+        )
+        assert lit_resp.status_code == 200, lit_resp.text
+        lit_data = lit_resp.json()
+        assert [m["id"] for m in lit_data["matches"]] == [m_special["id"]], (
+            f"Expected exact literal match for {literal!r}, got {lit_data}"
+        )
+
+
+async def test_search_messages_empty_whitespace_and_max_length_validation(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice ValS",
+        username="alice_srch_val",
+        email="alice_srch_val@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob ValS",
+        username="bob_srch_val",
+        email="bob_srch_val@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+    await _send_message(client, alice, conv_id, "Some searchable content")
+
+    for empty_q in ("", "   ", "\t\n"):
+        resp = await client.get(
+            f"/api/v1/conversations/{conv_id}/messages/search",
+            params={"q": empty_q},
+            headers=_auth_headers(alice),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {
+            "query": "",
+            "total_matches": 0,
+            "matches": [],
+            "truncated": False,
+        }
+
+    too_long = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": "x" * 201},
+        headers=_auth_headers(alice),
+    )
+    assert too_long.status_code == 422, too_long.text
+
+
+async def test_search_messages_excludes_deleted_and_placeholder_text(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice DelS",
+        username="alice_srch_del",
+        email="alice_srch_del@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob DelS",
+        username="bob_srch_del",
+        email="bob_srch_del@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+    to_delete = await _send_message(client, alice, conv_id, "Secret deleted keyword")
+    kept = await _send_message(client, bob, conv_id, "Another keyword stays")
+
+    del_resp = await client.delete(
+        f"/api/v1/conversations/{conv_id}/messages/{to_delete['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert del_resp.status_code == 200, del_resp.text
+
+    kw_resp = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": "keyword"},
+        headers=_auth_headers(alice),
+    )
+    assert kw_resp.status_code == 200
+    assert [m["id"] for m in kw_resp.json()["matches"]] == [kept["id"]]
+
+    placeholder_resp = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": DELETED_MESSAGE_PLACEHOLDER},
+        headers=_auth_headers(bob),
+    )
+    assert placeholder_resp.status_code == 200
+    assert placeholder_resp.json()["total_matches"] == 0
+    assert placeholder_resp.json()["matches"] == []
+
+    deleted_word_resp = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": "deleted"},
+        headers=_auth_headers(bob),
+    )
+    assert deleted_word_resp.status_code == 200
+    assert deleted_word_resp.json()["total_matches"] == 0
+
+
+async def test_search_messages_excludes_cleared_dm_history_only_for_clearing_user(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice ClrS",
+        username="alice_srch_clr",
+        email="alice_srch_clr@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob ClrS",
+        username="bob_srch_clr",
+        email="bob_srch_clr@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+    before_clear = await _send_message(client, alice, conv_id, "Alpha milestone report")
+
+    clr_resp = await client.post(
+        f"/api/v1/conversations/{conv_id}/clear",
+        headers=_auth_headers(alice),
+    )
+    assert clr_resp.status_code == 200, clr_resp.text
+
+    after_clear = await _send_message(client, bob, conv_id, "Beta milestone update")
+
+    alice_resp = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": "milestone"},
+        headers=_auth_headers(alice),
+    )
+    assert alice_resp.status_code == 200
+    assert [m["id"] for m in alice_resp.json()["matches"]] == [after_clear["id"]]
+
+    bob_resp = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": "milestone"},
+        headers=_auth_headers(bob),
+    )
+    assert bob_resp.status_code == 200
+    assert [m["id"] for m in bob_resp.json()["matches"]] == [
+        after_clear["id"],
+        before_clear["id"],
+    ]
+
+
+async def test_search_messages_excludes_blocked_isolated_and_other_conversations(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice IsoS",
+        username="alice_srch_iso",
+        email="alice_srch_iso@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob IsoS",
+        username="bob_srch_iso",
+        email="bob_srch_iso@example.com",
+    )
+    charlie = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Charlie IsoS",
+        username="charlie_srch_iso",
+        email="charlie_srch_iso@example.com",
+    )
+    conv_ab = await _open_dm(client, alice, bob)
+    conv_ac = await _open_dm(client, alice, charlie)
+
+    shared = await _send_message(client, alice, conv_ab, "Phoenix launch plan")
+    await _send_message(client, charlie, conv_ac, "Phoenix secret in other chat")
+
+    blk_resp = await client.put(
+        f"/api/v1/blocks/{bob['user']['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert blk_resp.status_code == 200, blk_resp.text
+
+    bob_isolated = await _send_message(client, bob, conv_ab, "Phoenix isolated note")
+
+    # Alice sees only the shared pre-block message in conv_ab (not Bob's isolated, not conv_ac).
+    alice_resp = await client.get(
+        f"/api/v1/conversations/{conv_ab}/messages/search",
+        params={"q": "phoenix"},
+        headers=_auth_headers(alice),
+    )
+    assert alice_resp.status_code == 200
+    assert [m["id"] for m in alice_resp.json()["matches"]] == [shared["id"]]
+
+    # Bob sees both his isolated note and the shared pre-block message.
+    bob_resp = await client.get(
+        f"/api/v1/conversations/{conv_ab}/messages/search",
+        params={"q": "phoenix"},
+        headers=_auth_headers(bob),
+    )
+    assert bob_resp.status_code == 200
+    assert [m["id"] for m in bob_resp.json()["matches"]] == [
+        bob_isolated["id"],
+        shared["id"],
+    ]
+
+    # Global sidebar search MUST NOT match message bodies.
+    sidebar_resp = await client.get(
+        "/api/v1/search",
+        params={"q": "phoenix"},
+        headers=_auth_headers(alice),
+    )
+    assert sidebar_resp.status_code == 200
+    sidebar_data = sidebar_resp.json()
+    assert sidebar_data["conversations"] == []
+    assert sidebar_data["users"] == []
+
+
+async def test_search_messages_auth_non_participant_and_rate_limit(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice RL S",
+        username="alice_srch_rl",
+        email="alice_srch_rl@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob RL S",
+        username="bob_srch_rl",
+        email="bob_srch_rl@example.com",
+    )
+    charlie = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Charlie RL S",
+        username="charlie_srch_rl",
+        email="charlie_srch_rl@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+    await _send_message(client, alice, conv_id, "Throttle test body")
+
+    unauth = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": "throttle"},
+    )
+    assert unauth.status_code == 401
+
+    outsider = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": "throttle"},
+        headers=_auth_headers(charlie),
+    )
+    assert outsider.status_code == 404
+    assert outsider.json()["error"]["code"] == "conversation_unavailable"
+
+    for _ in range(MESSAGE_SEARCH_USER_RULE.max_attempts):
+        resp = await client.get(
+            f"/api/v1/conversations/{conv_id}/messages/search",
+            params={"q": "throttle"},
+            headers=_auth_headers(alice),
+        )
+        assert resp.status_code == 200, resp.text
+
+    throttled = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages/search",
+        params={"q": "throttle"},
+        headers=_auth_headers(alice),
+    )
+    assert throttled.status_code == 429, throttled.text
+    assert throttled.json()["error"]["code"] == "rate_limited"
+    assert int(throttled.headers["retry-after"]) >= 1

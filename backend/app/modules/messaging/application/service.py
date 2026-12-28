@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.rate_limit import (
     MESSAGE_DELETE_USER_RULE,
     MESSAGE_EDIT_USER_RULE,
+    MESSAGE_SEARCH_USER_RULE,
     MESSAGE_SEND_USER_RULE,
     RateLimiter,
 )
@@ -24,12 +25,17 @@ from app.modules.messaging.domain.entities import (
     DeleteMessageOutcome,
     MessagePage,
     MessageRecord,
+    MessageSearchResult,
 )
 from app.modules.messaging.domain.errors import (
     MessageModificationForbiddenError,
     MessageNotFoundError,
+    MessageValidationError,
 )
-from app.modules.messaging.domain.validators import validate_message_body
+from app.modules.messaging.domain.validators import (
+    MAX_SEARCH_QUERY_LENGTH,
+    validate_message_body,
+)
 from app.modules.messaging.infrastructure.repository import MessagingRepository
 from app.modules.realtime.domain.events import (
     ConversationSnapshotPayload,
@@ -398,3 +404,48 @@ class MessagingService:
                     },
                 )
         return outcome
+
+    async def search_messages(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+        raw_query: str,
+    ) -> MessageSearchResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"msg_search:user:{current_user_id}",
+                MESSAGE_SEARCH_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        visibility = await self._conversations.get_participant_visibility(
+            current_user_id=current_user_id,
+            raw_conversation_id=raw_conversation_id,
+        )
+
+        query = raw_query.strip()
+        if not query:
+            return MessageSearchResult(query="", total_matches=0, matches=[], truncated=False)
+        if len(query) > MAX_SEARCH_QUERY_LENGTH:
+            raise MessageValidationError(
+                {"q": [f"Search query cannot exceed {MAX_SEARCH_QUERY_LENGTH} characters."]}
+            )
+
+        result = await self._repo.search_messages(
+            conversation_id=visibility.conversation_id,
+            viewer_id=current_user_id,
+            visibility=visibility,
+            query=query,
+        )
+        logger.info(
+            "Conversation messages searched",
+            extra={
+                "event": "message_search",
+                "conversation_id": str(visibility.conversation_id),
+                "total_matches": result.total_matches,
+                "truncated": result.truncated,
+            },
+        )
+        return result

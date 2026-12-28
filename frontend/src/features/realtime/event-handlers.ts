@@ -12,7 +12,7 @@ import type {
   ConversationListResponse,
   ConversationSummaryResponse,
 } from "@/features/conversations/types";
-import { getMessagesQueryKey } from "@/features/messaging/api";
+import { MESSAGE_SEARCH_QUERY_KEY, getMessagesQueryKey } from "@/features/messaging/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
 import type {
@@ -506,6 +506,10 @@ function applyMessageEditedToCaches(
   if (updated_preview !== null) {
     updateConversationPreviewInCaches(queryClient, conversation_id, updated_preview, false);
   }
+
+  void queryClient.invalidateQueries({
+    queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversation_id],
+  });
 }
 
 function applyMessageDeletedToCaches(
@@ -563,6 +567,10 @@ function applyMessageDeletedToCaches(
   if (updated_preview !== null) {
     updateConversationPreviewInCaches(queryClient, conversation_id, updated_preview, true);
   }
+
+  void queryClient.invalidateQueries({
+    queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversation_id],
+  });
 }
 
 export function applyRealtimeServerEvent(
@@ -573,6 +581,9 @@ export function applyRealtimeServerEvent(
     case "message_created":
       upsertConversationSnapshotInCache(queryClient, event.payload.conversation);
       applyMessageCreatedToMessagesCache(queryClient, event);
+      void queryClient.invalidateQueries({
+        queryKey: [...MESSAGE_SEARCH_QUERY_KEY, event.payload.message.conversation_id],
+      });
       return;
     case "message_edited":
       applyMessageEditedToCaches(queryClient, event);

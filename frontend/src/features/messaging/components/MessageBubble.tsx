@@ -16,6 +16,8 @@ export interface MessageBubbleProps {
   canReply?: boolean;
   isEditing?: boolean;
   isHighlighted?: boolean;
+  searchHighlightQuery?: string;
+  isSearchActive?: boolean;
   onReply?: (item: UserMessageFeedItem) => void;
   onJumpToMessage?: (messageId: string) => void;
   onStartEdit?: (messageId: string) => void;
@@ -35,6 +37,8 @@ export function MessageBubble({
   canReply = true,
   isEditing = false,
   isHighlighted = false,
+  searchHighlightQuery,
+  isSearchActive = false,
   onReply,
   onJumpToMessage,
   onStartEdit,
@@ -125,13 +129,15 @@ export function MessageBubble({
       <div
         ref={containerRef}
         data-highlighted={isHighlighted ? "true" : undefined}
+        data-search-active={isSearchActive ? "true" : undefined}
         className={cn(
           "relative flex min-w-0 flex-col gap-0.5 rounded-2xl px-3 py-2 text-sm leading-relaxed transition-shadow duration-300 motion-reduce:transition-none",
           isEditing ? "w-full max-w-[min(85%,36rem)]" : "max-w-[min(85%,36rem)]",
           isOwn
             ? "rounded-br-sm bg-bubble-own text-bubble-own-foreground"
             : "rounded-bl-sm border border-border/70 bg-bubble-other text-bubble-other-foreground",
-          isHighlighted && "ring-2 ring-[var(--jump-highlight)] ring-offset-2 ring-offset-background",
+          (isHighlighted || isSearchActive) &&
+            "ring-2 ring-[var(--jump-highlight)] ring-offset-2 ring-offset-background",
         )}
       >
         {showSenderName && !isOwn && (
@@ -167,7 +173,7 @@ export function MessageBubble({
           />
         ) : (
           <p className="m-0 min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-            {linkifyPlainText(item.body)}
+            {linkifyPlainText(item.body, searchHighlightQuery)}
           </p>
         )}
 
