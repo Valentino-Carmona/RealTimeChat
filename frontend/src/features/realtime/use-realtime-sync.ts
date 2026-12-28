@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
+import { BLOCKS_QUERY_KEY } from "@/features/blocking/api";
 import { CONVERSATIONS_QUERY_KEY } from "@/features/conversations/api";
 import { getMessagesQueryKey } from "@/features/messaging/api";
 import {
@@ -172,6 +173,7 @@ export function useRealtimeSync({
           handledUnauthorizedOnce = false;
           if (hasConnectedOnce) {
             void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+            void queryClient.invalidateQueries({ queryKey: BLOCKS_QUERY_KEY });
             const activeId = activeConversationIdRef.current;
             if (activeId) {
               void queryClient.invalidateQueries({ queryKey: getMessagesQueryKey(activeId) });
