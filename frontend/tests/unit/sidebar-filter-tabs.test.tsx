@@ -274,21 +274,21 @@ describe("AppShell quick filter lifecycle", () => {
     expect(screen.getByRole("button", { name: "Unread" }).getAttribute("aria-pressed")).toBe(
       "true",
     );
-    expect(screen.getByRole("button", { name: /Bob Unread/i })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Carol Read/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Bob Unread/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Carol Read/i })).toBeNull();
 
     // Open conversation on mobile and return via Back — filter must stay "Unread".
-    fireEvent.click(screen.getByRole("button", { name: /Bob Unread/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Bob Unread/i }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("button", { name: "Unread" }).getAttribute("aria-pressed")).toBe(
       "true",
     );
-    expect(screen.queryByRole("button", { name: /Carol Read/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Carol Read/i })).toBeNull();
 
     // Navigate to /settings and return via "Back to app" — shell remounts and resets to "All".
     fireEvent.click(screen.getByRole("link", { name: "Account settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: /Carol Read/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Carol Read/i })).toBeTruthy();
   });
 });
