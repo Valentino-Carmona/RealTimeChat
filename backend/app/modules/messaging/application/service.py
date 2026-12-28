@@ -435,6 +435,8 @@ class MessagingService:
         query = raw_query.strip()
         if not query:
             return MessageSearchResult(query="", total_matches=0, matches=[], truncated=False)
+        if "\x00" in query:
+            raise MessageValidationError({"q": ["Search query contains invalid characters."]})
         if len(query) > MAX_SEARCH_QUERY_LENGTH:
             raise MessageValidationError(
                 {"q": [f"Search query cannot exceed {MAX_SEARCH_QUERY_LENGTH} characters."]}
