@@ -131,7 +131,8 @@ describe("BlockedUsersSection", () => {
     expect(screen.getByText("@Sam_Dev")).toBeInTheDocument();
     expect(screen.getByText("@Charlie_QA")).toBeInTheDocument();
 
-    const unblockSamBtn = screen.getByRole("button", { name: "Unblock Samantha  Lee" });
+    const unblockSamBtn = screen.getByRole("button", { name: "Unblock Samantha Lee" });
+    expect(unblockSamBtn).toHaveAttribute("aria-label", "Unblock Samantha  Lee");
     expect(unblockSamBtn.className).toContain("min-h-11");
 
     // Direct unblock with zero confirmation modal
