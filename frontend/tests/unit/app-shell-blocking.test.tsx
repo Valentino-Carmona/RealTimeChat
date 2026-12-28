@@ -225,7 +225,11 @@ describe("AppShell blocking integration (US1)", () => {
       }
       if (path.startsWith("/api/v1/blocks/user-bob") && options?.method === "PUT") {
         return Promise.reject(
-          new ApiError(429, "rate_limited", "Too many attempts. Please wait a moment and try again."),
+          new ApiError({
+            status: 429,
+            code: "rate_limited",
+            message: "Too many attempts. Please wait a moment and try again.",
+          }),
         );
       }
       return Promise.resolve({});

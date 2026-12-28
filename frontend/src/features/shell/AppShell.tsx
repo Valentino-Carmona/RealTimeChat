@@ -1,9 +1,13 @@
-import { ArrowLeft, EyeOff, Trash2, X } from "lucide-react";
+import { ArrowLeft, Ban, EyeOff, Trash2, User, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useLogout } from "@/features/accounts/api";
+import { useBlockUser } from "@/features/blocking/api";
+import { BlockedComposerNotice } from "@/features/blocking/components/BlockedComposerNotice";
+import { BlockUserDialog } from "@/features/blocking/components/BlockUserDialog";
+import { PartnerProfilePopover } from "@/features/blocking/components/PartnerProfilePopover";
 import {
   toConversationSummary,
   useClearConversation,
@@ -100,6 +104,7 @@ export function AppShell({
   const user = useAuthStore((state) => state.user);
   const logout = useLogout();
   const openDm = useOpenDm();
+  const blockUser = useBlockUser();
   const hideConversation = useHideConversation();
   const clearConversation = useClearConversation();
   const markConversationRead = useMarkConversationRead();
@@ -116,14 +121,25 @@ export function AppShell({
   const [ownSendSignal, setOwnSendSignal] = useState(0);
   const [clearDialogConversation, setClearDialogConversation] =
     useState<ConversationSummary | null>(null);
+  const [blockDialogTarget, setBlockDialogTarget] = useState<{
+    userId: string;
+    displayName: string;
+    conversationId: string;
+  } | null>(null);
+  const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isSidebarMenuOpen, setIsSidebarMenuOpen] = useState(false);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const identityTriggerRef = useRef<HTMLButtonElement | null>(null);
   const directLinkUnhiddenRef = useRef<string | null>(null);
   const pendingFocusListRef = useRef(false);
   const isOverlayOpen =
-    clearDialogConversation !== null || isActionMenuOpen || isSidebarMenuOpen;
+    clearDialogConversation !== null ||
+    blockDialogTarget !== null ||
+    isProfilePopoverOpen ||
+    isActionMenuOpen ||
+    isSidebarMenuOpen;
   const isControlledFilter = onFilterChange !== undefined;
   const effectiveFilter = isControlledFilter ? (activeFilter ?? "all") : internalFilter;
   const handleFilterChange = onFilterChange ?? setInternalFilter;
@@ -319,6 +335,10 @@ export function AppShell({
       setClearDialogConversation((current) =>
         current?.id === hiddenConversationId ? null : current,
       );
+      setBlockDialogTarget((current) =>
+        current?.conversationId === hiddenConversationId ? null : current,
+      );
+      setIsProfilePopoverOpen(false);
       setShowUnavailableNotice(false);
       pendingRestoreConversationIdRef.current = null;
       if (viewportMode === "mobile") {
@@ -508,13 +528,68 @@ export function AppShell({
 
   useEffect(() => {
     setShowMediaRejectedNotice(false);
+    setIsProfilePopoverOpen(false);
+    setBlockDialogTarget(null);
   }, [activeConversationId]);
+
+  const handleOpenProfile = useCallback(() => {
+    setIsProfilePopoverOpen(true);
+  }, []);
+
+  const handleCloseProfile = useCallback(() => {
+    setIsProfilePopoverOpen(false);
+  }, []);
+
+  const handleOpenBlockDialog = useCallback((conversation: ConversationSummary) => {
+    if (!conversation.partnerId) {
+      return;
+    }
+    setActionError(null);
+    setIsProfilePopoverOpen(false);
+    setBlockDialogTarget({
+      userId: conversation.partnerId,
+      displayName: conversation.title,
+      conversationId: conversation.id,
+    });
+  }, []);
+
+  const handleCancelBlockDialog = useCallback(() => {
+    if (!blockUser.isPending) {
+      setBlockDialogTarget(null);
+    }
+  }, [blockUser.isPending]);
+
+  const handleConfirmBlockDialog = useCallback(async () => {
+    if (!blockDialogTarget) {
+      return;
+    }
+    const targetUserId = blockDialogTarget.userId;
+    setActionError(null);
+    try {
+      await blockUser.mutateAsync(targetUserId);
+      setBlockDialogTarget(null);
+    } catch (error) {
+      setBlockDialogTarget(null);
+      const message =
+        error instanceof ApiError && error.code === "rate_limited"
+          ? error.message
+          : "Could not block this user. Please check your connection and try again.";
+      setActionError(message);
+    }
+  }, [blockDialogTarget, blockUser]);
 
   const activeHeaderMenuItems = useMemo<ConversationActionMenuItem[]>(() => {
     if (!activeConversation || activeConversation.type === "group") {
       return [];
     }
-    return [
+    const items: ConversationActionMenuItem[] = [
+      {
+        id: "view-profile",
+        label: "View profile",
+        icon: User,
+        disabled: blockUser.isPending || hideConversation.isPending || clearConversation.isPending,
+        onSelect: () => handleOpenProfile(),
+      },
       {
         id: "hide-chat",
         label: "Hide chat",
@@ -533,11 +608,25 @@ export function AppShell({
         onSelect: () => handleOpenClearDialog(activeConversation),
       },
     ];
+    if (!activeConversation.isBlockedByMe && activeConversation.partnerId) {
+      items.push({
+        id: "block-user",
+        label: "Block",
+        icon: Ban,
+        destructive: true,
+        disabled: blockUser.isPending || hideConversation.isPending || clearConversation.isPending,
+        onSelect: () => handleOpenBlockDialog(activeConversation),
+      });
+    }
+    return items;
   }, [
     activeConversation,
+    blockUser.isPending,
     clearConversation.isPending,
     handleHideConversation,
+    handleOpenBlockDialog,
     handleOpenClearDialog,
+    handleOpenProfile,
     hideConversation.isPending,
   ]);
 
@@ -667,12 +756,35 @@ export function AppShell({
     )
   ) : null;
 
+  const activeProfilePopover =
+    activeConversation && activeConversation.type !== "group" ? (
+      <PartnerProfilePopover
+        open={isProfilePopoverOpen}
+        displayName={activeConversation.title}
+        username={activeConversation.partnerUsername ?? ""}
+        isBlockedByMe={Boolean(activeConversation.isBlockedByMe)}
+        isPending={blockUser.isPending}
+        restoreFocusRef={identityTriggerRef}
+        onBlockClick={() => handleOpenBlockDialog(activeConversation)}
+        onUnblockClick={() => undefined}
+        onClose={handleCloseProfile}
+      />
+    ) : null;
+
   const activeComposerElement = activeConversation ? (
-    <MessageComposer
-      conversationId={activeConversation.id}
-      onSend={handleSendMessage}
-      onMediaRejected={handleMediaRejected}
-    />
+    activeConversation.isBlockedByMe ? (
+      <BlockedComposerNotice
+        displayName={activeConversation.title}
+        isPending={false}
+        onUnblock={() => undefined}
+      />
+    ) : (
+      <MessageComposer
+        conversationId={activeConversation.id}
+        onSend={handleSendMessage}
+        onMediaRejected={handleMediaRejected}
+      />
+    )
   ) : null;
 
   return (
@@ -705,6 +817,12 @@ export function AppShell({
           {activeConversation ? (
             <ConversationPanel
               conversation={activeConversation}
+              identityTriggerRef={identityTriggerRef}
+              isProfilePopoverOpen={isProfilePopoverOpen}
+              onOpenProfile={
+                activeConversation.type !== "group" ? handleOpenProfile : undefined
+              }
+              profilePopover={activeProfilePopover}
               actionsMenu={activeHeaderActionsMenu}
               errorNotice={actionErrorNotice}
               feed={activeFeedElement}
@@ -731,6 +849,10 @@ export function AppShell({
         <ConversationPanel
           conversation={activeConversation}
           titleHeadingRef={titleHeadingRef}
+          identityTriggerRef={identityTriggerRef}
+          isProfilePopoverOpen={isProfilePopoverOpen}
+          onOpenProfile={activeConversation.type !== "group" ? handleOpenProfile : undefined}
+          profilePopover={activeProfilePopover}
           backButton={mobileBackButton}
           actionsMenu={activeHeaderActionsMenu}
           errorNotice={actionErrorNotice}
@@ -776,6 +898,17 @@ export function AppShell({
         onCancel={handleCancelClearDialog}
         onConfirm={() => {
           void handleConfirmClearDialog();
+        }}
+      />
+
+      <BlockUserDialog
+        open={blockDialogTarget !== null}
+        displayName={blockDialogTarget?.displayName ?? ""}
+        isPending={blockUser.isPending}
+        restoreFocusRef={headerMenuTriggerRef}
+        onCancel={handleCancelBlockDialog}
+        onConfirm={() => {
+          void handleConfirmBlockDialog();
         }}
       />
 
