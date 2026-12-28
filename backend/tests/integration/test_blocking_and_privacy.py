@@ -1138,4 +1138,3 @@ async def test_list_blocked_users_rejects_unauthenticated_and_revoked_session(
 
     revoked_resp = await client.get("/api/v1/blocks", headers=alice_h)
     assert revoked_resp.status_code == 401
-
