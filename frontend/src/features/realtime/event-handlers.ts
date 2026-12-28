@@ -323,6 +323,10 @@ function applyMessageCreatedToMessagesCache(
     sender_display_name: msg.sender_display_name,
     body: msg.body,
     created_at: msg.created_at,
+    edited_at: msg.edited_at ?? null,
+    is_deleted: msg.is_deleted ?? false,
+    deleted_at: msg.deleted_at ?? null,
+    quoted_message: msg.quoted_message ?? null,
   };
 
   const firstPage = current.pages[0]!;

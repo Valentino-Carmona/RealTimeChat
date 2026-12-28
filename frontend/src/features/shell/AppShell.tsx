@@ -33,7 +33,8 @@ import {
 import { DeleteMessageDialog } from "@/features/messaging/components/DeleteMessageDialog";
 import { MessageComposer } from "@/features/messaging/components/MessageComposer";
 import { MessageFeed } from "@/features/messaging/components/MessageFeed";
-import { toUserMessageFeedItem } from "@/features/messaging/types";
+import { useDraftStore } from "@/features/messaging/draft-store";
+import { toUserMessageFeedItem, type UserMessageFeedItem } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
 import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
 import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
@@ -137,6 +138,10 @@ export function AppShell({
   const [deleteDialogMessageId, setDeleteDialogMessageId] = useState<string | null>(null);
   const [deleteDialogError, setDeleteDialogError] = useState<string | null>(null);
   const [isMessageMenuOpen, setIsMessageMenuOpen] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [jumpNotice, setJumpNotice] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const jumpNoticeTimerRef = useRef<number | null>(null);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const identityTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -216,19 +221,108 @@ export function AppShell({
     setDeleteDialogMessageId(null);
     setDeleteDialogError(null);
     setIsMessageMenuOpen(false);
+    setHighlightedMessageId(null);
+    setJumpNotice(null);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    if (jumpNoticeTimerRef.current !== null) {
+      window.clearTimeout(jumpNoticeTimerRef.current);
+      jumpNoticeTimerRef.current = null;
+    }
   }, [activeConversationId]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      if (jumpNoticeTimerRef.current !== null) {
+        window.clearTimeout(jumpNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   const feedItems = flattenMessagePages(messagesQuery.data).map(toUserMessageFeedItem);
 
   const handleSendMessage = useCallback(
-    async (body: string) => {
+    async (body: string, quotedMessageId?: string | null) => {
       if (!activeConversationId) {
         return;
       }
-      await sendMessage.mutateAsync(body);
+      await sendMessage.mutateAsync({ body, quotedMessageId });
       setOwnSendSignal((prev) => prev + 1);
     },
     [activeConversationId, sendMessage],
+  );
+
+  const triggerMessageHighlight = useCallback((messageId: string) => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    setHighlightedMessageId(messageId);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMessageId(null);
+      highlightTimerRef.current = null;
+    }, 2000);
+  }, []);
+
+  const showTemporaryJumpNotice = useCallback((message: string) => {
+    if (jumpNoticeTimerRef.current !== null) {
+      window.clearTimeout(jumpNoticeTimerRef.current);
+    }
+    setJumpNotice(message);
+    jumpNoticeTimerRef.current = window.setTimeout(() => {
+      setJumpNotice(null);
+      jumpNoticeTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  const handleReplyToMessage = useCallback(
+    (item: UserMessageFeedItem) => {
+      if (!activeConversationId || item.isDeleted) {
+        return;
+      }
+      const collapsed = item.body.replace(/\r\n|\r|\n/g, " ");
+      const snippet = collapsed.length > 200 ? `${collapsed.slice(0, 200)}…` : collapsed;
+      useDraftStore.getState().setReplyTarget(activeConversationId, {
+        messageId: item.id,
+        seq: item.seq,
+        senderId: item.senderId,
+        senderDisplayName: item.senderDisplayName,
+        bodySnippet: snippet,
+      });
+    },
+    [activeConversationId],
+  );
+
+  const handleJumpToMessage = useCallback(
+    async (targetMessageId: string) => {
+      if (feedItems.some((item) => item.id === targetMessageId)) {
+        triggerMessageHighlight(targetMessageId);
+        return;
+      }
+
+      let hasMore = Boolean(messagesQuery.hasNextPage);
+      let attempts = 0;
+      const maxAttempts = 50;
+      while (hasMore && attempts < maxAttempts) {
+        attempts += 1;
+        const result = await messagesQuery.fetchNextPage();
+        const found = result.data?.pages.some((page) =>
+          page.items.some((item) => item.id === targetMessageId),
+        );
+        if (found) {
+          triggerMessageHighlight(targetMessageId);
+          return;
+        }
+        hasMore = Boolean(result.hasNextPage);
+      }
+
+      showTemporaryJumpNotice("Original message unavailable");
+    },
+    [feedItems, messagesQuery, showTemporaryJumpNotice, triggerMessageHighlight],
   );
 
   const handleStartEditMessage = useCallback((messageId: string) => {
@@ -870,7 +964,14 @@ export function AppShell({
         ownSendSignal={ownSendSignal}
         onMarkRead={handleMarkRead}
         canModifyMessages={activeConversation.canModifyMessages ?? true}
+        canReply={!activeConversation.isBlockedByMe}
         editingMessageId={editingMessageId}
+        highlightedMessageId={highlightedMessageId}
+        jumpNotice={jumpNotice}
+        onReply={handleReplyToMessage}
+        onJumpToMessage={(id) => {
+          void handleJumpToMessage(id);
+        }}
         onStartEdit={handleStartEditMessage}
         onSaveEdit={handleSaveEditMessage}
         onCancelEdit={handleCancelEditMessage}
@@ -914,6 +1015,7 @@ export function AppShell({
     ) : (
       <MessageComposer
         conversationId={activeConversation.id}
+        currentUserId={user.id}
         onSend={handleSendMessage}
         onMediaRejected={handleMediaRejected}
       />

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { QuotedReplyBanner } from "@/features/messaging/components/QuotedReplyBanner";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import {
   capPastedText,
@@ -28,7 +29,8 @@ const MAX_COMPOSER_HEIGHT_PX = 160;
 
 export interface MessageComposerProps {
   conversationId: string;
-  onSend: (body: string) => Promise<void>;
+  currentUserId?: string;
+  onSend: (body: string, quotedMessageId?: string | null) => Promise<void>;
   onMediaRejected?: () => void;
   disabled?: boolean;
   className?: string;
@@ -53,14 +55,17 @@ function hasDisallowedClipboardMedia(clipboardData: DataTransfer | null): boolea
 
 export function MessageComposer({
   conversationId,
+  currentUserId = "",
   onSend,
   onMediaRejected,
   disabled = false,
   className,
 }: MessageComposerProps) {
   const draft = useDraftStore((state) => state.drafts[conversationId] ?? "");
+  const replyTarget = useDraftStore((state) => state.replyTargets[conversationId] ?? null);
   const setDraft = useDraftStore((state) => state.setDraft);
   const clearDraft = useDraftStore((state) => state.clearDraft);
+  const clearReplyTarget = useDraftStore((state) => state.clearReplyTarget);
 
   const [isSending, setIsSending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -98,12 +103,15 @@ export function MessageComposer({
     setErrorMessage(null);
 
     try {
-      await onSend(payload);
+      await onSend(payload, replyTarget?.messageId ?? null);
       clearDraft(conversationId);
       setTruncatedWarning(false);
     } catch (error) {
       if (error instanceof ApiError && error.status === 429) {
         setErrorMessage(RATE_LIMITED_MESSAGE);
+      } else if (error instanceof ApiError && error.code === "invalid_quoted_message") {
+        clearReplyTarget(conversationId);
+        setErrorMessage(error.message);
       } else {
         setErrorMessage(GENERIC_SEND_ERROR_MESSAGE);
       }
@@ -209,6 +217,14 @@ export function MessageComposer({
         <Alert variant="destructive" className="px-3 py-2">
           <AlertDescription className="text-sm">{errorMessage}</AlertDescription>
         </Alert>
+      )}
+
+      {replyTarget && (
+        <QuotedReplyBanner
+          target={replyTarget}
+          currentUserId={currentUserId}
+          onCancel={() => clearReplyTarget(conversationId)}
+        />
       )}
 
       {(counter.visible || limitWarning) && (

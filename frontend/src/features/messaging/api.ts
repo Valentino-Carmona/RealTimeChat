@@ -85,18 +85,30 @@ export function flattenMessagePages(
   });
 }
 
+export interface SendMessageVariables {
+  readonly body: string;
+  readonly quotedMessageId?: string | null;
+}
+
 export function useSendMessage(conversationId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (body: string) =>
-      apiRequest<MessageItemResponse>(
+    mutationFn: (input: string | SendMessageVariables) => {
+      const body = typeof input === "string" ? input : input.body;
+      const quotedMessageId = typeof input === "string" ? null : (input.quotedMessageId ?? null);
+      const payload: { body: string; quoted_message_id?: string } = { body };
+      if (quotedMessageId) {
+        payload.quoted_message_id = quotedMessageId;
+      }
+      return apiRequest<MessageItemResponse>(
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
         {
           method: "POST",
-          body: { body },
+          body: payload,
         },
-      ),
+      );
+    },
     onSuccess: (createdMessage) => {
       const key = getMessagesQueryKey(conversationId);
       queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(

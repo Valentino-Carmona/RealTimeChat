@@ -1150,3 +1150,388 @@ async def test_delete_message_rate_limit_returns_429_with_retry_after(
     assert throttled.status_code == 429, throttled.text
     assert throttled.json()["error"]["code"] == "rate_limited"
     assert int(throttled.headers["retry-after"]) >= 1
+
+
+# ---------------------------------------------------------------------------
+# US-33 (Phase 5): Quoted replies (POST/GET .../messages & WS)
+# ---------------------------------------------------------------------------
+
+
+async def test_quoted_reply_send_live_display_name_edit_and_delete_updates(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Original",
+        username="alice_qt1",
+        email="alice_qt1@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Replier",
+        username="bob_qt1",
+        email="bob_qt1@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+    orig = await _send_message(client, alice, conv_id, "Meet at 4 near the station")
+
+    reply_resp = await client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "On my way!", "quoted_message_id": orig["id"]},
+        headers=_auth_headers(bob),
+    )
+    assert reply_resp.status_code == 201, reply_resp.text
+    reply = reply_resp.json()
+    assert reply["quoted_message"] == {
+        "id": orig["id"],
+        "seq": orig["seq"],
+        "sender_id": alice["user"]["id"],
+        "sender_display_name": "Alice Original",
+        "body_snippet": "Meet at 4 near the station",
+        "is_deleted": False,
+        "is_visible_to_viewer": True,
+    }
+
+    # Rename Alice (US-04) -> quoted_message.sender_display_name reflects live name.
+    rename_resp = await client.patch(
+        "/api/v1/users/me",
+        json={"display_name": "Alice Renamed"},
+        headers=_auth_headers(alice),
+    )
+    assert rename_resp.status_code == 200, rename_resp.text
+
+    page_after_rename = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(bob),
+    )
+    assert page_after_rename.status_code == 200
+    items = page_after_rename.json()["items"]
+    assert items[1]["quoted_message"]["sender_display_name"] == "Alice Renamed"
+    assert items[1]["quoted_message"]["body_snippet"] == "Meet at 4 near the station"
+
+    # Edit original -> GET .../messages returns updated body_snippet.
+    edit_resp = await client.patch(
+        f"/api/v1/conversations/{conv_id}/messages/{orig['id']}",
+        json={"body": "Meet at 5 instead"},
+        headers=_auth_headers(alice),
+    )
+    assert edit_resp.status_code == 200, edit_resp.text
+
+    page_after_edit = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(bob),
+    )
+    assert page_after_edit.status_code == 200
+    assert page_after_edit.json()["items"][1]["quoted_message"] == {
+        "id": orig["id"],
+        "seq": orig["seq"],
+        "sender_id": alice["user"]["id"],
+        "sender_display_name": "Alice Renamed",
+        "body_snippet": "Meet at 5 instead",
+        "is_deleted": False,
+        "is_visible_to_viewer": True,
+    }
+
+    # Delete original -> GET .../messages returns is_deleted=True, body_snippet=None.
+    del_resp = await client.delete(
+        f"/api/v1/conversations/{conv_id}/messages/{orig['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert del_resp.status_code == 200, del_resp.text
+
+    page_after_delete = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(bob),
+    )
+    assert page_after_delete.status_code == 200
+    assert page_after_delete.json()["items"][1]["quoted_message"] == {
+        "id": orig["id"],
+        "seq": orig["seq"],
+        "sender_id": alice["user"]["id"],
+        "sender_display_name": "Alice Renamed",
+        "body_snippet": None,
+        "is_deleted": True,
+        "is_visible_to_viewer": True,
+    }
+
+
+def test_quoted_reply_ws_events_include_quoted_message_and_affected_reply_ids(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = ws_env
+    alice = _sync_register(
+        tc,
+        display_name="Alice QWS",
+        username="alice_qws",
+        email="alice_qws@example.com",
+    )
+    bob = _sync_register(
+        tc,
+        display_name="Bob QWS",
+        username="bob_qws",
+        email="bob_qws@example.com",
+    )
+    dm_resp = tc.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": bob["user"]["id"]},
+        headers=_auth_headers(alice),
+    )
+    assert dm_resp.status_code in {200, 201}
+    conv_id = str(dm_resp.json()["conversation"]["id"])
+
+    orig_resp = tc.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Original WS quote"},
+        headers=_auth_headers(alice),
+    )
+    assert orig_resp.status_code == 201
+    orig = orig_resp.json()
+
+    t_a = _issue_ticket(tc, alice["access_token"])
+    t_b = _issue_ticket(tc, bob["access_token"])
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={t_a}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_a,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={t_b}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_b,
+    ):
+        assert ws_a.receive_json()["type"] == "connected"
+        assert ws_b.receive_json()["type"] == "connected"
+
+        reply_resp = tc.post(
+            f"/api/v1/conversations/{conv_id}/messages",
+            json={"body": "Quoted reply via WS", "quoted_message_id": orig["id"]},
+            headers=_auth_headers(bob),
+        )
+        assert reply_resp.status_code == 201, reply_resp.text
+        reply = reply_resp.json()
+
+        for ws in (ws_a, ws_b):
+            evt = ws.receive_json()
+            assert evt["type"] == "message_created"
+            assert evt["payload"]["message"]["quoted_message"] == {
+                "id": orig["id"],
+                "seq": orig["seq"],
+                "sender_id": alice["user"]["id"],
+                "sender_display_name": "Alice QWS",
+                "body_snippet": "Original WS quote",
+                "is_deleted": False,
+                "is_visible_to_viewer": True,
+            }
+
+        edit_resp = tc.patch(
+            f"/api/v1/conversations/{conv_id}/messages/{orig['id']}",
+            json={"body": "Edited WS quote"},
+            headers=_auth_headers(alice),
+        )
+        assert edit_resp.status_code == 200
+        for ws in (ws_a, ws_b):
+            evt = ws.receive_json()
+            assert evt["type"] == "message_edited"
+            assert evt["payload"]["affected_reply_ids"] == [reply["id"]]
+
+        del_resp = tc.delete(
+            f"/api/v1/conversations/{conv_id}/messages/{orig['id']}",
+            headers=_auth_headers(alice),
+        )
+        assert del_resp.status_code == 200
+        for ws in (ws_a, ws_b):
+            evt = ws.receive_json()
+            assert evt["type"] == "message_deleted"
+            assert evt["payload"]["affected_reply_ids"] == [reply["id"]]
+
+
+async def test_quoted_reply_rejects_deleted_cross_conv_missing_and_cleared_targets(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Rej",
+        username="alice_qrej",
+        email="alice_qrej@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Rej",
+        username="bob_qrej",
+        email="bob_qrej@example.com",
+    )
+    charlie = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Charlie Rej",
+        username="charlie_qrej",
+        email="charlie_qrej@example.com",
+    )
+    conv_ab = await _open_dm(client, alice, bob)
+    conv_ac = await _open_dm(client, alice, charlie)
+
+    deleted_msg = await _send_message(client, alice, conv_ab, "Soon deleted")
+    del_resp = await client.delete(
+        f"/api/v1/conversations/{conv_ab}/messages/{deleted_msg['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert del_resp.status_code == 200
+
+    other_conv_msg = await _send_message(client, alice, conv_ac, "Different DM")
+    pre_clear_msg = await _send_message(client, alice, conv_ab, "Before Bob clears")
+
+    # Bob clears DM history -> cannot quote pre-clear message.
+    clear_resp = await client.post(
+        f"/api/v1/conversations/{conv_ab}/clear",
+        headers=_auth_headers(bob),
+    )
+    assert clear_resp.status_code == 200, clear_resp.text
+
+    for target_id in (deleted_msg["id"], other_conv_msg["id"], str(uuid4()), pre_clear_msg["id"]):
+        resp = await client.post(
+            f"/api/v1/conversations/{conv_ab}/messages",
+            json={"body": "Should fail", "quoted_message_id": target_id},
+            headers=_auth_headers(bob),
+        )
+        assert resp.status_code == 400, f"target={target_id} resp={resp.status_code} {resp.text}"
+        err = resp.json()["error"]
+        assert err["code"] == "invalid_quoted_message"
+        assert err["message"] == "The quoted message is no longer available."
+
+
+async def test_quoted_reply_cleared_original_is_hidden_for_clearing_viewer_only(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Clr",
+        username="alice_qclr",
+        email="alice_qclr@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Clr",
+        username="bob_qclr",
+        email="bob_qclr@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+    orig = await _send_message(client, alice, conv_id, "Secret pre-clear text")
+
+    # Alice clears BEFORE Bob replies quoting orig.
+    clear_resp = await client.post(
+        f"/api/v1/conversations/{conv_id}/clear",
+        headers=_auth_headers(alice),
+    )
+    assert clear_resp.status_code == 200, clear_resp.text
+
+    # Bob has NOT cleared, so Bob can still quote orig.
+    reply_resp = await client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Replying after Alice cleared", "quoted_message_id": orig["id"]},
+        headers=_auth_headers(bob),
+    )
+    assert reply_resp.status_code == 201, reply_resp.text
+
+    # Alice sees reply with is_visible_to_viewer=False and body_snippet=None (0 leakage).
+    alice_page = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(alice),
+    )
+    assert alice_page.status_code == 200
+    alice_items = alice_page.json()["items"]
+    assert len(alice_items) == 1
+    assert alice_items[0]["quoted_message"] == {
+        "id": orig["id"],
+        "seq": orig["seq"],
+        "sender_id": alice["user"]["id"],
+        "sender_display_name": "Alice Clr",
+        "body_snippet": None,
+        "is_deleted": False,
+        "is_visible_to_viewer": False,
+    }
+
+    # Bob still sees full visible quote snippet.
+    bob_page = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(bob),
+    )
+    assert bob_page.status_code == 200
+    bob_reply = bob_page.json()["items"][1]
+    assert bob_reply["quoted_message"]["is_visible_to_viewer"] is True
+    assert bob_reply["quoted_message"]["body_snippet"] == "Secret pre-clear text"
+
+
+async def test_quoted_reply_in_blocked_dm_is_isolated_to_blocked_sender(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice BlkQ",
+        username="alice_qblk",
+        email="alice_qblk@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob BlkQ",
+        username="bob_qblk",
+        email="bob_qblk@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+    pre_block = await _send_message(client, alice, conv_id, "Before block")
+
+    blk_resp = await client.put(
+        f"/api/v1/blocks/{bob['user']['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert blk_resp.status_code == 200, blk_resp.text
+
+    # Blocked user Bob sends a quoted reply referencing pre_block -> succeeds discreetly.
+    reply_resp = await client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Isolated quoted reply", "quoted_message_id": pre_block["id"]},
+        headers=_auth_headers(bob),
+    )
+    assert reply_resp.status_code == 201, reply_resp.text
+    reply = reply_resp.json()
+    assert reply["quoted_message"]["id"] == pre_block["id"]
+    assert reply["quoted_message"]["body_snippet"] == "Before block"
+
+    row = (
+        await db_session.execute(
+            select(MessageModel.visible_only_to_user_id).where(MessageModel.id == UUID(reply["id"]))
+        )
+    ).scalar_one()
+    assert row == UUID(bob["user"]["id"])
+
+    # Alice never sees Bob's isolated quoted reply during the block...
+    alice_during = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(alice),
+    )
+    assert [m["id"] for m in alice_during.json()["items"]] == [pre_block["id"]]
+
+    # ...or after unblocking.
+    unblk_resp = await client.delete(
+        f"/api/v1/blocks/{bob['user']['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert unblk_resp.status_code == 200, unblk_resp.text
+
+    alice_after = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(alice),
+    )
+    assert [m["id"] for m in alice_after.json()["items"]] == [pre_block["id"]]
+

@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { InlineMessageEditor } from "@/features/messaging/components/InlineMessageEditor";
 import { MessageActionMenu } from "@/features/messaging/components/MessageActionMenu";
+import { QuotedMessagePreview } from "@/features/messaging/components/QuotedMessagePreview";
 import { formatBubbleTime, formatFullDateTime } from "@/features/messaging/date-format";
 import { linkifyPlainText } from "@/features/messaging/linkify";
 import type { UserMessageFeedItem } from "@/features/messaging/types";
@@ -10,8 +11,13 @@ export interface MessageBubbleProps {
   item: UserMessageFeedItem;
   isOwn: boolean;
   showSenderName: boolean;
+  currentUserId?: string;
   canModifyMessages?: boolean;
+  canReply?: boolean;
   isEditing?: boolean;
+  isHighlighted?: boolean;
+  onReply?: (item: UserMessageFeedItem) => void;
+  onJumpToMessage?: (messageId: string) => void;
   onStartEdit?: (messageId: string) => void;
   onSaveEdit?: (messageId: string, body: string) => Promise<void>;
   onCancelEdit?: () => void;
@@ -24,8 +30,13 @@ export function MessageBubble({
   item,
   isOwn,
   showSenderName,
+  currentUserId = "",
   canModifyMessages = true,
+  canReply = true,
   isEditing = false,
+  isHighlighted = false,
+  onReply,
+  onJumpToMessage,
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
@@ -47,13 +58,15 @@ export function MessageBubble({
   const showEditedLabel = Boolean(item.editedAt) && !isDeleted;
 
   const actionMenu =
-    !isEditing && !isDeleted && (onStartEdit || onRequestDelete) ? (
+    !isEditing && !isDeleted && (onReply || onStartEdit || onRequestDelete) ? (
       <MessageActionMenu
         isOwn={isOwn}
         isDeleted={isDeleted}
         canModifyMessages={canModifyMessages}
+        canReply={canReply}
         createdAt={item.createdAt}
         triggerRef={actionTriggerRef}
+        onReply={onReply ? () => onReply(item) : undefined}
         onEdit={onStartEdit ? () => onStartEdit(item.id) : undefined}
         onDelete={
           onRequestDelete
@@ -111,18 +124,29 @@ export function MessageBubble({
 
       <div
         ref={containerRef}
+        data-highlighted={isHighlighted ? "true" : undefined}
         className={cn(
-          "relative flex min-w-0 flex-col gap-0.5 rounded-2xl px-3 py-2 text-sm leading-relaxed",
+          "relative flex min-w-0 flex-col gap-0.5 rounded-2xl px-3 py-2 text-sm leading-relaxed transition-shadow duration-300 motion-reduce:transition-none",
           isEditing ? "w-full max-w-[min(85%,36rem)]" : "max-w-[min(85%,36rem)]",
           isOwn
             ? "rounded-br-sm bg-bubble-own text-bubble-own-foreground"
             : "rounded-bl-sm border border-border/70 bg-bubble-other text-bubble-other-foreground",
+          isHighlighted && "ring-2 ring-[var(--jump-highlight)] ring-offset-2 ring-offset-background",
         )}
       >
         {showSenderName && !isOwn && (
           <span className="min-w-0 truncate whitespace-pre text-xs font-semibold text-primary">
             {item.senderDisplayName}
           </span>
+        )}
+
+        {!isDeleted && item.quotedMessage && (
+          <QuotedMessagePreview
+            quoted={item.quotedMessage}
+            currentUserId={currentUserId}
+            isOwnBubble={isOwn}
+            onJump={onJumpToMessage}
+          />
         )}
 
         {isDeleted ? (

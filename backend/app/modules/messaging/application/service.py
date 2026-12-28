@@ -38,6 +38,7 @@ from app.modules.realtime.domain.events import (
     MessageEditedPayload,
     MessageItemPayload,
     PartnerPayload,
+    QuotedMessagePayload,
     build_event_envelope,
 )
 from app.modules.realtime.domain.ports import RealtimeBroker
@@ -97,6 +98,7 @@ class MessagingService:
         current_user_display_name: str,
         raw_conversation_id: str,
         raw_body: str,
+        quoted_message_id: UUID | None = None,
     ) -> MessageRecord:
         if self._rate_limiter is not None:
             decision = self._rate_limiter.check(
@@ -106,10 +108,13 @@ class MessagingService:
             if not decision.allowed:
                 raise RateLimitedError(decision.retry_after_seconds)
 
-        conversation_id = await self._conversations.require_participant(
+        visibility = await self._conversations.get_participant_visibility(
             current_user_id=current_user_id,
             raw_conversation_id=raw_conversation_id,
         )
+        if visibility.is_read_only:
+            raise MessageModificationForbiddenError()
+        conversation_id = visibility.conversation_id
         body = validate_message_body(raw_body)
         created_at = datetime.now(UTC)
 
@@ -119,6 +124,8 @@ class MessagingService:
             sender_display_name=current_user_display_name,
             body=body,
             created_at=created_at,
+            quoted_message_id=quoted_message_id,
+            sender_visibility=visibility,
         )
         record = outcome.record
         await self._session.commit()
@@ -142,18 +149,54 @@ class MessagingService:
                         latest_message_created_at=record.created_at,
                     )
                 )
-                message_payload = MessageItemPayload(
-                    id=record.id,
-                    seq=record.seq,
-                    conversation_id=record.conversation_id,
-                    sender_id=record.sender_id,
-                    sender_display_name=record.sender_display_name,
-                    body=record.body,
-                    created_at=record.created_at,
-                )
+                quoted_created_at_for_ws: datetime | None = None
+                if record.quoted_message is not None:
+                    quoted_created_at_for_ws = await self._repo.get_message_created_at(
+                        record.quoted_message.id
+                    )
                 for viewer_id, summary in participant_summaries:
                     if outcome.isolated_to_sender and viewer_id != current_user_id:
                         continue
+                    quoted_payload: QuotedMessagePayload | None = None
+                    if record.quoted_message is not None:
+                        is_visible = True
+                        if viewer_id != current_user_id and quoted_created_at_for_ws is not None:
+                            viewer_vis = await self._conversations.get_participant_visibility(
+                                current_user_id=viewer_id,
+                                raw_conversation_id=str(conversation_id),
+                            )
+                            if viewer_vis.cleared_at is not None:
+                                cleared_seq = (
+                                    viewer_vis.cleared_before_seq
+                                    if viewer_vis.cleared_before_seq is not None
+                                    else 0
+                                )
+                                if (quoted_created_at_for_ws, record.quoted_message.seq) <= (
+                                    viewer_vis.cleared_at,
+                                    cleared_seq,
+                                ):
+                                    is_visible = False
+                        quoted_payload = QuotedMessagePayload(
+                            id=record.quoted_message.id,
+                            seq=record.quoted_message.seq,
+                            sender_id=record.quoted_message.sender_id,
+                            sender_display_name=record.quoted_message.sender_display_name,
+                            body_snippet=(
+                                record.quoted_message.body_snippet if is_visible else None
+                            ),
+                            is_deleted=record.quoted_message.is_deleted,
+                            is_visible_to_viewer=is_visible,
+                        )
+                    message_payload = MessageItemPayload(
+                        id=record.id,
+                        seq=record.seq,
+                        conversation_id=record.conversation_id,
+                        sender_id=record.sender_id,
+                        sender_display_name=record.sender_display_name,
+                        body=record.body,
+                        created_at=record.created_at,
+                        quoted_message=quoted_payload,
+                    )
                     event = build_event_envelope(
                         "message_created",
                         MessageCreatedPayload(
@@ -175,6 +218,8 @@ class MessagingService:
                                 first_unread_seq=summary.first_unread_seq,
                                 last_read_seq=summary.last_read_seq,
                                 is_blocked_by_me=summary.is_blocked_by_me,
+                                last_message_is_deleted=summary.last_message_is_deleted,
+                                can_modify_messages=summary.can_modify_messages,
                             ),
                             message=message_payload,
                         ),
