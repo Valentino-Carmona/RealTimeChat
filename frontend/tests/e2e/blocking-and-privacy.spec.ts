@@ -276,15 +276,15 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
       await signInViaUi(bobPage, bob.user.email, password);
 
       await selectConversationRow(bobPage, dmId);
-      await expect(bobPage.getByText("Unread from Bob")).toBeVisible();
+      await expect(bobPage.getByRole("main").getByText("Unread from Bob")).toBeVisible();
 
       const aliceRow = alicePage.locator(`button[data-conversation-id="${dmId}"]`);
       await expect(aliceRow).toContainText("1");
       await expect(aliceRow).not.toContainText(/blocked/i);
 
       await selectConversationRow(alicePage, dmId);
-      await expect(alicePage.getByText("Hi Bob pre-block")).toBeVisible();
-      await expect(alicePage.getByText("Unread from Bob")).toBeVisible();
+      await expect(alicePage.getByRole("main").getByText("Hi Bob pre-block")).toBeVisible();
+      await expect(alicePage.getByRole("main").getByText("Unread from Bob")).toBeVisible();
 
       // Partner identity trigger inside <h1> opens PartnerProfilePopover
       const headerIdentityButton = alicePage
@@ -307,9 +307,11 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
       await openHeaderMenu(alicePage);
       await expect(alicePage.getByRole("menuitem", { name: "View profile" })).toBeVisible();
       await expect(alicePage.getByRole("menuitem", { name: "Block" })).toBeVisible();
+      await alicePage.keyboard.press("Escape");
+      await expect(alicePage.getByRole("menu")).toBeHidden();
 
       // Type unsent draft before opening Block confirmation modal
-      const composer = alicePage.getByLabel("Message");
+      const composer = alicePage.getByRole("textbox", { name: "Message" });
       await composer.fill("Draft before cancel");
 
       // Cancel via Cancel button -> no-op
@@ -427,20 +429,21 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
       const aliceFramesBefore = aliceFrames.length;
 
       // Bob sends two messages while blocked
-      await bobPage.getByLabel("Message").fill("Blocked send one");
-      await bobPage.getByRole("button", { name: "Send" }).click();
-      await expect(bobPage.getByText("Blocked send one")).toBeVisible();
+      const bobComposer = bobPage.getByRole("textbox", { name: "Message" });
+      await bobComposer.fill("Blocked send one");
+      await bobPage.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(bobPage.getByRole("main").getByText("Blocked send one")).toBeVisible();
 
-      await bobPage.getByLabel("Message").fill("Blocked send two");
-      await bobPage.getByRole("button", { name: "Send" }).click();
-      await expect(bobPage.getByText("Blocked send two")).toBeVisible();
+      await bobComposer.fill("Blocked send two");
+      await bobPage.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(bobPage.getByRole("main").getByText("Blocked send two")).toBeVisible();
 
       await expect(bobPage.getByRole("alert")).toHaveCount(0);
 
       // Bob's messages survive reload
       await bobPage.reload();
-      await expect(bobPage.getByText("Blocked send one")).toBeVisible();
-      await expect(bobPage.getByText("Blocked send two")).toBeVisible();
+      await expect(bobPage.getByRole("main").getByText("Blocked send one")).toBeVisible();
+      await expect(bobPage.getByRole("main").getByText("Blocked send two")).toBeVisible();
 
       // Alice receives zero updates in feed, sidebar, and WS stream
       await alicePage.waitForTimeout(300);
@@ -457,26 +460,26 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
         .getByRole("region", { name: "Blocked contact notice" })
         .getByRole("button", { name: "Unblock" })
         .click();
-      await expect(alicePage.getByLabel("Message")).toBeVisible();
+      await expect(alicePage.getByRole("textbox", { name: "Message" })).toBeVisible();
 
       // Zero retroactive delivery even after reload
       await alicePage.reload();
-      await expect(alicePage.getByText("Pre-block hello")).toBeVisible();
+      await expect(alicePage.getByRole("main").getByText("Pre-block hello")).toBeVisible();
       await expect(alicePage.getByText("Blocked send one")).toHaveCount(0);
       await expect(alicePage.getByText("Blocked send two")).toHaveCount(0);
 
       // Bob still sees his blocked-period sends permanently
-      await expect(bobPage.getByText("Blocked send one")).toBeVisible();
-      await expect(bobPage.getByText("Blocked send two")).toBeVisible();
+      await expect(bobPage.getByRole("main").getByText("Blocked send one")).toBeVisible();
+      await expect(bobPage.getByRole("main").getByText("Blocked send two")).toBeVisible();
 
       // Post-unblock messages exchange normally
-      await bobPage.getByLabel("Message").fill("Post-unblock from Bob");
-      await bobPage.getByRole("button", { name: "Send" }).click();
-      await expect(alicePage.getByText("Post-unblock from Bob")).toBeVisible();
+      await bobPage.getByRole("textbox", { name: "Message" }).fill("Post-unblock from Bob");
+      await bobPage.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(alicePage.getByRole("main").getByText("Post-unblock from Bob")).toBeVisible();
 
-      await alicePage.getByLabel("Message").fill("Post-unblock from Alice");
-      await alicePage.getByRole("button", { name: "Send" }).click();
-      await expect(bobPage.getByText("Post-unblock from Alice")).toBeVisible();
+      await alicePage.getByRole("textbox", { name: "Message" }).fill("Post-unblock from Alice");
+      await alicePage.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(bobPage.getByRole("main").getByText("Post-unblock from Alice")).toBeVisible();
     } finally {
       await aliceCtx.close();
       await bobCtx.close();
@@ -681,11 +684,11 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
     await expect(page.locator(`button[data-conversation-id="${dmId}"]`)).toHaveCount(0);
 
     // Search Bob in sidebar People and reopen DM
-    await page.getByRole("searchbox", { name: "Search conversations and people" }).fill(bob.user.username);
+    await page.getByRole("searchbox", { name: /search/i }).fill(bob.user.username);
     await page.getByRole("button", { name: new RegExp(bob.user.display_name) }).click();
     await expect(page).toHaveURL(new RegExp(`/conversations/${dmId}$`));
     await expect(page.getByRole("region", { name: "Blocked contact notice" })).toBeVisible();
-    await expect(page.getByText("Old pre-block")).toBeVisible();
+    await expect(page.getByRole("main").getByText("Old pre-block")).toBeVisible();
     await expect(page.getByText("Hidden blocked send")).toHaveCount(0);
 
     // Clear DM while blocked — pre-block history cleared, block stays active
