@@ -1197,7 +1197,7 @@ async def test_quoted_reply_send_live_display_name_edit_and_delete_updates(
 
     # Rename Alice (US-04) -> quoted_message.sender_display_name reflects live name.
     rename_resp = await client.patch(
-        "/api/v1/me",
+        "/api/v1/users/me",
         json={"display_name": "Alice Renamed"},
         headers=_auth_headers(alice),
     )

@@ -20,6 +20,7 @@ class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     body: str = Field(max_length=MAX_MESSAGE_BODY_RAW_LENGTH)
+    quoted_message_id: UUID | None = None
 
 
 class EditMessageRequest(BaseModel):

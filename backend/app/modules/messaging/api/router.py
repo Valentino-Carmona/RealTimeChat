@@ -71,6 +71,7 @@ async def send_message(
         current_user_display_name=current_user.display_name,
         raw_conversation_id=conversation_id,
         raw_body=payload.body,
+        quoted_message_id=payload.quoted_message_id,
     )
     return MessageItemResponse.from_entity(record)
 

@@ -5,11 +5,15 @@ from uuid import UUID
 
 from sqlalchemy import Select, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.modules.accounts.infrastructure.models import UserModel
 from app.modules.blocking.domain.errors import ConversationBlockedError
 from app.modules.blocking.domain.ports import BlockingQueryPort
-from app.modules.conversations.domain.entities import ParticipantVisibility
+from app.modules.conversations.domain.entities import (
+    ParticipantVisibility,
+    format_message_preview,
+)
 from app.modules.conversations.infrastructure.models import (
     ConversationMemberModel,
     ConversationModel,
@@ -19,9 +23,11 @@ from app.modules.messaging.domain.entities import (
     DeleteMessageOutcome,
     EditMessageOutcome,
     MessageRecord,
+    QuotedMessageRecord,
     SendMessageOutcome,
 )
 from app.modules.messaging.domain.errors import (
+    InvalidQuotedMessageError,
     MessageAlreadyDeletedError,
     MessageModificationForbiddenError,
     MessageNotFoundError,
@@ -84,6 +90,8 @@ class MessagingRepository:
         sender_display_name: str,
         body: str,
         created_at: datetime,
+        quoted_message_id: UUID | None = None,
+        sender_visibility: ParticipantVisibility | None = None,
     ) -> SendMessageOutcome:
         # Lock the conversation row before inserting so IDENTITY seq and commit order align.
         conv_row = (
@@ -97,6 +105,55 @@ class MessagingRepository:
                 .with_for_update()
             )
         ).one()
+
+        quoted_record: QuotedMessageRecord | None = None
+        if quoted_message_id is not None:
+            quoted_row = (
+                await self._session.execute(
+                    select(
+                        MessageModel.id,
+                        MessageModel.seq,
+                        MessageModel.sender_id,
+                        UserModel.display_name,
+                        MessageModel.body,
+                        MessageModel.created_at,
+                        MessageModel.deleted_at,
+                        MessageModel.visible_only_to_user_id,
+                    )
+                    .join(UserModel, UserModel.id == MessageModel.sender_id)
+                    .where(
+                        MessageModel.id == quoted_message_id,
+                        MessageModel.conversation_id == conversation_id,
+                    )
+                )
+            ).one_or_none()
+            if quoted_row is None or quoted_row.deleted_at is not None:
+                raise InvalidQuotedMessageError()
+            if (
+                quoted_row.visible_only_to_user_id is not None
+                and quoted_row.visible_only_to_user_id != sender_id
+            ):
+                raise InvalidQuotedMessageError()
+            if sender_visibility is not None and sender_visibility.cleared_at is not None:
+                cleared_seq = (
+                    sender_visibility.cleared_before_seq
+                    if sender_visibility.cleared_before_seq is not None
+                    else 0
+                )
+                if (quoted_row.created_at, quoted_row.seq) <= (
+                    sender_visibility.cleared_at,
+                    cleared_seq,
+                ):
+                    raise InvalidQuotedMessageError()
+            quoted_record = QuotedMessageRecord(
+                id=quoted_row.id,
+                seq=quoted_row.seq,
+                sender_id=quoted_row.sender_id,
+                sender_display_name=quoted_row.display_name,
+                body_snippet=format_message_preview(quoted_row.body),
+                is_deleted=False,
+                is_visible_to_viewer=True,
+            )
 
         partner_id: UUID | None = None
         if conv_row.dm_user_low_id is not None and conv_row.dm_user_high_id is not None:
@@ -137,6 +194,7 @@ class MessagingRepository:
                 body=body,
                 created_at=effective_created_at,
                 visible_only_to_user_id=sender_id,
+                quoted_message_id=quoted_message_id,
             )
             self._session.add(model)
             await self._session.flush()
@@ -177,6 +235,7 @@ class MessagingRepository:
                 sender_id=sender_id,
                 body=body,
                 created_at=effective_created_at,
+                quoted_message_id=quoted_message_id,
             )
             self._session.add(model)
             await self._session.flush()
@@ -211,6 +270,7 @@ class MessagingRepository:
             sender_display_name=sender_display_name,
             body=model.body,
             created_at=model.created_at,
+            quoted_message=quoted_record,
         )
         return SendMessageOutcome(record=record, isolated_to_sender=isolated_to_sender)
 
@@ -223,6 +283,8 @@ class MessagingRepository:
         visibility: ParticipantVisibility | None = None,
         viewer_id: UUID,
     ) -> tuple[list[MessageRecord], bool]:
+        quoted_msg = aliased(MessageModel, name="quoted_msg")
+        quoted_sender = aliased(UserModel, name="quoted_sender")
         stmt = (
             select(
                 MessageModel.id,
@@ -234,8 +296,18 @@ class MessagingRepository:
                 MessageModel.created_at,
                 MessageModel.edited_at,
                 MessageModel.deleted_at,
+                quoted_msg.id.label("quoted_id"),
+                quoted_msg.seq.label("quoted_seq"),
+                quoted_msg.sender_id.label("quoted_sender_id"),
+                quoted_sender.display_name.label("quoted_sender_display_name"),
+                quoted_msg.body.label("quoted_body"),
+                quoted_msg.created_at.label("quoted_created_at"),
+                quoted_msg.deleted_at.label("quoted_deleted_at"),
+                quoted_msg.visible_only_to_user_id.label("quoted_visible_only_to_user_id"),
             )
             .join(UserModel, UserModel.id == MessageModel.sender_id)
+            .outerjoin(quoted_msg, quoted_msg.id == MessageModel.quoted_message_id)
+            .outerjoin(quoted_sender, quoted_sender.id == quoted_msg.sender_id)
             .where(MessageModel.conversation_id == conversation_id)
         )
         stmt = apply_message_visibility_cutoff(stmt, visibility, viewer_id=viewer_id)
@@ -252,21 +324,63 @@ class MessagingRepository:
         has_more = len(rows) > limit
         page_rows = list(reversed(rows[:limit]))
 
-        items = [
-            MessageRecord(
-                id=row.id,
-                seq=row.seq,
-                conversation_id=row.conversation_id,
-                sender_id=row.sender_id,
-                sender_display_name=row.display_name,
-                body=DELETED_MESSAGE_PLACEHOLDER if row.deleted_at is not None else row.body,
-                created_at=row.created_at,
-                edited_at=row.edited_at,
-                deleted_at=row.deleted_at,
+        items: list[MessageRecord] = []
+        for row in page_rows:
+            quoted_record: QuotedMessageRecord | None = None
+            if row.quoted_id is not None:
+                is_quoted_deleted = row.quoted_deleted_at is not None
+                is_visible = (
+                    row.quoted_visible_only_to_user_id is None
+                    or row.quoted_visible_only_to_user_id == viewer_id
+                )
+                if is_visible and visibility is not None and visibility.cleared_at is not None:
+                    cleared_seq = (
+                        visibility.cleared_before_seq
+                        if visibility.cleared_before_seq is not None
+                        else 0
+                    )
+                    if (row.quoted_created_at, row.quoted_seq) <= (
+                        visibility.cleared_at,
+                        cleared_seq,
+                    ):
+                        is_visible = False
+                quoted_snippet = (
+                    None
+                    if (is_quoted_deleted or not is_visible)
+                    else format_message_preview(row.quoted_body)
+                )
+                quoted_record = QuotedMessageRecord(
+                    id=row.quoted_id,
+                    seq=row.quoted_seq,
+                    sender_id=row.quoted_sender_id,
+                    sender_display_name=row.quoted_sender_display_name,
+                    body_snippet=quoted_snippet,
+                    is_deleted=is_quoted_deleted,
+                    is_visible_to_viewer=is_visible,
+                )
+
+            items.append(
+                MessageRecord(
+                    id=row.id,
+                    seq=row.seq,
+                    conversation_id=row.conversation_id,
+                    sender_id=row.sender_id,
+                    sender_display_name=row.display_name,
+                    body=DELETED_MESSAGE_PLACEHOLDER if row.deleted_at is not None else row.body,
+                    created_at=row.created_at,
+                    edited_at=row.edited_at,
+                    deleted_at=row.deleted_at,
+                    quoted_message=quoted_record,
+                )
             )
-            for row in page_rows
-        ]
         return items, has_more
+
+    async def get_message_created_at(self, message_id: UUID) -> datetime | None:
+        return (
+            await self._session.execute(
+                select(MessageModel.created_at).where(MessageModel.id == message_id)
+            )
+        ).scalar_one_or_none()
 
     async def _resolve_latest_for_viewers(
         self,
