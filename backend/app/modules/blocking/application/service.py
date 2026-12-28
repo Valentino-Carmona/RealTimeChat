@@ -10,6 +10,7 @@ from app.core.rate_limit import USER_BLOCK_USER_RULE, USER_UNBLOCK_USER_RULE, Ra
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.blocking.domain.entities import (
     BlockActionResult,
+    BlockedUserEntry,
     BlockPairState,
     UnblockActionResult,
 )
@@ -142,6 +143,13 @@ class BlockingService:
                 )
 
         return result
+
+    async def list_blocked_users(
+        self,
+        *,
+        current_user_id: UUID,
+    ) -> list[BlockedUserEntry]:
+        return await self._repo.list_blocked_users(blocker_id=current_user_id)
 
     async def is_blocked(self, *, blocker_id: UUID, blocked_id: UUID) -> bool:
         return await self._repo.is_blocked(blocker_id=blocker_id, blocked_id=blocked_id)

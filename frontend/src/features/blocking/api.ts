@@ -2,6 +2,7 @@ import {
   type InfiniteData,
   type QueryClient,
   useMutation,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import type {
@@ -125,6 +126,15 @@ export function applyUserUnblockedToCache(
   }
 
   updateConversationBlockState(queryClient, unblockedUserId, false);
+}
+
+export function useBlockedUsersQuery() {
+  return useQuery({
+    queryKey: BLOCKS_QUERY_KEY,
+    queryFn: () => apiRequest<BlockedUsersListResponse>("/api/v1/blocks"),
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
 }
 
 export function useBlockUser() {

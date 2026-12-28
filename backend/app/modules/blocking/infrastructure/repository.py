@@ -103,6 +103,37 @@ class BlockingRepository:
             changed=deleted_id is not None,
         )
 
+    async def list_blocked_users(
+        self,
+        *,
+        blocker_id: UUID,
+    ) -> list[BlockedUserEntry]:
+        """Return currently blocked users with live display_name and immutable username."""
+        stmt = (
+            select(
+                UserModel.id,
+                UserModel.display_name,
+                UserModel.username,
+                UserBlockModel.created_at,
+            )
+            .join(UserModel, UserModel.id == UserBlockModel.blocked_user_id)
+            .where(UserBlockModel.blocker_user_id == blocker_id)
+            .order_by(
+                UserBlockModel.created_at.desc(),
+                UserBlockModel.blocked_user_id.asc(),
+            )
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [
+            BlockedUserEntry(
+                id=row.id,
+                display_name=row.display_name,
+                username=row.username,
+                blocked_at=row.created_at,
+            )
+            for row in rows
+        ]
+
     async def is_blocked(self, *, blocker_id: UUID, blocked_id: UUID) -> bool:
         stmt = select(UserBlockModel.blocker_user_id).where(
             UserBlockModel.blocker_user_id == blocker_id,

@@ -1018,3 +1018,123 @@ def test_ws_unblock_emits_only_to_acting_user_and_silent_on_repeat(
 
         ws_bob.send_json({"v": 1, "type": "ping"})
         assert ws_bob.receive_json()["type"] == "pong"
+
+
+@pytest.mark.asyncio
+async def test_list_blocked_users_empty_ordering_live_display_name_and_ownership(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_blklist",
+        email="alice.blklist@example.com",
+    )
+    sam = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Sam",
+        username="Sam_Dev",
+        email="sam.blklist@example.com",
+    )
+    charlie = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Charlie",
+        username="Charlie_QA",
+        email="charlie.blklist@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    sam_h = _auth_headers(sam)
+    charlie_h = _auth_headers(charlie)
+    alice_id = _user_id(alice)
+    sam_id = _user_id(sam)
+    charlie_id = _user_id(charlie)
+
+    # Empty state when 0 users blocked
+    empty_resp = await client.get("/api/v1/blocks", headers=alice_h)
+    assert empty_resp.status_code == 200, empty_resp.text
+    assert empty_resp.json() == {"items": []}
+
+    # Cache-Control: no-store enforced on /api/v1/blocks
+    assert "no-store" in empty_resp.headers.get("cache-control", "").lower()
+
+    # Block Sam first, then Charlie -> Charlie should appear first (blocked_at DESC)
+    assert (await client.put(f"/api/v1/blocks/{sam_id}", headers=alice_h)).status_code == 200
+    assert (await client.put(f"/api/v1/blocks/{charlie_id}", headers=alice_h)).status_code == 200
+
+    list_resp = await client.get("/api/v1/blocks", headers=alice_h)
+    assert list_resp.status_code == 200, list_resp.text
+    items = list_resp.json()["items"]
+    assert [item["id"] for item in items] == [charlie_id, sam_id]
+    assert items[1]["display_name"] == "Sam"
+    assert items[1]["username"] == "Sam_Dev"
+    assert items[0]["display_name"] == "Charlie"
+    assert items[0]["username"] == "Charlie_QA"
+
+    # Strict tie-breaker ordering: same blocked_at sorts by id ASC
+    await db_session.execute(
+        text(
+            "UPDATE user_blocks SET created_at = '2026-12-27T12:00:00Z' "
+            "WHERE blocker_user_id = :blocker"
+        ),
+        {"blocker": UUID(alice_id)},
+    )
+    await db_session.commit()
+    tied_resp = await client.get("/api/v1/blocks", headers=alice_h)
+    assert tied_resp.status_code == 200
+    expected_asc = sorted([sam_id, charlie_id])
+    assert [item["id"] for item in tied_resp.json()["items"]] == expected_asc
+
+    # Live display-name update (US-04) with consecutive internal spaces reflects immediately
+    # while original-casing @username stays unchanged.
+    rename_resp = await client.patch(
+        "/api/v1/users/me",
+        json={"display_name": "Samantha  Lee"},
+        headers=sam_h,
+    )
+    assert rename_resp.status_code == 200, rename_resp.text
+
+    refreshed = await client.get("/api/v1/blocks", headers=alice_h)
+    assert refreshed.status_code == 200
+    sam_entry = next(item for item in refreshed.json()["items"] if item["id"] == sam_id)
+    assert sam_entry["display_name"] == "Samantha  Lee"
+    assert sam_entry["username"] == "Sam_Dev"
+
+    # Strict per-user ownership: Sam and Charlie see empty lists
+    assert (await client.get("/api/v1/blocks", headers=sam_h)).json() == {"items": []}
+    assert (await client.get("/api/v1/blocks", headers=charlie_h)).json() == {"items": []}
+
+    # Unblocking removes the entry immediately
+    assert (await client.delete(f"/api/v1/blocks/{sam_id}", headers=alice_h)).status_code == 200
+    after_unblock = (await client.get("/api/v1/blocks", headers=alice_h)).json()["items"]
+    assert [item["id"] for item in after_unblock] == [charlie_id]
+
+
+@pytest.mark.asyncio
+async def test_list_blocked_users_rejects_unauthenticated_and_revoked_session(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    # Unauthenticated request -> 401
+    unauth = await client.get("/api/v1/blocks")
+    assert unauth.status_code == 401
+
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_blkauth",
+        email="alice.blkauth@example.com",
+    )
+    alice_h = _auth_headers(alice)
+
+    # Logout revokes session -> subsequent GET /api/v1/blocks returns 401
+    logout_resp = await client.post("/api/v1/auth/logout", headers=alice_h)
+    assert logout_resp.status_code in (200, 204), logout_resp.text
+
+    revoked_resp = await client.get("/api/v1/blocks", headers=alice_h)
+    assert revoked_resp.status_code == 401
