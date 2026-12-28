@@ -177,6 +177,53 @@ describe("QuotedMessagePreview (US-33)", () => {
     expect(screen.queryByRole("button")).toBeNull();
     expect(onJump).not.toHaveBeenCalled();
   });
+
+  it("applies whitespace-pre to author labels in QuotedReplyBanner and QuotedMessagePreview", () => {
+    const authorName = "Alice   Vance";
+    const byExactAuthor = (_: string, node: Element | null) =>
+      node?.tagName === "SPAN" && node.textContent === authorName;
+
+    const { unmount } = render(
+      <QuotedReplyBanner
+        target={{
+          messageId: "m-1",
+          seq: 1,
+          senderId: "user-alice",
+          senderDisplayName: authorName,
+          bodySnippet: "Double spaces",
+        }}
+        currentUserId="user-me"
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(byExactAuthor).className).toContain("whitespace-pre");
+    unmount();
+
+    const { rerender } = render(
+      <QuotedMessagePreview
+        quoted={makeQuoted({ senderDisplayName: authorName, isDeleted: true, bodySnippet: null })}
+        currentUserId="user-me"
+      />,
+    );
+    expect(screen.getByText(byExactAuthor).className).toContain("whitespace-pre");
+
+    rerender(
+      <QuotedMessagePreview
+        quoted={makeQuoted({ senderDisplayName: authorName })}
+        currentUserId="user-me"
+      />,
+    );
+    expect(screen.getByText(byExactAuthor).className).toContain("whitespace-pre");
+
+    rerender(
+      <QuotedMessagePreview
+        quoted={makeQuoted({ senderDisplayName: authorName })}
+        currentUserId="user-me"
+        onJump={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(byExactAuthor).className).toContain("whitespace-pre");
+  });
 });
 
 describe("applyRealtimeServerEvent message_created quoted_message (US-33)", () => {

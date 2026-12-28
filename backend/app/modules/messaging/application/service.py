@@ -155,9 +155,9 @@ class MessagingService:
                         latest_message_created_at=record.created_at,
                     )
                 )
-                quoted_created_at_for_ws: datetime | None = None
+                quoted_meta_for_ws: tuple[datetime, UUID | None] | None = None
                 if record.quoted_message is not None:
-                    quoted_created_at_for_ws = await self._repo.get_message_created_at(
+                    quoted_meta_for_ws = await self._repo.get_message_visibility_meta(
                         record.quoted_message.id
                     )
                 for viewer_id, summary in participant_summaries:
@@ -166,22 +166,29 @@ class MessagingService:
                     quoted_payload: QuotedMessagePayload | None = None
                     if record.quoted_message is not None:
                         is_visible = True
-                        if viewer_id != current_user_id and quoted_created_at_for_ws is not None:
-                            viewer_vis = await self._conversations.get_participant_visibility(
-                                current_user_id=viewer_id,
-                                raw_conversation_id=str(conversation_id),
-                            )
-                            if viewer_vis.cleared_at is not None:
-                                cleared_seq = (
-                                    viewer_vis.cleared_before_seq
-                                    if viewer_vis.cleared_before_seq is not None
-                                    else 0
+                        if quoted_meta_for_ws is not None:
+                            quoted_created_at_for_ws, quoted_visible_only_to = quoted_meta_for_ws
+                            if (
+                                quoted_visible_only_to is not None
+                                and quoted_visible_only_to != viewer_id
+                            ):
+                                is_visible = False
+                            elif viewer_id != current_user_id:
+                                viewer_vis = await self._conversations.get_participant_visibility(
+                                    current_user_id=viewer_id,
+                                    raw_conversation_id=str(conversation_id),
                                 )
-                                if (quoted_created_at_for_ws, record.quoted_message.seq) <= (
-                                    viewer_vis.cleared_at,
-                                    cleared_seq,
-                                ):
-                                    is_visible = False
+                                if viewer_vis.cleared_at is not None:
+                                    cleared_seq = (
+                                        viewer_vis.cleared_before_seq
+                                        if viewer_vis.cleared_before_seq is not None
+                                        else 0
+                                    )
+                                    if (quoted_created_at_for_ws, record.quoted_message.seq) <= (
+                                        viewer_vis.cleared_at,
+                                        cleared_seq,
+                                    ):
+                                        is_visible = False
                         quoted_payload = QuotedMessagePayload(
                             id=record.quoted_message.id,
                             seq=record.quoted_message.seq,

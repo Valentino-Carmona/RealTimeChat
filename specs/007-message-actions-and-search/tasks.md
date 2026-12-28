@@ -172,3 +172,15 @@
 4. Phase 5 (`US-33`) → Quoted replies with cross-page jump-and-highlight and live edit/delete updates.
 5. Phase 6 (`US-34`) → Visibility-safe single-conversation search closing `US-13` S2.
 6. Phase 7 (`T033`–`T035`) → Full Playwright E2E (`V-01`–`V-10`) and complete `quickstart.md` CI parity gate.
+
+
+---
+
+## Phase 8: Convergence
+**GitHub Issue**: [#116](https://github.com/Valentino-Carmona/RealTimeChat/issues/116)
+
+- [X] T036 [CRITICAL] Enforce `visible_only_to_user_id` isolation on `QuotedMessagePayload` in `MessagingService.send_message` (`backend/app/modules/messaging/application/service.py` and `backend/app/modules/messaging/infrastructure/repository.py`) with a post-unblock live WebSocket integration test per Constitution III (partial)
+- [X] T037 Exclude participants whose DM clear cutoff (`cleared_at`, `cleared_before_seq`) hides the edited or deleted message from `recipient_ids` in `MessagingRepository._resolve_latest_for_viewers` (`backend/app/modules/messaging/infrastructure/repository.py`) with a cleared-DM live WebSocket integration test per FR-003, FR-009, INV-8 (partial)
+- [X] T038 Reset `last_message_is_deleted: false` in `useSendMessage.onSuccess` conversation cache updates (`frontend/src/features/messaging/api.ts`) so newly sent messages after a deleted latest message immediately preserve the `"You: "` sidebar prefix per FR-013 (partial)
+- [X] T039 Hydrate viewer-scoped `quoted_message` on the `MessageRecord` returned by `MessagingRepository.edit_message` (`backend/app/modules/messaging/infrastructure/repository.py`) when editing a message that quotes an earlier message per contracts/rest-api.md §1.1 (partial)
+- [X] T040 Add `whitespace-pre` to quote author labels in `frontend/src/features/messaging/components/QuotedReplyBanner.tsx` and `frontend/src/features/messaging/components/QuotedMessagePreview.tsx` to preserve internal spaces in `display_name` per contracts/ui-routes.md §4.1 (partial)

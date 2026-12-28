@@ -17,7 +17,7 @@ export function QuotedReplyBanner({ target, currentUserId, onCancel }: QuotedRep
     >
       <Reply aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs font-semibold text-primary">{authorLabel}</span>
+        <span className="truncate whitespace-pre text-xs font-semibold text-primary">{authorLabel}</span>
         <span className="truncate text-xs text-muted-foreground">{target.bodySnippet}</span>
       </div>
       <button
