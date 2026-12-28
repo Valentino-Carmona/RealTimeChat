@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel
+
+from app.modules.blocking.domain.entities import BlockActionResult, BlockedUserEntry
+
+
+class BlockedUserEntryResponse(BaseModel):
+    id: UUID
+    display_name: str
+    username: str
+    blocked_at: datetime
+
+    @classmethod
+    def from_entity(cls, entity: BlockedUserEntry) -> BlockedUserEntryResponse:
+        return cls(
+            id=entity.id,
+            display_name=entity.display_name,
+            username=entity.username,
+            blocked_at=entity.blocked_at,
+        )
+
+
+class BlockUserResponse(BaseModel):
+    blocked_user: BlockedUserEntryResponse
+
+    @classmethod
+    def from_result(cls, result: BlockActionResult) -> BlockUserResponse:
+        return cls(
+            blocked_user=BlockedUserEntryResponse.from_entity(result.blocked_user),
+        )

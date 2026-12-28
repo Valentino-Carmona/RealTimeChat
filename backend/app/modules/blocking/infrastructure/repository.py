@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.modules.accounts.infrastructure.models import UserModel
+from app.modules.blocking.domain.entities import (
+    BlockActionResult,
+    BlockedUserEntry,
+    BlockPairState,
+)
+from app.modules.blocking.infrastructure.models import UserBlockModel
+
+
+class BlockingRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def block_user(
+        self,
+        *,
+        blocker_id: UUID,
+        blocked_id: UUID,
+        now_utc: datetime,
+    ) -> BlockActionResult | None:
+        """Idempotently create a directional block record and return live user metadata.
+
+        Returns None if blocked_id does not correspond to an existing user.
+        """
+        target_row = (
+            await self._session.execute(
+                select(
+                    UserModel.id,
+                    UserModel.display_name,
+                    UserModel.username,
+                ).where(UserModel.id == blocked_id)
+            )
+        ).one_or_none()
+        if target_row is None:
+            return None
+
+        insert_stmt = (
+            pg_insert(UserBlockModel)
+            .values(
+                blocker_user_id=blocker_id,
+                blocked_user_id=blocked_id,
+                created_at=now_utc,
+            )
+            .on_conflict_do_nothing(
+                index_elements=["blocker_user_id", "blocked_user_id"],
+            )
+            .returning(UserBlockModel.created_at)
+        )
+        inserted_at = (await self._session.execute(insert_stmt)).scalar_one_or_none()
+        if inserted_at is not None:
+            blocked_at = inserted_at
+            changed = True
+        else:
+            existing_at = (
+                await self._session.execute(
+                    select(UserBlockModel.created_at).where(
+                        UserBlockModel.blocker_user_id == blocker_id,
+                        UserBlockModel.blocked_user_id == blocked_id,
+                    )
+                )
+            ).scalar_one()
+            blocked_at = existing_at
+            changed = False
+
+        return BlockActionResult(
+            blocked_user=BlockedUserEntry(
+                id=target_row.id,
+                display_name=target_row.display_name,
+                username=target_row.username,
+                blocked_at=blocked_at,
+            ),
+            changed=changed,
+        )
+
+    async def is_blocked(self, *, blocker_id: UUID, blocked_id: UUID) -> bool:
+        stmt = select(UserBlockModel.blocker_user_id).where(
+            UserBlockModel.blocker_user_id == blocker_id,
+            UserBlockModel.blocked_user_id == blocked_id,
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def is_blocked_between(self, *, user_a_id: UUID, user_b_id: UUID) -> bool:
+        stmt = (
+            select(UserBlockModel.blocker_user_id)
+            .where(
+                or_(
+                    and_(
+                        UserBlockModel.blocker_user_id == user_a_id,
+                        UserBlockModel.blocked_user_id == user_b_id,
+                    ),
+                    and_(
+                        UserBlockModel.blocker_user_id == user_b_id,
+                        UserBlockModel.blocked_user_id == user_a_id,
+                    ),
+                )
+            )
+            .limit(1)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def get_block_state_between(
+        self,
+        *,
+        viewer_id: UUID,
+        partner_id: UUID,
+    ) -> BlockPairState:
+        stmt = select(
+            UserBlockModel.blocker_user_id,
+            UserBlockModel.blocked_user_id,
+        ).where(
+            or_(
+                and_(
+                    UserBlockModel.blocker_user_id == viewer_id,
+                    UserBlockModel.blocked_user_id == partner_id,
+                ),
+                and_(
+                    UserBlockModel.blocker_user_id == partner_id,
+                    UserBlockModel.blocked_user_id == viewer_id,
+                ),
+            )
+        )
+        rows = (await self._session.execute(stmt)).all()
+        viewer_blocks_partner = False
+        partner_blocks_viewer = False
+        for row in rows:
+            if row.blocker_user_id == viewer_id and row.blocked_user_id == partner_id:
+                viewer_blocks_partner = True
+            elif row.blocker_user_id == partner_id and row.blocked_user_id == viewer_id:
+                partner_blocks_viewer = True
+        return BlockPairState(
+            viewer_blocks_partner=viewer_blocks_partner,
+            partner_blocks_viewer=partner_blocks_viewer,
+        )
+
+    async def get_blocked_partner_ids(
+        self,
+        *,
+        blocker_id: UUID,
+        candidate_ids: set[UUID],
+    ) -> set[UUID]:
+        if not candidate_ids:
+            return set()
+        stmt = select(UserBlockModel.blocked_user_id).where(
+            UserBlockModel.blocker_user_id == blocker_id,
+            UserBlockModel.blocked_user_id.in_(candidate_ids),
+        )
+        return set((await self._session.execute(stmt)).scalars().all())

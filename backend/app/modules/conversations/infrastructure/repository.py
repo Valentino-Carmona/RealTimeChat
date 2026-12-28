@@ -164,6 +164,12 @@ class ConversationsRepository:
                 COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
+                EXISTS (
+                    SELECT 1
+                    FROM user_blocks ub
+                    WHERE ub.blocker_user_id = :user_id
+                      AND ub.blocked_user_id = u.id
+                ) AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -235,6 +241,7 @@ class ConversationsRepository:
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
                 is_hidden=bool(row.is_hidden),
+                is_blocked_by_me=bool(row.is_blocked_by_me),
             )
             for row in page_rows
         ]
@@ -261,6 +268,12 @@ class ConversationsRepository:
                 COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
+                EXISTS (
+                    SELECT 1
+                    FROM user_blocks ub
+                    WHERE ub.blocker_user_id = :user_id
+                      AND ub.blocked_user_id = u.id
+                ) AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -330,6 +343,7 @@ class ConversationsRepository:
             first_unread_seq=row.first_unread_seq,
             last_read_seq=row.last_read_seq,
             is_hidden=bool(row.is_hidden),
+            is_blocked_by_me=bool(row.is_blocked_by_me),
         )
 
     async def get_participant_visibility(
@@ -386,6 +400,12 @@ class ConversationsRepository:
                 c.last_message_at AS last_message_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
+                EXISTS (
+                    SELECT 1
+                    FROM user_blocks ub
+                    WHERE ub.blocker_user_id = cm.user_id
+                      AND ub.blocked_user_id = u.id
+                ) AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -440,6 +460,7 @@ class ConversationsRepository:
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
                 is_hidden=bool(row.is_hidden),
+                is_blocked_by_me=bool(row.is_blocked_by_me),
             )
             results.append((row.viewer_id, summary))
         return results
@@ -729,6 +750,12 @@ class ConversationsRepository:
                 COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
+                EXISTS (
+                    SELECT 1
+                    FROM user_blocks ub
+                    WHERE ub.blocker_user_id = :user_id
+                      AND ub.blocked_user_id = u.id
+                ) AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -797,6 +824,7 @@ class ConversationsRepository:
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
                 is_hidden=bool(row.is_hidden),
+                is_blocked_by_me=bool(row.is_blocked_by_me),
             )
             for row in conv_rows
         ]

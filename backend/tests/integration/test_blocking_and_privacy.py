@@ -477,8 +477,8 @@ def test_ws_user_blocked_emitted_strictly_to_blocker(
         repeat = tc.put(f"/api/v1/blocks/{bob_id}", headers=alice_headers)
         assert repeat.status_code == 200
 
-        ws_alice.send_json({"type": "ping"})
+        ws_alice.send_json({"v": 1, "type": "ping"})
         assert ws_alice.receive_json()["type"] == "pong"
 
-        ws_bob.send_json({"type": "ping"})
+        ws_bob.send_json({"v": 1, "type": "ping"})
         assert ws_bob.receive_json()["type"] == "pong"
