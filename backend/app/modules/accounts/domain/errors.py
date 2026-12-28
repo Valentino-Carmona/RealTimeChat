@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from app.core.errors import AppError
+from app.core.errors import AppError, RateLimitedError
 
 
 class AccountValidationError(AppError):
@@ -87,15 +87,18 @@ class InvalidOrExpiredResetTokenError(AppError):
         )
 
 
-class RateLimitedError(AppError):
-    def __init__(self, retry_after_seconds: int) -> None:
-        safe_retry = max(1, retry_after_seconds)
-        super().__init__(
-            status_code=429,
-            code="rate_limited",
-            message="Too many attempts. Please wait a moment and try again.",
-            headers={"Retry-After": str(safe_retry)},
-        )
+__all__ = [
+    "AccountConflictError",
+    "AccountValidationError",
+    "EmailDeliveryError",
+    "EmailTakenError",
+    "InvalidCredentialsError",
+    "InvalidOrExpiredResetTokenError",
+    "RateLimitedError",
+    "RefreshInProgressError",
+    "SessionInvalidError",
+    "UsernameTakenError",
+]
 
 
 class EmailDeliveryError(Exception):

@@ -12,7 +12,7 @@ from app.core.rate_limit import (
     USER_UNBLOCK_USER_RULE,
     RateLimiter,
 )
-from app.modules.accounts.domain.errors import RateLimitedError
+from app.core.errors import RateLimitedError
 from app.modules.blocking.domain.entities import (
     BlockActionResult,
     BlockedUserEntry,
