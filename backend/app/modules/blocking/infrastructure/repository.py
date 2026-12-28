@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, delete, literal_column, or_, select
+from sqlalchemy import Boolean, and_, delete, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,7 +59,7 @@ class BlockingRepository:
             )
             .returning(
                 UserBlockModel.created_at,
-                literal_column("xmax = 0").label("inserted"),
+                literal_column("xmax = 0", type_=Boolean()).label("inserted"),
             )
         )
         row = (await self._session.execute(upsert_stmt)).one()
