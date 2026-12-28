@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { type InfiniteData, QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BLOCKS_QUERY_KEY,
@@ -310,5 +310,50 @@ describe("realtime user_unblocked event and cache helpers", () => {
       "conv-bob",
     ]);
     expect(detailBob?.is_blocked_by_me).toBe(false);
+  });
+
+  it("updates multipage InfiniteData caches for user_blocked and user_unblocked", () => {
+    const queryClient = new QueryClient();
+    const bobConv = makeConversation({ id: "conv-bob", is_blocked_by_me: false });
+    const carolConv = makeConversation({
+      id: "conv-carol",
+      partner: { id: "user-carol", display_name: "Carol", username: "carol" },
+      is_blocked_by_me: false,
+    });
+
+    const infiniteKey = [...CONVERSATIONS_QUERY_KEY, "all", "infinite"];
+    queryClient.setQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+      infiniteKey,
+      {
+        pages: [
+          { items: [carolConv], has_more: true, next_cursor: "cursor-1" },
+          { items: [bobConv], has_more: false, next_cursor: null },
+        ],
+        pageParams: [undefined, "cursor-1"],
+      },
+    );
+
+    useDraftStore.getState().setDraft("conv-bob", "Draft on page 2");
+    applyUserBlockedToCache(queryClient, {
+      id: "user-bob",
+      display_name: "Bob",
+      username: "Bob_Two",
+      blocked_at: "2026-12-27T12:15:00Z",
+    });
+
+    const afterBlock =
+      queryClient.getQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+        infiniteKey,
+      );
+    expect(afterBlock?.pages[0]?.items[0]?.is_blocked_by_me).toBe(false);
+    expect(afterBlock?.pages[1]?.items[0]?.is_blocked_by_me).toBe(true);
+    expect(useDraftStore.getState().getDraft("conv-bob")).toBe("");
+
+    applyUserUnblockedToCache(queryClient, "user-bob");
+    const afterUnblock =
+      queryClient.getQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+        infiniteKey,
+      );
+    expect(afterUnblock?.pages[1]?.items[0]?.is_blocked_by_me).toBe(false);
   });
 });
