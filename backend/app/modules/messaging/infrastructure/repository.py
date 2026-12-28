@@ -42,6 +42,8 @@ from app.modules.messaging.domain.validators import (
 )
 from app.modules.messaging.infrastructure.models import MessageModel
 
+MAX_AFFECTED_REPLY_IDS = 500
+
 
 def apply_message_visibility_cutoff[*Ts](
     stmt: Select[*Ts],
@@ -596,6 +598,7 @@ class MessagingRepository:
         conversation_id: UUID,
         message_id: UUID,
         recipient_ids: tuple[UUID, ...],
+        max_replies: int = MAX_AFFECTED_REPLY_IDS,
     ) -> dict[UUID, tuple[UUID, ...]]:
         if not recipient_ids:
             return {}
@@ -622,6 +625,8 @@ class MessagingRepository:
                     MessageModel.conversation_id == conversation_id,
                     MessageModel.quoted_message_id == message_id,
                 )
+                .order_by(MessageModel.created_at.desc(), MessageModel.seq.desc())
+                .limit(max_replies)
             )
         ).all()
         member_by_id = {row.user_id: row for row in member_rows}
