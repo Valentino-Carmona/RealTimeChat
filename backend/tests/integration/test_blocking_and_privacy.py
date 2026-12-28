@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings
-from app.core.rate_limit import USER_BLOCK_USER_RULE, InMemoryRateLimiter
+from app.core.rate_limit import USER_BLOCK_USER_RULE, USER_UNBLOCK_USER_RULE, InMemoryRateLimiter
 from app.main import create_app
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
@@ -736,3 +736,285 @@ def test_ws_blocked_user_send_emits_only_to_sender(
         # Alice receives 0 events for Bob's isolated send (verified via ping/pong sentinel).
         ws_alice.send_json({"v": 1, "type": "ping"})
         assert ws_alice.receive_json()["type"] == "pong"
+
+
+@pytest.mark.asyncio
+async def test_unblock_user_removes_block_idempotent_and_auth_guards(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+    rate_limiter: InMemoryRateLimiter,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_unblk",
+        email="alice.unblk@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_unblk",
+        email="bob.unblk@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    alice_id = _user_id(alice)
+    bob_id = _user_id(bob)
+
+    # Unauthenticated rejected 401
+    unauth = await client.delete(f"/api/v1/blocks/{bob_id}")
+    assert unauth.status_code == 401
+
+    # Malformed UUID rejected 404 user_unavailable
+    bad = await client.delete("/api/v1/blocks/not-a-uuid", headers=alice_h)
+    assert bad.status_code == 404
+    assert bad.json()["error"]["code"] == "user_unavailable"
+
+    # Block then unblock removes row
+    assert (await client.put(f"/api/v1/blocks/{bob_id}", headers=alice_h)).status_code == 200
+    resp = await client.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"unblocked_user_id": bob_id}
+
+    count = (
+        await db_session.execute(
+            text(
+                "SELECT COUNT(*) FROM user_blocks "
+                "WHERE blocker_user_id = :blocker AND blocked_user_id = :blocked"
+            ),
+            {"blocker": UUID(alice_id), "blocked": UUID(bob_id)},
+        )
+    ).scalar_one()
+    assert count == 0
+
+    # Idempotent repeat unblock returns 200 OK
+    repeat = await client.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json() == {"unblocked_user_id": bob_id}
+
+    # Rate limit enforcement (USER_UNBLOCK_USER_RULE = 20/60s)
+    rate_limiter._buckets.clear()  # noqa: SLF001
+    for _ in range(USER_UNBLOCK_USER_RULE.limit):
+        r = await client.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)
+        assert r.status_code == 200
+    throttled = await client.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)
+    assert throttled.status_code == 429
+    assert throttled.json()["error"]["code"] == "rate_limited"
+    assert "retry-after" in {k.lower() for k in throttled.headers}
+
+
+@pytest.mark.asyncio
+async def test_unblock_restores_messaging_with_zero_retroactive_delivery(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    from app.modules.blocking.infrastructure.repository import BlockingRepository
+
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_retro",
+        email="alice.retro@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_retro",
+        email="bob.retro@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    alice_id = _user_id(alice)
+    bob_id = _user_id(bob)
+
+    dm = await _open_dm(client, alice_h, bob_id)
+    conv_id = dm["id"]
+    await _send_message(client, alice_h, conv_id, "Pre-block hello")
+    await _send_message(client, bob_h, conv_id, "Pre-block reply")
+
+    # Alice blocks Bob; Bob sends two isolated messages
+    assert (await client.put(f"/api/v1/blocks/{bob_id}", headers=alice_h)).status_code == 200
+    await _send_message(client, bob_h, conv_id, "Attempt 1 while blocked")
+    await _send_message(client, bob_h, conv_id, "Attempt 2 while blocked")
+
+    # Alice unblocks Bob
+    unblk = await client.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)
+    assert unblk.status_code == 200, unblk.text
+
+    # Port reports no active block between Alice and Bob
+    repo = BlockingRepository(db_session)
+    assert not await repo.is_blocked_between(user_a_id=UUID(alice_id), user_b_id=UUID(bob_id))
+
+    # Alice's conversation detail reflects is_blocked_by_me == False and pre-block preview
+    alice_conv = (await client.get(f"/api/v1/conversations/{conv_id}", headers=alice_h)).json()
+    assert alice_conv["is_blocked_by_me"] is False
+    assert alice_conv["last_message_preview"] == "Pre-block reply"
+
+    # Alice never receives blocked-period attempts; pre-block history preserved
+    alice_msgs = (
+        await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=alice_h)
+    ).json()["items"]
+    assert [m["body"] for m in alice_msgs] == ["Pre-block hello", "Pre-block reply"]
+
+    # Bob permanently retains pre-block history AND both blocked-period attempts
+    bob_msgs = (
+        await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=bob_h)
+    ).json()["items"]
+    assert [m["body"] for m in bob_msgs] == [
+        "Pre-block hello",
+        "Pre-block reply",
+        "Attempt 1 while blocked",
+        "Attempt 2 while blocked",
+    ]
+
+    # Bidirectional messaging works normally going forward
+    await _send_message(client, alice_h, conv_id, "Welcome back")
+    await _send_message(client, bob_h, conv_id, "Good to be back")
+
+    alice_after = (
+        await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=alice_h)
+    ).json()["items"]
+    assert [m["body"] for m in alice_after] == [
+        "Pre-block hello",
+        "Pre-block reply",
+        "Welcome back",
+        "Good to be back",
+    ]
+
+    bob_after = (
+        await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=bob_h)
+    ).json()["items"]
+    assert [m["body"] for m in bob_after] == [
+        "Pre-block hello",
+        "Pre-block reply",
+        "Attempt 1 while blocked",
+        "Attempt 2 while blocked",
+        "Welcome back",
+        "Good to be back",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_asymmetric_unblock_under_mutual_block_preserves_zero_leakage(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_asym",
+        email="alice.asym@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_asym",
+        email="bob.asym@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    alice_id = _user_id(alice)
+    bob_id = _user_id(bob)
+
+    dm = await _open_dm(client, alice_h, bob_id)
+    conv_id = dm["id"]
+    await _send_message(client, alice_h, conv_id, "Shared pre-block")
+
+    # Mutual block
+    assert (await client.put(f"/api/v1/blocks/{bob_id}", headers=alice_h)).status_code == 200
+    assert (await client.put(f"/api/v1/blocks/{alice_id}", headers=bob_h)).status_code == 200
+
+    # Alice unblocks Bob while Bob's block remains active
+    assert (await client.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)).status_code == 200
+
+    alice_conv = (await client.get(f"/api/v1/conversations/{conv_id}", headers=alice_h)).json()
+    assert alice_conv["is_blocked_by_me"] is False
+    assert "is_blocked_by_partner" not in alice_conv
+
+    # Alice sends a DM -> normal 201 Created, discreetly isolated strictly to Alice
+    alice_iso = await _send_message(client, alice_h, conv_id, "Alice after asym unblock")
+    row = (
+        await db_session.execute(
+            text("SELECT visible_only_to_user_id FROM messages WHERE id = :mid"),
+            {"mid": UUID(alice_iso["id"])},
+        )
+    ).one()
+    assert row.visible_only_to_user_id == UUID(alice_id)
+
+    # Bob still cannot send (still blocking Alice)
+    bob_send = await client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Blocked by self"},
+        headers=bob_h,
+    )
+    assert bob_send.status_code == 403
+    assert bob_send.json()["error"]["code"] == "conversation_blocked"
+
+    # Bob never sees Alice's isolated message (even after Bob later unblocks Alice)
+    assert (await client.delete(f"/api/v1/blocks/{alice_id}", headers=bob_h)).status_code == 200
+    bob_msgs = (
+        await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=bob_h)
+    ).json()["items"]
+    assert [m["body"] for m in bob_msgs] == ["Shared pre-block"]
+
+    alice_msgs = (
+        await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=alice_h)
+    ).json()["items"]
+    assert [m["body"] for m in alice_msgs] == ["Shared pre-block", "Alice after asym unblock"]
+
+
+def test_ws_unblock_emits_only_to_acting_user_and_silent_on_repeat(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _app, tc, _limiter = ws_env
+    alice = _sync_register(
+        tc, display_name="Alice", username="alice_ws_unblk", email="alice.ws.unblk@example.com"
+    )
+    bob = _sync_register(
+        tc, display_name="Bob", username="bob_ws_unblk", email="bob.ws.unblk@example.com"
+    )
+    alice_h = _auth_headers(alice)
+    bob_id = _user_id(bob)
+
+    alice_ticket = _issue_ticket(tc, alice["access_token"])
+    bob_ticket = _issue_ticket(tc, bob["access_token"])
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_ticket}", headers={"Origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_ticket}", headers={"Origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        assert tc.put(f"/api/v1/blocks/{bob_id}", headers=alice_h).status_code == 200
+        assert ws_alice.receive_json()["type"] == "user_blocked"
+
+        unblk = tc.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)
+        assert unblk.status_code == 200, unblk.text
+
+        alice_evt = ws_alice.receive_json()
+        assert alice_evt["v"] == 1
+        assert alice_evt["type"] == "user_unblocked"
+        assert alice_evt["payload"]["unblocked_user_id"] == bob_id
+
+        # Repeat unblock emits 0 WS events; verify Bob received 0 events using ping/pong sentinel.
+        repeat = tc.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)
+        assert repeat.status_code == 200
+
+        ws_alice.send_json({"v": 1, "type": "ping"})
+        assert ws_alice.receive_json()["type"] == "pong"
+
+        ws_bob.send_json({"v": 1, "type": "ping"})
+        assert ws_bob.receive_json()["type"] == "pong"
