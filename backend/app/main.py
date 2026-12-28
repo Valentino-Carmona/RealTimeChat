@@ -38,6 +38,7 @@ _NO_STORE_PREFIXES = (
     "/api/v1/users/search",
     "/api/v1/conversations",
     "/api/v1/search",
+    "/api/v1/blocks",
 )
 MAX_REQUEST_BODY_BYTES = 64 * 1024
 _BODY_EXEMPT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
