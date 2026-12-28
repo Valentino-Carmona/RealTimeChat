@@ -51,7 +51,7 @@ Existing table `messages` (created in `0003`, extended in `0008` with `visible_o
   ```
   *Purpose*: O(log n + k) lookup of all replies quoting a message when that original message is edited or deleted (`affected_reply_ids`).
 
-*Downgrade safety*: `downgrade()` drops `idx_messages_quoted_message_id`, drops the four new check constraints, drops `quoted_message_id`, `deleted_at`, `edited_at`, deletes any rows with `body = ''` (or restores placeholder before re-adding legacy checks in test round-trips), and restores `ck_messages_body_len` and `ck_messages_body_not_blank`.
+*Downgrade safety*: `downgrade()` drops `idx_messages_quoted_message_id`, drops the four new check constraints, updates any deleted rows via `UPDATE messages SET body = 'This message was deleted' WHERE body = ''` so rows remain non-blank without data loss, drops `quoted_message_id`, `deleted_at`, and `edited_at`, and restores `ck_messages_body_len` and `ck_messages_body_not_blank`.
 
 ---
 
@@ -173,8 +173,8 @@ In `ConversationsRepository` (`list_visible_dms`, `get_conversation_for_member`,
 
 ### 3.2. Atomic `edit_message` Transaction
 
-1. Lock target message row (`SELECT ... FROM messages WHERE id = :mid AND conversation_id = :cid FOR UPDATE`).
-2. Verify visibility, `sender_id == current_user_id`, `!is_read_only`, `!is_blocked_between`, `deleted_at IS NULL`, and `server_now_utc <= created_at + 15 minutes` (in that deterministic order per `R-03`).
+1. Verify authenticated participation via `get_participant_visibility` (`404 conversation_unavailable`) and check `not visibility.is_read_only` (`403 message_modification_forbidden`) before acquiring the message row lock (aligned with `research.md` R-03).
+2. Lock target message row (`SELECT ... FROM messages WHERE id = :mid AND conversation_id = :cid FOR UPDATE`) and verify viewer visibility (`404 message_not_found`), authorship (`sender_id == current_user_id` → `403`), `!is_blocked_between` (`403`), `deleted_at IS NULL` (`409`), and `server_now_utc <= created_at + 15 minutes` (`409`) in that deterministic order (`R-03`).
 3. Validate `normalized_body = validate_message_body(raw_body)`.
 4. If `normalized_body == message.body`: return `EditMessageOutcome(record=..., changed=False, affected_reply_ids=(), viewer_previews={})`.
 5. Otherwise `UPDATE messages SET body = :body, edited_at = :now WHERE id = :mid`.
@@ -184,8 +184,8 @@ In `ConversationsRepository` (`list_visible_dms`, `get_conversation_for_member`,
 
 ### 3.3. Atomic `delete_message` Transaction
 
-1. Lock target message row (`SELECT ... FROM messages WHERE id = :mid AND conversation_id = :cid FOR UPDATE`).
-2. Verify visibility, `sender_id == current_user_id`, `!is_read_only`, `!is_blocked_between`, `deleted_at IS NULL`, and `server_now_utc <= created_at + 15 minutes`.
+1. Verify authenticated participation via `get_participant_visibility` (`404 conversation_unavailable`) and check `not visibility.is_read_only` (`403 message_modification_forbidden`) before acquiring the message row lock (aligned with `research.md` R-03).
+2. Lock target message row (`SELECT ... FROM messages WHERE id = :mid AND conversation_id = :cid FOR UPDATE`) and verify viewer visibility (`404 message_not_found`), authorship (`sender_id == current_user_id` → `403`), `!is_blocked_between` (`403`), `deleted_at IS NULL` (`409`), and `server_now_utc <= created_at + 15 minutes` (`409`) in that deterministic order (`R-03`).
 3. `UPDATE messages SET body = '', edited_at = NULL, deleted_at = :now WHERE id = :mid`.
 4. Query `affected_reply_ids` (`SELECT id FROM messages WHERE quoted_message_id = :mid`).
 5. Determine per-viewer whether `message.id` is currently that viewer's latest visible message.

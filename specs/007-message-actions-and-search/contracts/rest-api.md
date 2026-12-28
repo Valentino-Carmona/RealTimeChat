@@ -80,7 +80,7 @@ Searches visible, non-deleted messages strictly inside `{conversation_id}` using
 - **Path parameters**: `conversation_id: str` (UUID).
 - **Query parameters**:
   - `q: str` (required, trimmed `0..200` code points; if `q.strip() == ""` returns `200 OK` with `total_matches: 0, matches: [], truncated: false`; if `len(q.strip()) > 200` returns `422 validation_error`).
-- **Rate limit**: `MESSAGE_SEARCH_USER_RULE` (`30` attempts / `60s` per `user_id`; skipped for empty/whitespace-only `q` or enforced consistently—enforced on every request to prevent abuse).
+- **Rate limit**: `MESSAGE_SEARCH_USER_RULE` (`30` attempts / `60s` per `user_id`, enforced on every request to prevent abuse).
 - **Response `200 OK`** (`MessageSearchResponse`):
   ```json
   {

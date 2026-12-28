@@ -160,7 +160,8 @@ RealTimeChat/
 │   │       └── messaging/
 │   │           ├── domain/
 │   │           │   ├── entities.py      # QuotedMessageRecord, extended MessageRecord, EditMessageOutcome, DeleteMessageOutcome, MessageSearchMatch, MessageSearchResult
-│   │           │   └── errors.py        # MessageNotFoundError (404), MessageModificationForbiddenError (403), MessageAlreadyDeletedError (409), MessageWindowExpiredError (409), InvalidQuotedMessageError (400)
+│   │           │   ├── errors.py        # MessageNotFoundError (404), MessageModificationForbiddenError (403), MessageAlreadyDeletedError (409), MessageWindowExpiredError (409), InvalidQuotedMessageError (400)
+│   │           │   └── validators.py    # 15-minute UTC window boundary helper & literal LIKE escaping helper
 │   │           ├── infrastructure/
 │   │           │   ├── models.py        # Add edited_at, deleted_at, quoted_message_id, updated check constraints, idx_messages_quoted_message_id
 │   │           │   └── repository.py    # Quoted-message join/projection, edit_message, delete_message, search_messages (reusing apply_message_visibility_cutoff)
