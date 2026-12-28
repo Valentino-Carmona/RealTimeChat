@@ -13,7 +13,11 @@ from app.modules.accounts.domain.entities import DirectoryUserEntry
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.conversations.application.service import ConversationsService
-from app.modules.conversations.domain.entities import ConversationPage, ConversationSummary
+from app.modules.conversations.domain.entities import (
+    ConversationPage,
+    ConversationSummary,
+    ParticipantVisibility,
+)
 from app.modules.conversations.domain.errors import ConversationUnavailableError
 from app.modules.conversations.infrastructure.repository import ConversationsRepository
 from app.modules.messaging.application.cursor import encode_message_cursor
@@ -125,6 +129,12 @@ async def test_messaging_service_uses_injected_dependencies_and_validates_body()
 
     conv_service = AsyncMock(spec=ConversationsService)
     conv_service.require_participant.return_value = conv_id
+    conv_service.get_participant_visibility.return_value = ParticipantVisibility(
+        conversation_id=conv_id,
+        cleared_at=None,
+        cleared_before_seq=None,
+        is_read_only=False,
+    )
 
     limiter = InMemoryRateLimiter()
     service = MessagingService(
@@ -206,6 +216,12 @@ async def test_post_commit_realtime_publish_failure_does_not_fail_http_operation
     )
     conv_service = AsyncMock(spec=ConversationsService)
     conv_service.require_participant.return_value = conv_id
+    conv_service.get_participant_visibility.return_value = ParticipantVisibility(
+        conversation_id=conv_id,
+        cleared_at=None,
+        cleared_before_seq=None,
+        is_read_only=False,
+    )
     conv_service.get_participant_summaries_for_message.return_value = [(bob_id, summary)]
 
     msg_service = MessagingService(

@@ -211,4 +211,28 @@ describe("ConversationSearchBar (US-34)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(restoreBtn.current);
   });
+
+  it("navigates matches with Enter and Shift+Enter inside the search input", () => {
+    const onNext = vi.fn();
+    const onPrevious = vi.fn();
+    render(
+      <ConversationSearchBar
+        query="deadline"
+        onQueryChange={vi.fn()}
+        totalMatches={3}
+        activeIndex={1}
+        hasCompletedSearch
+        onPrevious={onPrevious}
+        onNext={onNext}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByRole("searchbox", { name: "Search in conversation" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onNext).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(onPrevious).toHaveBeenCalledTimes(1);
+  });
 });
