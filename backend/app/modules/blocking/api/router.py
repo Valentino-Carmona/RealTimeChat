@@ -13,11 +13,29 @@ from app.modules.accounts.api.dependencies import (
     get_realtime_broker,
 )
 from app.modules.accounts.domain.entities import UserAccount
-from app.modules.blocking.api.schemas import BlockUserResponse, UnblockUserResponse
+from app.modules.blocking.api.schemas import (
+    BlockedUsersListResponse,
+    BlockUserResponse,
+    UnblockUserResponse,
+)
 from app.modules.blocking.application.service import BlockingService
 from app.modules.realtime.domain.ports import RealtimeBroker
 
 blocking_router = APIRouter(prefix="/api/v1/blocks", tags=["blocking"])
+
+
+@blocking_router.get(
+    "",
+    response_model=BlockedUsersListResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def list_blocked_users(
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> BlockedUsersListResponse:
+    service = BlockingService(session=session)
+    entries = await service.list_blocked_users(current_user_id=current_user.id)
+    return BlockedUsersListResponse.from_entries(entries)
 
 
 @blocking_router.put(

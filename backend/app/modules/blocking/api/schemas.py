@@ -28,6 +28,16 @@ class BlockedUserEntryResponse(BaseModel):
         )
 
 
+class BlockedUsersListResponse(BaseModel):
+    items: list[BlockedUserEntryResponse]
+
+    @classmethod
+    def from_entries(cls, entries: list[BlockedUserEntry]) -> BlockedUsersListResponse:
+        return cls(
+            items=[BlockedUserEntryResponse.from_entity(entry) for entry in entries],
+        )
+
+
 class BlockUserResponse(BaseModel):
     blocked_user: BlockedUserEntryResponse
 
