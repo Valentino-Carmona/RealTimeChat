@@ -48,6 +48,10 @@ class MessageModel(Base):
             name="ck_messages_deleted_after_created",
         ),
         CheckConstraint(
+            "deleted_at IS NULL OR edited_at IS NULL",
+            name="ck_messages_not_edited_and_deleted",
+        ),
+        CheckConstraint(
             "quoted_message_id IS NULL OR quoted_message_id <> id",
             name="ck_messages_no_self_quote",
         ),

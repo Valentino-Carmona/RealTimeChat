@@ -36,10 +36,33 @@ def upgrade() -> None:
         NOT VALID
         """
     )
+    op.execute(
+        """
+        ALTER TABLE messages
+        ADD CONSTRAINT ck_messages_not_edited_and_deleted
+        CHECK (deleted_at IS NULL OR edited_at IS NULL)
+        NOT VALID
+        """
+    )
+    op.execute(
+        """
+        ALTER TABLE conversation_members
+        ADD CONSTRAINT ck_conversation_members_cleared_after_join
+        CHECK (cleared_at IS NULL OR cleared_at >= joined_at)
+        NOT VALID
+        """
+    )
 
     with op.get_context().autocommit_block():
         op.execute(
             "ALTER TABLE messages VALIDATE CONSTRAINT fk_messages_quoted_same_conversation"
+        )
+        op.execute(
+            "ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_not_edited_and_deleted"
+        )
+        op.execute(
+            "ALTER TABLE conversation_members VALIDATE CONSTRAINT "
+            "ck_conversation_members_cleared_after_join"
         )
         op.execute(
             """
@@ -53,6 +76,13 @@ def upgrade() -> None:
 def downgrade() -> None:
     with op.get_context().autocommit_block():
         op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_messages_body_lower_trgm")
+    op.execute(
+        "ALTER TABLE conversation_members DROP CONSTRAINT IF EXISTS "
+        "ck_conversation_members_cleared_after_join"
+    )
+    op.execute(
+        "ALTER TABLE messages DROP CONSTRAINT IF EXISTS ck_messages_not_edited_and_deleted"
+    )
     op.execute(
         "ALTER TABLE messages DROP CONSTRAINT IF EXISTS fk_messages_quoted_same_conversation"
     )
