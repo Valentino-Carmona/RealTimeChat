@@ -16,6 +16,8 @@ from app.modules.blocking.domain.entities import (
 )
 from app.modules.blocking.infrastructure.models import UserBlockModel
 
+MAX_BLOCKED_USERS_LIMIT = 500
+
 
 class BlockingRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -124,8 +126,10 @@ class BlockingRepository:
         self,
         *,
         blocker_id: UUID,
+        limit: int = MAX_BLOCKED_USERS_LIMIT,
     ) -> list[BlockedUserEntry]:
         """Return currently blocked users with live display_name and immutable username."""
+        effective_limit = min(max(1, limit), MAX_BLOCKED_USERS_LIMIT)
         stmt = (
             select(
                 UserModel.id,
@@ -139,6 +143,7 @@ class BlockingRepository:
                 UserBlockModel.created_at.desc(),
                 UserBlockModel.blocked_user_id.asc(),
             )
+            .limit(effective_limit)
         )
         rows = (await self._session.execute(stmt)).all()
         return [
