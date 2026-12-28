@@ -21,7 +21,7 @@
 **Purpose**: Additive semantic CSS tokens and rate-limit rules shared across all `007` user stories (zero new dependencies, zero external services).
 
 - [X] T001 [P] Add WCAG 2.2 AA light and dark semantic CSS custom properties (`--search-highlight`, `--search-highlight-foreground`, `--jump-highlight`) in `frontend/src/index.css` (covers FR-026, INV-9)
-- [ ] T002 [P] Add user-keyed rate-limit rules `MESSAGE_EDIT_USER_RULE` (`20/60s`), `MESSAGE_DELETE_USER_RULE` (`20/60s`), and `MESSAGE_SEARCH_USER_RULE` (`30/60s`) in `backend/app/core/rate_limit.py` (covers FR-025, INV-9, A-005)
+- [X] T002 [P] Add user-keyed rate-limit rules `MESSAGE_EDIT_USER_RULE` (`20/60s`), `MESSAGE_DELETE_USER_RULE` (`20/60s`), and `MESSAGE_SEARCH_USER_RULE` (`30/60s`) in `backend/app/core/rate_limit.py` (covers FR-025, INV-9, A-005)
 
 ---
 
