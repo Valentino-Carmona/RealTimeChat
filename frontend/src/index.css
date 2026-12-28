@@ -66,6 +66,10 @@
   --jump-latest-badge: #ffffff;
   --jump-latest-badge-foreground: #0c473c;
 
+  --search-highlight: #fef08a;
+  --search-highlight-foreground: #111a17;
+  --jump-highlight: #0f6858;
+
   --border: #c5d1cd;
   --input: #63736e;
   --ring: #0f6858;
@@ -140,6 +144,10 @@
   --jump-latest-badge: #061814;
   --jump-latest-badge-foreground: #cceee5;
 
+  --search-highlight: #fde047;
+  --search-highlight-foreground: #111a17;
+  --jump-highlight: #3dc9ac;
+
   --border: #33433e;
   --input: #7c8f89;
   --ring: #3dc9ac;
@@ -195,6 +203,9 @@
   --color-jump-latest-foreground: var(--jump-latest-foreground);
   --color-jump-latest-badge: var(--jump-latest-badge);
   --color-jump-latest-badge-foreground: var(--jump-latest-badge-foreground);
+  --color-search-highlight: var(--search-highlight);
+  --color-search-highlight-foreground: var(--search-highlight-foreground);
+  --color-jump-highlight: var(--jump-highlight);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

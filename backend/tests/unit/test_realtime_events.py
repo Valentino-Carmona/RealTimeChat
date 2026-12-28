@@ -14,6 +14,7 @@ from app.modules.realtime.domain.events import (
     MessageItemPayload,
     PartnerPayload,
     PongPayload,
+    QuotedMessagePayload,
     ReadStateUpdatedPayload,
     SystemNoticePayload,
     build_event_envelope,
@@ -173,3 +174,68 @@ def test_extensible_seam_event_schemas_serialize_cleanly() -> None:
     assert grouped["payload"]["group_name"] == "Design Team"
     assert grouped["payload"]["affected_user_ids"] == [str(user_id)]
     assert grouped["payload"]["system_notice"]["seq"] == 55
+
+
+def test_quoted_message_and_snapshot_lifecycle_fields_serialize() -> None:
+    conv_id = uuid4()
+    sender_id = uuid4()
+    orig_id = uuid4()
+    msg_id = uuid4()
+    now = datetime(2026, 12, 28, 14, 0, 0, tzinfo=UTC)
+
+    snapshot = ConversationSnapshotPayload(
+        id=conv_id,
+        type="dm",
+        title="Alice Vance",
+        partner=PartnerPayload(id=sender_id, display_name="Alice Vance", username="alice_v"),
+        created_at=now,
+        last_message_at=now,
+        effective_activity_at=now,
+        last_message_preview="This message was deleted",
+        last_message_sender_id=sender_id,
+        unread_count=0,
+        first_unread_seq=None,
+        last_read_seq=42,
+        is_blocked_by_me=False,
+        last_message_is_deleted=True,
+        can_modify_messages=False,
+    )
+    snap_dict = snapshot.to_dict()
+    assert snap_dict["last_message_is_deleted"] is True
+    assert snap_dict["can_modify_messages"] is False
+
+    quoted = QuotedMessagePayload(
+        id=orig_id,
+        seq=40,
+        sender_id=sender_id,
+        sender_display_name="Alice Vance",
+        body_snippet="Meet at 4",
+        is_deleted=False,
+        is_visible_to_viewer=True,
+    )
+    msg_payload = MessageItemPayload(
+        id=msg_id,
+        seq=42,
+        conversation_id=conv_id,
+        sender_id=sender_id,
+        sender_display_name="Bob",
+        body="See you then!",
+        created_at=now,
+        edited_at=None,
+        is_deleted=False,
+        deleted_at=None,
+        quoted_message=quoted,
+    )
+    msg_dict = msg_payload.to_dict()
+    assert msg_dict["edited_at"] is None
+    assert msg_dict["is_deleted"] is False
+    assert msg_dict["deleted_at"] is None
+    assert msg_dict["quoted_message"] == {
+        "id": str(orig_id),
+        "seq": 40,
+        "sender_id": str(sender_id),
+        "sender_display_name": "Alice Vance",
+        "body_snippet": "Meet at 4",
+        "is_deleted": False,
+        "is_visible_to_viewer": True,
+    }

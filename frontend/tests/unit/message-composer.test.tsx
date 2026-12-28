@@ -45,7 +45,7 @@ describe("MessageComposer", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
 
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledWith("Hello 👋\nWorld");
+    expect(onSend).toHaveBeenCalledWith("Hello 👋\nWorld", null);
     expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("");
     expect(useDraftStore.getState().getDraft("dm-1")).toBe("");
 
@@ -53,7 +53,7 @@ describe("MessageComposer", () => {
     fireEvent.change(textarea, { target: { value: "Second message" } });
     fireEvent.click(sendButton);
     expect(onSend).toHaveBeenCalledTimes(2);
-    expect(onSend).toHaveBeenLastCalledWith("Second message");
+    expect(onSend).toHaveBeenLastCalledWith("Second message", null);
   });
 
   it("ignores Enter during IME composition", () => {

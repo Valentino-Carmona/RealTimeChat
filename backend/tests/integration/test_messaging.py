@@ -518,8 +518,10 @@ async def test_concurrent_message_inserts_serialize_seq_and_commit_order(
     commit_order: list[tuple[str, int]] = []
 
     async def tx1() -> None:
+        from app.modules.blocking.infrastructure.repository import BlockingRepository
+
         async with session_factory() as s1:
-            repo1 = MessagingRepository(s1)
+            repo1 = MessagingRepository(s1, blocking_queries=BlockingRepository(s1))
             rec1 = await repo1.create_message_and_touch_conversation(
                 conversation_id=conv_id,
                 sender_id=alice_id,
@@ -533,9 +535,11 @@ async def test_concurrent_message_inserts_serialize_seq_and_commit_order(
             commit_order.append(("tx1", rec1.record.seq))
 
     async def tx2() -> None:
+        from app.modules.blocking.infrastructure.repository import BlockingRepository
+
         await tx1_ready.wait()
         async with session_factory() as s2:
-            repo2 = MessagingRepository(s2)
+            repo2 = MessagingRepository(s2, blocking_queries=BlockingRepository(s2))
             rec2 = await repo2.create_message_and_touch_conversation(
                 conversation_id=conv_id,
                 sender_id=alice_id,

@@ -5,7 +5,10 @@ import type {
   BlockedUsersListResponse,
   UnblockUserResponse,
 } from "@/features/blocking/types";
-import { mapCachedConversations } from "@/features/conversations/api";
+import {
+  CONVERSATIONS_QUERY_KEY,
+  mapCachedConversations,
+} from "@/features/conversations/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import { apiRequest } from "@/lib/api-client";
 
@@ -24,6 +27,7 @@ function updateConversationBlockState(
       return {
         ...conversation,
         is_blocked_by_me: isBlockedByMe,
+        ...(isBlockedByMe ? { can_modify_messages: false } : {}),
       };
     }
     return conversation;
@@ -64,6 +68,7 @@ export function applyUserUnblockedToCache(
   }
 
   updateConversationBlockState(queryClient, unblockedUserId, false);
+  void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
 }
 
 export function useBlockedUsersQuery() {

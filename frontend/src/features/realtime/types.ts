@@ -28,6 +28,18 @@ export interface RealtimeConversationSummary {
   first_unread_seq: number | null;
   last_read_seq: number | null;
   is_blocked_by_me?: boolean;
+  last_message_is_deleted?: boolean;
+  can_modify_messages?: boolean;
+}
+
+export interface RealtimeQuotedMessage {
+  id: string;
+  seq: number;
+  sender_id: string;
+  sender_display_name: string;
+  body_snippet: string | null;
+  is_deleted: boolean;
+  is_visible_to_viewer: boolean;
 }
 
 export interface RealtimeMessagePayload {
@@ -38,6 +50,10 @@ export interface RealtimeMessagePayload {
   sender_display_name: string;
   body: string;
   created_at: string;
+  edited_at?: string | null;
+  is_deleted?: boolean;
+  deleted_at?: string | null;
+  quoted_message?: RealtimeQuotedMessage | null;
 }
 
 export interface ConnectedPayload {

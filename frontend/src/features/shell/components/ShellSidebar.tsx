@@ -228,6 +228,7 @@ export function ShellSidebar({
                 const isOwnLatestDm =
                   conversation.type !== "group" &&
                   Boolean(rawPreview) &&
+                  !conversation.lastMessageIsDeleted &&
                   conversation.lastMessageSenderId === user.id;
                 const previewText = isOwnLatestDm ? `You: ${rawPreview}` : rawPreview;
 

@@ -5,7 +5,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.modules.messaging.domain.entities import MessagePage, MessageRecord
+from app.modules.messaging.domain.entities import (
+    DELETED_MESSAGE_PLACEHOLDER,
+    DeleteMessageOutcome,
+    MessagePage,
+    MessageRecord,
+    MessageSearchMatch,
+    MessageSearchResult,
+    QuotedMessageRecord,
+)
 
 MAX_MESSAGE_BODY_RAW_LENGTH = 8000
 
@@ -14,6 +22,35 @@ class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     body: str = Field(max_length=MAX_MESSAGE_BODY_RAW_LENGTH)
+    quoted_message_id: UUID | None = None
+
+
+class EditMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    body: str = Field(max_length=MAX_MESSAGE_BODY_RAW_LENGTH)
+
+
+class QuotedMessageResponse(BaseModel):
+    id: UUID
+    seq: int
+    sender_id: UUID
+    sender_display_name: str
+    body_snippet: str | None
+    is_deleted: bool
+    is_visible_to_viewer: bool
+
+    @classmethod
+    def from_entity(cls, entity: QuotedMessageRecord) -> QuotedMessageResponse:
+        return cls(
+            id=entity.id,
+            seq=entity.seq,
+            sender_id=entity.sender_id,
+            sender_display_name=entity.sender_display_name,
+            body_snippet=entity.body_snippet,
+            is_deleted=entity.is_deleted,
+            is_visible_to_viewer=entity.is_visible_to_viewer,
+        )
 
 
 class MessageItemResponse(BaseModel):
@@ -24,6 +61,10 @@ class MessageItemResponse(BaseModel):
     sender_display_name: str
     body: str
     created_at: datetime
+    edited_at: datetime | None = None
+    is_deleted: bool = False
+    deleted_at: datetime | None = None
+    quoted_message: QuotedMessageResponse | None = None
 
     @classmethod
     def from_entity(cls, entity: MessageRecord) -> MessageItemResponse:
@@ -35,6 +76,34 @@ class MessageItemResponse(BaseModel):
             sender_display_name=entity.sender_display_name,
             body=entity.body,
             created_at=entity.created_at,
+            edited_at=entity.edited_at,
+            is_deleted=entity.is_deleted,
+            deleted_at=entity.deleted_at,
+            quoted_message=(
+                None
+                if entity.quoted_message is None
+                else QuotedMessageResponse.from_entity(entity.quoted_message)
+            ),
+        )
+
+
+class DeleteMessageResponse(BaseModel):
+    id: UUID
+    seq: int
+    conversation_id: UUID
+    body: str
+    is_deleted: bool
+    deleted_at: datetime
+
+    @classmethod
+    def from_outcome(cls, outcome: DeleteMessageOutcome) -> DeleteMessageResponse:
+        return cls(
+            id=outcome.message_id,
+            seq=outcome.seq,
+            conversation_id=outcome.conversation_id,
+            body=DELETED_MESSAGE_PLACEHOLDER,
+            is_deleted=True,
+            deleted_at=outcome.deleted_at,
         )
 
 
@@ -49,4 +118,34 @@ class MessagePageResponse(BaseModel):
             items=[MessageItemResponse.from_entity(item) for item in page.items],
             has_more=page.has_more,
             next_cursor=page.next_cursor,
+        )
+
+
+class MessageSearchMatchResponse(BaseModel):
+    id: UUID
+    seq: int
+    created_at: datetime
+
+    @classmethod
+    def from_entity(cls, entity: MessageSearchMatch) -> MessageSearchMatchResponse:
+        return cls(
+            id=entity.id,
+            seq=entity.seq,
+            created_at=entity.created_at,
+        )
+
+
+class MessageSearchResponse(BaseModel):
+    query: str
+    total_matches: int
+    matches: list[MessageSearchMatchResponse]
+    truncated: bool
+
+    @classmethod
+    def from_result(cls, result: MessageSearchResult) -> MessageSearchResponse:
+        return cls(
+            query=result.query,
+            total_matches=result.total_matches,
+            matches=[MessageSearchMatchResponse.from_entity(m) for m in result.matches],
+            truncated=result.truncated,
         )

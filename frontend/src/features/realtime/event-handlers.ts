@@ -12,7 +12,8 @@ import type {
   ConversationListResponse,
   ConversationSummaryResponse,
 } from "@/features/conversations/types";
-import { getMessagesQueryKey } from "@/features/messaging/api";
+import { MESSAGE_SEARCH_QUERY_KEY, getMessagesQueryKey } from "@/features/messaging/api";
+import { useDraftStore } from "@/features/messaging/draft-store";
 import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
 import type {
   GroupSystemNotice,
@@ -227,6 +228,8 @@ function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversatio
     last_read_seq: conv.last_read_seq,
     is_hidden: false,
     is_blocked_by_me: conv.is_blocked_by_me ?? false,
+    last_message_is_deleted: conv.last_message_is_deleted ?? false,
+    can_modify_messages: conv.can_modify_messages ?? true,
   };
 }
 
@@ -320,6 +323,10 @@ function applyMessageCreatedToMessagesCache(
     sender_display_name: msg.sender_display_name,
     body: msg.body,
     created_at: msg.created_at,
+    edited_at: msg.edited_at ?? null,
+    is_deleted: msg.is_deleted ?? false,
+    deleted_at: msg.deleted_at ?? null,
+    quoted_message: msg.quoted_message ?? null,
   };
 
   const firstPage = current.pages[0]!;
@@ -396,6 +403,176 @@ function applyReadStateUpdated(
   }
 }
 
+function formatMessageSnippet(body: string): string {
+  const collapsed = body.replace(/\r\n|\r|\n/g, " ");
+  return collapsed.length > 200 ? `${collapsed.slice(0, 200)}…` : collapsed;
+}
+
+function updateConversationPreviewInCaches(
+  queryClient: QueryClient,
+  conversationId: string,
+  updatedPreview: string,
+  isDeleted: boolean,
+): void {
+  const convQueries = queryClient.getQueriesData<CachedConversationList>({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+  });
+  for (const [queryKey, data] of convQueries) {
+    if (!data) {
+      continue;
+    }
+    if (queryKey[1] === "detail") {
+      if (queryKey[2] === conversationId) {
+        queryClient.setQueryData(queryKey, {
+          ...(data as unknown as ExtendedConversationItem),
+          last_message_preview: updatedPreview,
+          last_message_is_deleted: isDeleted,
+        });
+      }
+      continue;
+    }
+    const updateItem = (item: ExtendedConversationItem): ExtendedConversationItem =>
+      item.id === conversationId
+        ? {
+            ...item,
+            last_message_preview: updatedPreview,
+            last_message_is_deleted: isDeleted,
+          }
+        : item;
+    if (isInfiniteData(data)) {
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          items: (page.items as ExtendedConversationItem[]).map(updateItem),
+        })),
+      });
+    } else if ("items" in data && Array.isArray(data.items)) {
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        items: (data.items as ExtendedConversationItem[]).map(updateItem),
+      });
+    }
+  }
+}
+
+function applyMessageEditedToCaches(
+  queryClient: QueryClient,
+  event: MessageEditedEvent,
+): void {
+  const { conversation_id, message, affected_reply_ids, updated_preview } = event.payload;
+  const affectedReplies = new Set(affected_reply_ids);
+  const snippet = formatMessageSnippet(message.body);
+
+  const messagesKey = getMessagesQueryKey(conversation_id);
+  const currentMessages = queryClient.getQueryData<
+    InfiniteData<MessagePageResponse, string | undefined>
+  >(messagesKey);
+  if (currentMessages) {
+    queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(messagesKey, {
+      ...currentMessages,
+      pages: currentMessages.pages.map((page) => ({
+        ...page,
+        items: page.items.map((item) => {
+          if (item.id === message.id) {
+            return {
+              ...item,
+              body: message.body,
+              edited_at: message.edited_at,
+            };
+          }
+          if (
+            item.quoted_message &&
+            (item.quoted_message.id === message.id || affectedReplies.has(item.id)) &&
+            !item.quoted_message.is_deleted &&
+            item.quoted_message.is_visible_to_viewer
+          ) {
+            return {
+              ...item,
+              quoted_message: {
+                ...item.quoted_message,
+                body_snippet: snippet,
+              },
+            };
+          }
+          return item;
+        }),
+      })),
+    });
+  }
+
+  useDraftStore.getState().updateReplyTargetSnippet(conversation_id, message.id, snippet);
+
+  if (updated_preview !== null) {
+    updateConversationPreviewInCaches(queryClient, conversation_id, updated_preview, false);
+  }
+
+  void queryClient.invalidateQueries({
+    queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversation_id],
+  });
+}
+
+function applyMessageDeletedToCaches(
+  queryClient: QueryClient,
+  event: MessageDeletedEvent,
+): void {
+  const { conversation_id, message_id, deleted_placeholder, affected_reply_ids, updated_preview } =
+    event.payload;
+  const affectedReplies = new Set(affected_reply_ids);
+  const placeholder = deleted_placeholder || "This message was deleted";
+
+  const messagesKey = getMessagesQueryKey(conversation_id);
+  const currentMessages = queryClient.getQueryData<
+    InfiniteData<MessagePageResponse, string | undefined>
+  >(messagesKey);
+  if (currentMessages) {
+    queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(messagesKey, {
+      ...currentMessages,
+      pages: currentMessages.pages.map((page) => ({
+        ...page,
+        items: page.items.map((item) => {
+          if (item.id === message_id) {
+            return {
+              ...item,
+              body: placeholder,
+              is_deleted: true,
+              deleted_at: event.occurred_at,
+              edited_at: null,
+            };
+          }
+          if (
+            item.quoted_message &&
+            (item.quoted_message.id === message_id || affectedReplies.has(item.id))
+          ) {
+            return {
+              ...item,
+              quoted_message: {
+                ...item.quoted_message,
+                is_deleted: true,
+                body_snippet: null,
+              },
+            };
+          }
+          return item;
+        }),
+      })),
+    });
+  }
+
+  const draftStore = useDraftStore.getState();
+  if (draftStore.replyTargets[conversation_id]?.messageId === message_id) {
+    draftStore.clearReplyTarget(conversation_id);
+  }
+
+  if (updated_preview !== null) {
+    updateConversationPreviewInCaches(queryClient, conversation_id, updated_preview, true);
+  }
+
+  void queryClient.invalidateQueries({
+    queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversation_id],
+  });
+}
+
 export function applyRealtimeServerEvent(
   queryClient: QueryClient,
   event: RealtimeServerEvent,
@@ -404,6 +581,15 @@ export function applyRealtimeServerEvent(
     case "message_created":
       upsertConversationSnapshotInCache(queryClient, event.payload.conversation);
       applyMessageCreatedToMessagesCache(queryClient, event);
+      void queryClient.invalidateQueries({
+        queryKey: [...MESSAGE_SEARCH_QUERY_KEY, event.payload.message.conversation_id],
+      });
+      return;
+    case "message_edited":
+      applyMessageEditedToCaches(queryClient, event);
+      return;
+    case "message_deleted":
+      applyMessageDeletedToCaches(queryClient, event);
       return;
     case "read_state_updated":
       applyReadStateUpdated(queryClient, event);
@@ -425,8 +611,6 @@ export function applyRealtimeServerEvent(
       return;
     case "connected":
     case "pong":
-    case "message_edited":
-    case "message_deleted":
     case "group_updated":
       return;
   }
