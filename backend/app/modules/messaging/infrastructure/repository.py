@@ -22,19 +22,18 @@ def apply_message_visibility_cutoff[*Ts](
     stmt: Select[*Ts],
     visibility: ParticipantVisibility | None,
     *,
-    viewer_id: UUID | None = None,
+    viewer_id: UUID,
 ) -> Select[*Ts]:
     """Apply the authoritative per-user visibility and DM clear cutoff to any message query.
 
     Shared seam for feed pagination and Sprint 5 (US-34) in-conversation search.
     """
-    if viewer_id is not None:
-        stmt = stmt.where(
-            or_(
-                MessageModel.visible_only_to_user_id.is_(None),
-                MessageModel.visible_only_to_user_id == viewer_id,
-            )
+    stmt = stmt.where(
+        or_(
+            MessageModel.visible_only_to_user_id.is_(None),
+            MessageModel.visible_only_to_user_id == viewer_id,
         )
+    )
     if visibility is None or visibility.cleared_at is None:
         return stmt
     cleared_before_seq = (
@@ -195,7 +194,7 @@ class MessagingRepository:
         limit: int,
         before: tuple[datetime, int] | None,
         visibility: ParticipantVisibility | None = None,
-        viewer_id: UUID | None = None,
+        viewer_id: UUID,
     ) -> tuple[list[MessageRecord], bool]:
         stmt = (
             select(
