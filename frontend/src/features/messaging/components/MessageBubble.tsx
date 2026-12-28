@@ -1,4 +1,6 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { InlineMessageEditor } from "@/features/messaging/components/InlineMessageEditor";
+import { MessageActionMenu } from "@/features/messaging/components/MessageActionMenu";
 import { formatBubbleTime, formatFullDateTime } from "@/features/messaging/date-format";
 import { linkifyPlainText } from "@/features/messaging/linkify";
 import type { UserMessageFeedItem } from "@/features/messaging/types";
@@ -8,9 +10,27 @@ export interface MessageBubbleProps {
   item: UserMessageFeedItem;
   isOwn: boolean;
   showSenderName: boolean;
+  canModifyMessages?: boolean;
+  isEditing?: boolean;
+  onStartEdit?: (messageId: string) => void;
+  onSaveEdit?: (messageId: string, body: string) => Promise<void>;
+  onCancelEdit?: () => void;
+  onMediaRejected?: () => void;
+  onActionMenuOpenChange?: (open: boolean) => void;
 }
 
-export function MessageBubble({ item, isOwn, showSenderName }: MessageBubbleProps) {
+export function MessageBubble({
+  item,
+  isOwn,
+  showSenderName,
+  canModifyMessages = true,
+  isEditing = false,
+  onStartEdit,
+  onSaveEdit,
+  onCancelEdit,
+  onMediaRejected,
+  onActionMenuOpenChange,
+}: MessageBubbleProps) {
   const [isHoveredOrFocused, setIsHoveredOrFocused] = useState(false);
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -20,6 +40,20 @@ export function MessageBubble({ item, isOwn, showSenderName }: MessageBubbleProp
   const shortTime = formatBubbleTime(item.createdAt);
   const fullDateTime = formatFullDateTime(item.createdAt);
   const showTooltip = isHoveredOrFocused && !isPopoverOpen;
+  const isDeleted = Boolean(item.isDeleted);
+  const showEditedLabel = Boolean(item.editedAt) && !isDeleted;
+
+  const actionMenu =
+    !isEditing && !isDeleted && onStartEdit ? (
+      <MessageActionMenu
+        isOwn={isOwn}
+        isDeleted={isDeleted}
+        canModifyMessages={canModifyMessages}
+        createdAt={item.createdAt}
+        onEdit={() => onStartEdit(item.id)}
+        onOpenChange={onActionMenuOpenChange}
+      />
+    ) : null;
 
   useEffect(() => {
     if (!isPopoverOpen) {
@@ -62,12 +96,15 @@ export function MessageBubble({ item, isOwn, showSenderName }: MessageBubbleProp
     <div
       data-testid={`message-bubble-${item.id}`}
       data-alignment={isOwn ? "right" : "left"}
-      className={cn("flex min-w-0", isOwn ? "justify-end" : "justify-start")}
+      className={cn("flex min-w-0 items-start gap-1", isOwn ? "justify-end" : "justify-start")}
     >
+      {isOwn && actionMenu}
+
       <div
         ref={containerRef}
         className={cn(
-          "relative flex min-w-0 max-w-[min(85%,36rem)] flex-col gap-0.5 rounded-2xl px-3 py-2 text-sm leading-relaxed",
+          "relative flex min-w-0 flex-col gap-0.5 rounded-2xl px-3 py-2 text-sm leading-relaxed",
+          isEditing ? "w-full max-w-[min(85%,36rem)]" : "max-w-[min(85%,36rem)]",
           isOwn
             ? "rounded-br-sm bg-bubble-own text-bubble-own-foreground"
             : "rounded-bl-sm border border-border/70 bg-bubble-other text-bubble-other-foreground",
@@ -79,11 +116,31 @@ export function MessageBubble({ item, isOwn, showSenderName }: MessageBubbleProp
           </span>
         )}
 
-        <p className="m-0 min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-          {linkifyPlainText(item.body)}
-        </p>
+        {isEditing && onSaveEdit && onCancelEdit ? (
+          <InlineMessageEditor
+            initialBody={item.body}
+            onSave={(body) => onSaveEdit(item.id, body)}
+            onCancel={onCancelEdit}
+            onMediaRejected={onMediaRejected}
+          />
+        ) : (
+          <p className="m-0 min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+            {linkifyPlainText(item.body)}
+          </p>
+        )}
 
-        <div className="relative mt-0.5 flex items-center justify-end">
+        <div className="relative mt-0.5 flex items-center justify-end gap-1.5">
+          {showEditedLabel && (
+            <span
+              className={cn(
+                "text-[11px] font-normal leading-none",
+                isOwn ? "text-bubble-own-meta" : "text-bubble-other-meta",
+              )}
+            >
+              Edited
+            </span>
+          )}
+
           <button
             type="button"
             aria-label={`Message details, sent ${fullDateTime}`}
@@ -132,6 +189,8 @@ export function MessageBubble({ item, isOwn, showSenderName }: MessageBubbleProp
           )}
         </div>
       </div>
+
+      {!isOwn && actionMenu}
     </div>
   );
 }

@@ -291,8 +291,11 @@ describe("AppShell blocking integration (US1)", () => {
 });
 
 describe("AppShell unblocking integration (US2)", () => {
+  let serverBlocked = true;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    serverBlocked = true;
     seedAuthenticatedUser();
     useDraftStore.getState().clearAllDrafts();
     Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1280 });
@@ -301,9 +304,10 @@ describe("AppShell unblocking integration (US2)", () => {
         return Promise.resolve({ items: [], has_more: false, next_cursor: null });
       }
       if (path.startsWith("/api/v1/conversations")) {
-        return Promise.resolve(makeInitialList(true));
+        return Promise.resolve(makeInitialList(serverBlocked));
       }
       if (path.startsWith("/api/v1/blocks/user-bob") && options?.method === "DELETE") {
+        serverBlocked = false;
         return Promise.resolve({ unblocked_user_id: "user-bob" });
       }
       return Promise.resolve({});
@@ -364,6 +368,7 @@ describe("AppShell unblocking integration (US2)", () => {
     const { queryClient } = renderShell(true);
     expect(screen.getByRole("region", { name: "Blocked contact notice" })).toBeTruthy();
 
+    serverBlocked = false;
     const event = parseRealtimeServerEvent(
       JSON.stringify({
         v: 1,
