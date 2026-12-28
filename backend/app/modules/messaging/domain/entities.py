@@ -56,6 +56,7 @@ class EditMessageOutcome:
     affected_reply_ids: tuple[UUID, ...]
     isolated_to_sender: bool
     latest_for_viewer_ids: frozenset[UUID]
+    affected_reply_ids_by_viewer: dict[UUID, tuple[UUID, ...]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +68,7 @@ class DeleteMessageOutcome:
     affected_reply_ids: tuple[UUID, ...]
     isolated_to_sender: bool
     latest_for_viewer_ids: frozenset[UUID]
+    affected_reply_ids_by_viewer: dict[UUID, tuple[UUID, ...]] | None = None
 
 
 @dataclass(frozen=True, slots=True)

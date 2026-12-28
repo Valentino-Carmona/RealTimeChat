@@ -309,6 +309,11 @@ class MessagingService:
                     updated_preview = (
                         formatted_preview if viewer_id in outcome.latest_for_viewer_ids else None
                     )
+                    viewer_affected_reply_ids = (
+                        outcome.affected_reply_ids_by_viewer.get(viewer_id, ())
+                        if outcome.affected_reply_ids_by_viewer is not None
+                        else outcome.affected_reply_ids
+                    )
                     event = build_event_envelope(
                         "message_edited",
                         MessageEditedPayload(
@@ -317,7 +322,7 @@ class MessagingService:
                             seq=record.seq,
                             body=record.body,
                             edited_at=record.edited_at,
-                            affected_reply_ids=outcome.affected_reply_ids,
+                            affected_reply_ids=viewer_affected_reply_ids,
                             updated_preview=updated_preview,
                         ),
                     )
@@ -387,13 +392,18 @@ class MessagingService:
                         if viewer_id in outcome.latest_for_viewer_ids
                         else None
                     )
+                    viewer_affected_reply_ids = (
+                        outcome.affected_reply_ids_by_viewer.get(viewer_id, ())
+                        if outcome.affected_reply_ids_by_viewer is not None
+                        else outcome.affected_reply_ids
+                    )
                     event = build_event_envelope(
                         "message_deleted",
                         MessageDeletedPayload(
                             conversation_id=outcome.conversation_id,
                             message_id=outcome.message_id,
                             seq=outcome.seq,
-                            affected_reply_ids=outcome.affected_reply_ids,
+                            affected_reply_ids=viewer_affected_reply_ids,
                             updated_preview=updated_preview,
                             deleted_placeholder=DELETED_MESSAGE_PLACEHOLDER,
                         ),
