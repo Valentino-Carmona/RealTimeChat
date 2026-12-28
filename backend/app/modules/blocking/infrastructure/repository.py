@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,59 +46,31 @@ class BlockingRepository:
         if target_row is None:
             return None
 
-        for _attempt in range(3):
-            insert_stmt = (
-                pg_insert(UserBlockModel)
-                .values(
-                    blocker_user_id=blocker_id,
-                    blocked_user_id=blocked_id,
-                    created_at=now_utc,
-                )
-                .on_conflict_do_nothing(
-                    index_elements=["blocker_user_id", "blocked_user_id"],
-                )
-                .returning(UserBlockModel.created_at)
+        upsert_stmt = (
+            pg_insert(UserBlockModel)
+            .values(
+                blocker_user_id=blocker_id,
+                blocked_user_id=blocked_id,
+                created_at=now_utc,
             )
-            inserted_at = (await self._session.execute(insert_stmt)).scalar_one_or_none()
-            if inserted_at is not None:
-                return BlockActionResult(
-                    blocked_user=BlockedUserEntry(
-                        id=target_row.id,
-                        display_name=target_row.display_name,
-                        username=target_row.username,
-                        blocked_at=inserted_at,
-                    ),
-                    changed=True,
-                )
-
-            existing_at = (
-                await self._session.execute(
-                    select(UserBlockModel.created_at).where(
-                        UserBlockModel.blocker_user_id == blocker_id,
-                        UserBlockModel.blocked_user_id == blocked_id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if existing_at is not None:
-                return BlockActionResult(
-                    blocked_user=BlockedUserEntry(
-                        id=target_row.id,
-                        display_name=target_row.display_name,
-                        username=target_row.username,
-                        blocked_at=existing_at,
-                    ),
-                    changed=False,
-                )
-
-        # Fallback if concurrent DELETE wins 3 consecutive races: report the current row or insert.
+            .on_conflict_do_update(
+                index_elements=["blocker_user_id", "blocked_user_id"],
+                set_={"created_at": UserBlockModel.created_at},
+            )
+            .returning(
+                UserBlockModel.created_at,
+                text("(xmax = 0) AS inserted"),
+            )
+        )
+        row = (await self._session.execute(upsert_stmt)).one()
         return BlockActionResult(
             blocked_user=BlockedUserEntry(
                 id=target_row.id,
                 display_name=target_row.display_name,
                 username=target_row.username,
-                blocked_at=now_utc,
+                blocked_at=row.created_at,
             ),
-            changed=False,
+            changed=bool(row.inserted),
         )
 
     async def unblock_user(
