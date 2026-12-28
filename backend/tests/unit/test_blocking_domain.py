@@ -78,14 +78,14 @@ def test_blocking_domain_entities_and_pair_state() -> None:
     ],
 )
 def test_blocking_domain_errors(
-    error: Exception,
+    error: SelfBlockNotAllowedError | UserUnavailableError | ConversationBlockedError,
     status_code: int,
     code: str,
     message: str,
 ) -> None:
-    assert getattr(error, "status_code") == status_code
-    assert getattr(error, "code") == code
-    assert getattr(error, "message") == message
+    assert error.status_code == status_code
+    assert error.code == code
+    assert error.message == message
 
 
 def test_user_blocked_and_unblocked_ws_event_serialization() -> None:
