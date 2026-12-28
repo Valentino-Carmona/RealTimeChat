@@ -1,5 +1,47 @@
 export type ConversationKind = "dm" | "group";
 
+export interface QuotedMessageResponse {
+  readonly id: string;
+  readonly seq: number;
+  readonly sender_id: string;
+  readonly sender_display_name: string;
+  readonly body_snippet: string | null;
+  readonly is_deleted: boolean;
+  readonly is_visible_to_viewer: boolean;
+}
+
+export interface QuotedMessageFeedItem {
+  readonly id: string;
+  readonly seq: number;
+  readonly senderId: string;
+  readonly senderDisplayName: string;
+  readonly bodySnippet: string | null;
+  readonly isDeleted: boolean;
+  readonly isVisibleToViewer: boolean;
+}
+
+export interface DeleteMessageResponse {
+  readonly id: string;
+  readonly seq: number;
+  readonly conversation_id: string;
+  readonly body: string;
+  readonly is_deleted: boolean;
+  readonly deleted_at: string;
+}
+
+export interface MessageSearchMatchResponse {
+  readonly id: string;
+  readonly seq: number;
+  readonly created_at: string;
+}
+
+export interface MessageSearchResponse {
+  readonly query: string;
+  readonly total_matches: number;
+  readonly matches: readonly MessageSearchMatchResponse[];
+  readonly truncated: boolean;
+}
+
 export interface MessageItemResponse {
   readonly id: string;
   readonly seq: number;
@@ -8,6 +50,10 @@ export interface MessageItemResponse {
   readonly sender_display_name: string;
   readonly body: string;
   readonly created_at: string;
+  readonly edited_at?: string | null;
+  readonly is_deleted?: boolean;
+  readonly deleted_at?: string | null;
+  readonly quoted_message?: QuotedMessageResponse | null;
 }
 
 export interface MessagePageResponse {
@@ -24,6 +70,10 @@ export interface UserMessageFeedItem {
   readonly senderDisplayName: string;
   readonly body: string;
   readonly createdAt: string;
+  readonly editedAt?: string | null;
+  readonly isDeleted?: boolean;
+  readonly deletedAt?: string | null;
+  readonly quotedMessage?: QuotedMessageFeedItem | null;
 }
 
 export interface SystemNoticeFeedItem {
@@ -36,6 +86,23 @@ export interface SystemNoticeFeedItem {
 
 export type FeedItem = UserMessageFeedItem | SystemNoticeFeedItem;
 
+export function toQuotedMessageFeedItem(
+  dto: QuotedMessageResponse | null | undefined,
+): QuotedMessageFeedItem | null {
+  if (!dto) {
+    return null;
+  }
+  return {
+    id: dto.id,
+    seq: dto.seq,
+    senderId: dto.sender_id,
+    senderDisplayName: dto.sender_display_name,
+    bodySnippet: dto.body_snippet,
+    isDeleted: dto.is_deleted,
+    isVisibleToViewer: dto.is_visible_to_viewer,
+  };
+}
+
 export function toUserMessageFeedItem(dto: MessageItemResponse): UserMessageFeedItem {
   return {
     kind: "user_message",
@@ -45,5 +112,9 @@ export function toUserMessageFeedItem(dto: MessageItemResponse): UserMessageFeed
     senderDisplayName: dto.sender_display_name,
     body: dto.body,
     createdAt: dto.created_at,
+    editedAt: dto.edited_at ?? null,
+    isDeleted: dto.is_deleted ?? false,
+    deletedAt: dto.deleted_at ?? null,
+    quotedMessage: toQuotedMessageFeedItem(dto.quoted_message),
   };
 }

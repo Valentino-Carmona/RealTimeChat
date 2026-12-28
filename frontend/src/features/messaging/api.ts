@@ -2,6 +2,7 @@ import {
   type InfiniteData,
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import {
@@ -12,14 +13,49 @@ import type {
   ConversationListResponse,
   ConversationSummaryResponse,
 } from "@/features/conversations/types";
-import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
+import { useDraftStore } from "@/features/messaging/draft-store";
+import type {
+  DeleteMessageResponse,
+  MessageItemResponse,
+  MessagePageResponse,
+  MessageSearchResponse,
+} from "@/features/messaging/types";
 import { apiRequest } from "@/lib/api-client";
 
 export const MESSAGES_QUERY_KEY = ["messages"] as const;
+export const MESSAGE_SEARCH_QUERY_KEY = ["message-search"] as const;
 export const DEFAULT_MESSAGES_PAGE_SIZE = 50;
 
 export function getMessagesQueryKey(conversationId: string) {
   return [...MESSAGES_QUERY_KEY, conversationId] as const;
+}
+
+export function getMessageSearchQueryKey(conversationId: string, query: string) {
+  return [...MESSAGE_SEARCH_QUERY_KEY, conversationId, query] as const;
+}
+
+export function useMessageSearchQuery(
+  conversationId: string | null,
+  trimmedQuery: string,
+  options?: { enabled?: boolean },
+) {
+  const isEnabled =
+    (options?.enabled ?? true) && conversationId !== null && trimmedQuery.length > 0;
+
+  return useQuery<MessageSearchResponse, Error>({
+    queryKey: conversationId
+      ? getMessageSearchQueryKey(conversationId, trimmedQuery)
+      : [...MESSAGE_SEARCH_QUERY_KEY, "none", trimmedQuery],
+    enabled: isEnabled,
+    retry: false,
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ q: trimmedQuery });
+      return apiRequest<MessageSearchResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId!)}/messages/search?${params.toString()}`,
+        { signal },
+      );
+    },
+  });
 }
 
 export function useMessagesInfiniteQuery(
@@ -80,18 +116,30 @@ export function flattenMessagePages(
   });
 }
 
+export interface SendMessageVariables {
+  readonly body: string;
+  readonly quotedMessageId?: string | null;
+}
+
 export function useSendMessage(conversationId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (body: string) =>
-      apiRequest<MessageItemResponse>(
+    mutationFn: (input: string | SendMessageVariables) => {
+      const body = typeof input === "string" ? input : input.body;
+      const quotedMessageId = typeof input === "string" ? null : (input.quotedMessageId ?? null);
+      const payload: { body: string; quoted_message_id?: string } = { body };
+      if (quotedMessageId) {
+        payload.quoted_message_id = quotedMessageId;
+      }
+      return apiRequest<MessageItemResponse>(
         `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
         {
           method: "POST",
-          body: { body },
+          body: payload,
         },
-      ),
+      );
+    },
     onSuccess: (createdMessage) => {
       const key = getMessagesQueryKey(conversationId);
       queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(
@@ -151,6 +199,7 @@ export function useSendMessage(conversationId: string) {
               effective_activity_at: createdMessage.created_at,
               last_message_preview: formattedPreview,
               last_message_sender_id: createdMessage.sender_id,
+              last_message_is_deleted: false,
             });
           }
           continue;
@@ -163,6 +212,7 @@ export function useSendMessage(conversationId: string) {
                 effective_activity_at: createdMessage.created_at,
                 last_message_preview: formattedPreview,
                 last_message_sender_id: createdMessage.sender_id,
+                last_message_is_deleted: false,
               }
             : item;
 
@@ -203,6 +253,133 @@ export function useSendMessage(conversationId: string) {
 
       if (!foundAny) {
         void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+      }
+    },
+  });
+}
+
+export interface EditMessageVariables {
+  readonly messageId: string;
+  readonly body: string;
+}
+
+export function useEditMessage(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ messageId, body }: EditMessageVariables) =>
+      apiRequest<MessageItemResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+        {
+          method: "PATCH",
+          body: { body },
+        },
+      ),
+    onSuccess: (updatedMessage) => {
+      const collapsedSnippet = updatedMessage.body.replace(/\r\n|\r|\n/g, " ");
+      const formattedSnippet =
+        collapsedSnippet.length > 200
+          ? `${collapsedSnippet.slice(0, 200)}…`
+          : collapsedSnippet;
+
+      const key = getMessagesQueryKey(conversationId);
+      queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(
+        key,
+        (current) => {
+          if (!current) {
+            return current;
+          }
+          return {
+            ...current,
+            pages: current.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) => {
+                if (item.id === updatedMessage.id) {
+                  return {
+                    ...item,
+                    body: updatedMessage.body,
+                    edited_at: updatedMessage.edited_at ?? item.edited_at ?? null,
+                    is_deleted: updatedMessage.is_deleted ?? item.is_deleted ?? false,
+                    deleted_at: updatedMessage.deleted_at ?? item.deleted_at ?? null,
+                  };
+                }
+                if (
+                  item.quoted_message &&
+                  item.quoted_message.id === updatedMessage.id &&
+                  !item.quoted_message.is_deleted &&
+                  item.quoted_message.is_visible_to_viewer
+                ) {
+                  return {
+                    ...item,
+                    quoted_message: {
+                      ...item.quoted_message,
+                      body_snippet: formattedSnippet,
+                    },
+                  };
+                }
+                return item;
+              }),
+            })),
+          };
+        },
+      );
+    },
+  });
+}
+
+export function useDeleteMessage(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (messageId: string) =>
+      apiRequest<DeleteMessageResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+        {
+          method: "DELETE",
+        },
+      ),
+    onSuccess: (deleted) => {
+      const key = getMessagesQueryKey(conversationId);
+      queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(
+        key,
+        (current) => {
+          if (!current) {
+            return current;
+          }
+          return {
+            ...current,
+            pages: current.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) => {
+                if (item.id === deleted.id) {
+                  return {
+                    ...item,
+                    body: deleted.body,
+                    is_deleted: true,
+                    deleted_at: deleted.deleted_at,
+                    edited_at: null,
+                  };
+                }
+                if (item.quoted_message && item.quoted_message.id === deleted.id) {
+                  return {
+                    ...item,
+                    quoted_message: {
+                      ...item.quoted_message,
+                      is_deleted: true,
+                      body_snippet: null,
+                    },
+                  };
+                }
+                return item;
+              }),
+            })),
+          };
+        },
+      );
+
+      const draftStore = useDraftStore.getState();
+      if (draftStore.replyTargets[conversationId]?.messageId === deleted.id) {
+        draftStore.clearReplyTarget(conversationId);
       }
     },
   });

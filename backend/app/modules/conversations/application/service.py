@@ -148,6 +148,8 @@ class ConversationsService:
                             first_unread_seq=summary.first_unread_seq,
                             last_read_seq=summary.last_read_seq,
                             is_blocked_by_me=summary.is_blocked_by_me,
+                            last_message_is_deleted=summary.last_message_is_deleted,
+                            can_modify_messages=summary.can_modify_messages,
                         )
                     ),
                 )

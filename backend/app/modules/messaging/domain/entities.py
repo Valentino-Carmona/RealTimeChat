@@ -4,6 +4,19 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+DELETED_MESSAGE_PLACEHOLDER = "This message was deleted"
+
+
+@dataclass(frozen=True, slots=True)
+class QuotedMessageRecord:
+    id: UUID
+    seq: int
+    sender_id: UUID
+    sender_display_name: str
+    body_snippet: str | None
+    is_deleted: bool
+    is_visible_to_viewer: bool
+
 
 @dataclass(frozen=True, slots=True)
 class MessageRecord:
@@ -14,6 +27,13 @@ class MessageRecord:
     sender_display_name: str
     body: str
     created_at: datetime
+    edited_at: datetime | None = None
+    deleted_at: datetime | None = None
+    quoted_message: QuotedMessageRecord | None = None
+
+    @property
+    def is_deleted(self) -> bool:
+        return self.deleted_at is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,3 +47,40 @@ class MessagePage:
 class SendMessageOutcome:
     record: MessageRecord
     isolated_to_sender: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class EditMessageOutcome:
+    record: MessageRecord
+    changed: bool
+    affected_reply_ids: tuple[UUID, ...]
+    isolated_to_sender: bool
+    latest_for_viewer_ids: frozenset[UUID]
+    affected_reply_ids_by_viewer: dict[UUID, tuple[UUID, ...]] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteMessageOutcome:
+    message_id: UUID
+    seq: int
+    conversation_id: UUID
+    deleted_at: datetime
+    affected_reply_ids: tuple[UUID, ...]
+    isolated_to_sender: bool
+    latest_for_viewer_ids: frozenset[UUID]
+    affected_reply_ids_by_viewer: dict[UUID, tuple[UUID, ...]] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MessageSearchMatch:
+    id: UUID
+    seq: int
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class MessageSearchResult:
+    query: str
+    total_matches: int
+    matches: list[MessageSearchMatch]
+    truncated: bool

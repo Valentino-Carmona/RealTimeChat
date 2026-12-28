@@ -32,11 +32,11 @@ def _run_alembic(db_url: str, *args: str) -> None:
 async def test_migration_0008_schema_indexes_constraints_and_round_trip(
     migrated_database_url: str,
 ) -> None:
-    _run_alembic(migrated_database_url, "upgrade", "head")
+    _run_alembic(migrated_database_url, "downgrade", "0008_blocking_and_privacy")
     engine: AsyncEngine = build_async_engine(migrated_database_url)
     try:
         async with engine.begin() as conn:
-            # Verify current head is 0008_blocking_and_privacy
+            # Verify revision under test is 0008_blocking_and_privacy
             rev_res = await conn.execute(text("SELECT version_num FROM alembic_version"))
             assert rev_res.scalar_one() == "0008_blocking_and_privacy"
 
@@ -288,10 +288,11 @@ async def test_migration_0008_schema_indexes_constraints_and_round_trip(
             )
             assert cm_col_down.fetchall() == []
 
-        # Upgrade back to head (0008_blocking_and_privacy)
-        _run_alembic(migrated_database_url, "upgrade", "head")
+        # Upgrade back to 0008_blocking_and_privacy and verify before returning to head
+        _run_alembic(migrated_database_url, "upgrade", "0008_blocking_and_privacy")
         async with engine.connect() as conn:
             rev_up = await conn.execute(text("SELECT version_num FROM alembic_version"))
             assert rev_up.scalar_one() == "0008_blocking_and_privacy"
+        _run_alembic(migrated_database_url, "upgrade", "head")
     finally:
         await engine.dispose()

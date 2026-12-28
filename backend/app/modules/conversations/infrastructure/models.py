@@ -116,6 +116,10 @@ class ConversationMemberModel(Base):
             name="ck_conversation_members_cleared_pair",
         ),
         CheckConstraint(
+            "cleared_at IS NULL OR cleared_at >= joined_at",
+            name="ck_conversation_members_cleared_after_join",
+        ),
+        CheckConstraint(
             "last_isolated_message_at IS NULL OR last_isolated_message_at >= joined_at",
             name="ck_conversation_members_isolated_after_join",
         ),

@@ -14,6 +14,8 @@ export interface ConversationPanelProps {
   onOpenProfile?: () => void;
   profilePopover?: ReactNode;
   backButton?: ReactNode;
+  searchToggleButton?: ReactNode;
+  searchBar?: ReactNode;
   actionsMenu?: ReactNode;
   errorNotice?: ReactNode;
   feed?: ReactNode;
@@ -51,6 +53,8 @@ export function ConversationPanel({
   onOpenProfile,
   profilePopover,
   backButton,
+  searchToggleButton,
+  searchBar,
   actionsMenu,
   errorNotice,
   feed,
@@ -152,9 +156,12 @@ export function ConversationPanel({
             </span>
           )}
         </div>
+        {searchToggleButton}
         {actionsMenu}
         {profilePopover}
       </header>
+
+      {searchBar}
 
       {errorNotice}
 

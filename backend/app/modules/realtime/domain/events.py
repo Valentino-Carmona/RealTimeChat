@@ -118,6 +118,8 @@ class ConversationSnapshotPayload:
     first_unread_seq: int | None
     last_read_seq: int | None
     is_blocked_by_me: bool = False
+    last_message_is_deleted: bool = False
+    can_modify_messages: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -138,6 +140,30 @@ class ConversationSnapshotPayload:
             "first_unread_seq": self.first_unread_seq,
             "last_read_seq": self.last_read_seq,
             "is_blocked_by_me": self.is_blocked_by_me,
+            "last_message_is_deleted": self.last_message_is_deleted,
+            "can_modify_messages": self.can_modify_messages,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class QuotedMessagePayload:
+    id: UUID
+    seq: int
+    sender_id: UUID
+    sender_display_name: str
+    body_snippet: str | None
+    is_deleted: bool
+    is_visible_to_viewer: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "seq": self.seq,
+            "sender_id": str(self.sender_id),
+            "sender_display_name": self.sender_display_name,
+            "body_snippet": self.body_snippet,
+            "is_deleted": self.is_deleted,
+            "is_visible_to_viewer": self.is_visible_to_viewer,
         }
 
 
@@ -150,6 +176,10 @@ class MessageItemPayload:
     sender_display_name: str
     body: str
     created_at: datetime
+    edited_at: datetime | None = None
+    is_deleted: bool = False
+    deleted_at: datetime | None = None
+    quoted_message: QuotedMessagePayload | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -160,6 +190,14 @@ class MessageItemPayload:
             "sender_display_name": self.sender_display_name,
             "body": self.body,
             "created_at": format_utc_timestamp(self.created_at),
+            "edited_at": None if self.edited_at is None else format_utc_timestamp(self.edited_at),
+            "is_deleted": self.is_deleted,
+            "deleted_at": (
+                None if self.deleted_at is None else format_utc_timestamp(self.deleted_at)
+            ),
+            "quoted_message": (
+                None if self.quoted_message is None else self.quoted_message.to_dict()
+            ),
         }
 
 

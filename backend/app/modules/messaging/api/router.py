@@ -13,8 +13,11 @@ from app.modules.accounts.api.dependencies import (
 )
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.messaging.api.schemas import (
+    DeleteMessageResponse,
+    EditMessageRequest,
     MessageItemResponse,
     MessagePageResponse,
+    MessageSearchResponse,
     SendMessageRequest,
 )
 from app.modules.messaging.application.service import MessagingService
@@ -69,5 +72,87 @@ async def send_message(
         current_user_display_name=current_user.display_name,
         raw_conversation_id=conversation_id,
         raw_body=payload.body,
+        quoted_message_id=payload.quoted_message_id,
     )
     return MessageItemResponse.from_entity(record)
+
+
+@messaging_router.get(
+    "/{conversation_id}/messages/search",
+    response_model=MessageSearchResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def search_messages(
+    conversation_id: str,
+    request: Request,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    q: Annotated[str, Query()] = "",
+) -> MessageSearchResponse:
+    rate_limiter: RateLimiter = request.app.state.rate_limiter
+    service = MessagingService(
+        session=session,
+        rate_limiter=rate_limiter,
+    )
+    result = await service.search_messages(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+        raw_query=q,
+    )
+    return MessageSearchResponse.from_result(result)
+
+
+@messaging_router.patch(
+    "/{conversation_id}/messages/{message_id}",
+    response_model=MessageItemResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def edit_message(
+    conversation_id: str,
+    message_id: str,
+    payload: EditMessageRequest,
+    request: Request,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> MessageItemResponse:
+    rate_limiter: RateLimiter = request.app.state.rate_limiter
+    service = MessagingService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    record = await service.edit_message(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+        raw_message_id=message_id,
+        raw_body=payload.body,
+    )
+    return MessageItemResponse.from_entity(record)
+
+
+@messaging_router.delete(
+    "/{conversation_id}/messages/{message_id}",
+    response_model=DeleteMessageResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def delete_message(
+    conversation_id: str,
+    message_id: str,
+    request: Request,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> DeleteMessageResponse:
+    rate_limiter: RateLimiter = request.app.state.rate_limiter
+    service = MessagingService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    outcome = await service.delete_message(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+        raw_message_id=message_id,
+    )
+    return DeleteMessageResponse.from_outcome(outcome)

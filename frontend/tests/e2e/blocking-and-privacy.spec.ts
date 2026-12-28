@@ -520,7 +520,7 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
       .getByRole("button", { name: "Unblock" })
       .click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
-    await expect(page.getByLabel("Message")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
 
     // (b) Unblock from DM header menu
     expect((await blockViaApi(request, alice.access_token, bob.user.id)).status()).toBe(200);
@@ -528,7 +528,7 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
     await openHeaderMenu(page);
     await page.getByRole("menuitem", { name: "Unblock" }).click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
-    await expect(page.getByLabel("Message")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
 
     // (c) Unblock from PartnerProfilePopover
     expect((await blockViaApi(request, alice.access_token, bob.user.id)).status()).toBe(200);
@@ -541,7 +541,7 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
     await popover.getByRole("button", { name: "Unblock" }).click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(popover).toBeHidden();
-    await expect(page.getByLabel("Message")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
   });
 
   test("V-04: Account Settings Blocked users list, empty state, and live US-04 display-name update", async ({
@@ -759,7 +759,7 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
         .getByRole("button", { name: `Unblock ${bob.user.display_name}` })
         .click();
       await expect(tab2.getByText("No blocked users")).toBeVisible();
-      await expect(tab1.getByLabel("Message")).toBeVisible();
+      await expect(tab1.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
 
       await bobPage.waitForTimeout(300);
       expect(
@@ -864,12 +864,12 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
 
     // Simulate network failure on block
     await page.route(`**/api/v1/blocks/${bob.user.id}`, (route) => route.abort("failed"));
-    await page.getByLabel("Message").fill("Keep this draft");
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Keep this draft");
     await openHeaderMenu(page);
     await page.getByRole("menuitem", { name: "Block" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Block" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
-    await expect(page.getByLabel("Message")).toHaveValue("Keep this draft");
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Keep this draft");
     await page.unroute(`**/api/v1/blocks/${bob.user.id}`);
 
     // Simulate 429 rate-limit message honesty

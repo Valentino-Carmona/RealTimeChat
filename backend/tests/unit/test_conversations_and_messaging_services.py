@@ -13,7 +13,11 @@ from app.modules.accounts.domain.entities import DirectoryUserEntry
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.conversations.application.service import ConversationsService
-from app.modules.conversations.domain.entities import ConversationPage, ConversationSummary
+from app.modules.conversations.domain.entities import (
+    ConversationPage,
+    ConversationSummary,
+    ParticipantVisibility,
+)
 from app.modules.conversations.domain.errors import ConversationUnavailableError
 from app.modules.conversations.infrastructure.repository import ConversationsRepository
 from app.modules.messaging.application.cursor import encode_message_cursor
@@ -125,6 +129,12 @@ async def test_messaging_service_uses_injected_dependencies_and_validates_body()
 
     conv_service = AsyncMock(spec=ConversationsService)
     conv_service.require_participant.return_value = conv_id
+    conv_service.get_participant_visibility.return_value = ParticipantVisibility(
+        conversation_id=conv_id,
+        cleared_at=None,
+        cleared_before_seq=None,
+        is_read_only=False,
+    )
 
     limiter = InMemoryRateLimiter()
     service = MessagingService(
@@ -206,6 +216,12 @@ async def test_post_commit_realtime_publish_failure_does_not_fail_http_operation
     )
     conv_service = AsyncMock(spec=ConversationsService)
     conv_service.require_participant.return_value = conv_id
+    conv_service.get_participant_visibility.return_value = ParticipantVisibility(
+        conversation_id=conv_id,
+        cleared_at=None,
+        cleared_before_seq=None,
+        is_read_only=False,
+    )
     conv_service.get_participant_summaries_for_message.return_value = [(bob_id, summary)]
 
     msg_service = MessagingService(
@@ -255,3 +271,245 @@ async def test_post_commit_realtime_publish_failure_does_not_fail_http_operation
     assert returned_read == read_result
     conv_session.commit.assert_awaited_once()
     assert any("read_state_updated" in r.getMessage() for r in caplog.records)
+
+
+async def test_messaging_service_edit_delete_search_validation_and_broker_degradation(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from app.core.errors import RateLimitedError as CoreRateLimitedError
+    from app.core.rate_limit import (
+        MESSAGE_DELETE_USER_RULE,
+        MESSAGE_EDIT_USER_RULE,
+        MESSAGE_SEARCH_USER_RULE,
+    )
+    from app.modules.messaging.domain.entities import (
+        DeleteMessageOutcome,
+        EditMessageOutcome,
+        MessageSearchMatch,
+        MessageSearchResult,
+    )
+    from app.modules.messaging.domain.errors import (
+        MessageModificationForbiddenError,
+        MessageNotFoundError,
+    )
+    from app.modules.realtime.domain.ports import RealtimeBroker
+
+    alice_id = uuid4()
+    bob_id = uuid4()
+    conv_id = uuid4()
+    msg_id = uuid4()
+    reply_visible_to_alice = uuid4()
+    reply_visible_to_both = uuid4()
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+
+    edited_record = MessageRecord(
+        id=msg_id,
+        seq=10,
+        conversation_id=conv_id,
+        sender_id=alice_id,
+        sender_display_name="Alice",
+        body="Updated",
+        created_at=now,
+        edited_at=now,
+    )
+
+    session = AsyncMock(spec=AsyncSession)
+    repo = AsyncMock(spec=MessagingRepository)
+    repo.edit_message.return_value = (
+        EditMessageOutcome(
+            record=edited_record,
+            changed=True,
+            affected_reply_ids=(reply_visible_to_alice, reply_visible_to_both),
+            isolated_to_sender=False,
+            latest_for_viewer_ids=frozenset({alice_id, bob_id}),
+            affected_reply_ids_by_viewer={
+                alice_id: (reply_visible_to_alice, reply_visible_to_both),
+                bob_id: (reply_visible_to_both,),
+            },
+        ),
+        (alice_id, bob_id),
+    )
+    repo.delete_message.return_value = (
+        DeleteMessageOutcome(
+            message_id=msg_id,
+            seq=10,
+            conversation_id=conv_id,
+            deleted_at=now,
+            affected_reply_ids=(reply_visible_to_alice, reply_visible_to_both),
+            isolated_to_sender=False,
+            latest_for_viewer_ids=frozenset({alice_id, bob_id}),
+            affected_reply_ids_by_viewer={
+                alice_id: (reply_visible_to_alice, reply_visible_to_both),
+                bob_id: (reply_visible_to_both,),
+            },
+        ),
+        (alice_id, bob_id),
+    )
+    repo.search_messages.return_value = MessageSearchResult(
+        query="hello",
+        total_matches=1,
+        matches=[MessageSearchMatch(id=msg_id, seq=10, created_at=now)],
+        truncated=False,
+    )
+
+    conv_service = AsyncMock(spec=ConversationsService)
+    conv_service.get_participant_visibility.return_value = ParticipantVisibility(
+        conversation_id=conv_id,
+        cleared_at=None,
+        cleared_before_seq=None,
+        is_read_only=False,
+    )
+
+    broker = AsyncMock(spec=RealtimeBroker)
+    service = MessagingService(
+        session=cast(AsyncSession, session),
+        rate_limiter=InMemoryRateLimiter(),
+        repo=cast(MessagingRepository, repo),
+        conversations_service=cast(ConversationsService, conv_service),
+        realtime_broker=cast(RealtimeBroker, broker),
+    )
+
+    # Invalid UUID
+    with pytest.raises(MessageNotFoundError):
+        await service.edit_message(
+            current_user_id=alice_id,
+            raw_conversation_id=str(conv_id),
+            raw_message_id="not-a-uuid",
+            raw_body="Updated",
+        )
+    with pytest.raises(MessageNotFoundError):
+        await service.delete_message(
+            current_user_id=alice_id,
+            raw_conversation_id=str(conv_id),
+            raw_message_id="not-a-uuid",
+        )
+
+    # NUL byte rejected in search
+    with pytest.raises(MessageValidationError):
+        await service.search_messages(
+            current_user_id=alice_id,
+            raw_conversation_id=str(conv_id),
+            raw_query="hello\x00world",
+        )
+
+    # Successful search
+    search_res = await service.search_messages(
+        current_user_id=alice_id,
+        raw_conversation_id=str(conv_id),
+        raw_query="  hello  ",
+    )
+    assert search_res.total_matches == 1
+
+    # Per-viewer affected_reply_ids filtering on edit and delete
+    edited = await service.edit_message(
+        current_user_id=alice_id,
+        raw_conversation_id=str(conv_id),
+        raw_message_id=str(msg_id),
+        raw_body="Updated",
+    )
+    assert edited == edited_record
+    edit_calls = {call.args[0]: call.args[1] for call in broker.publish_to_user.await_args_list}
+    assert edit_calls[alice_id]["payload"]["affected_reply_ids"] == [
+        str(reply_visible_to_alice),
+        str(reply_visible_to_both),
+    ]
+    assert edit_calls[bob_id]["payload"]["affected_reply_ids"] == [str(reply_visible_to_both)]
+
+    broker.publish_to_user.reset_mock()
+    deleted = await service.delete_message(
+        current_user_id=alice_id,
+        raw_conversation_id=str(conv_id),
+        raw_message_id=str(msg_id),
+    )
+    assert deleted.message_id == msg_id
+    delete_calls = {call.args[0]: call.args[1] for call in broker.publish_to_user.await_args_list}
+    assert delete_calls[alice_id]["payload"]["affected_reply_ids"] == [
+        str(reply_visible_to_alice),
+        str(reply_visible_to_both),
+    ]
+    assert delete_calls[bob_id]["payload"]["affected_reply_ids"] == [str(reply_visible_to_both)]
+
+    # Post-commit broker failure degradation
+    failing_broker = AsyncMock(spec=RealtimeBroker)
+    failing_broker.publish_to_user.side_effect = RuntimeError("broker down")
+    degraded_service = MessagingService(
+        session=cast(AsyncSession, session),
+        rate_limiter=InMemoryRateLimiter(),
+        repo=cast(MessagingRepository, repo),
+        conversations_service=cast(ConversationsService, conv_service),
+        realtime_broker=cast(RealtimeBroker, failing_broker),
+    )
+    caplog.set_level(logging.WARNING)
+    caplog.clear()
+    await degraded_service.edit_message(
+        current_user_id=alice_id,
+        raw_conversation_id=str(conv_id),
+        raw_message_id=str(msg_id),
+        raw_body="Updated",
+    )
+    assert any("message_edited" in r.getMessage() for r in caplog.records)
+    caplog.clear()
+    await degraded_service.delete_message(
+        current_user_id=alice_id,
+        raw_conversation_id=str(conv_id),
+        raw_message_id=str(msg_id),
+    )
+    assert any("message_deleted" in r.getMessage() for r in caplog.records)
+
+    # Read-only conversation blocks edit and delete
+    conv_service.get_participant_visibility.return_value = ParticipantVisibility(
+        conversation_id=conv_id,
+        cleared_at=None,
+        cleared_before_seq=None,
+        is_read_only=True,
+    )
+    with pytest.raises(MessageModificationForbiddenError):
+        await service.edit_message(
+            current_user_id=alice_id,
+            raw_conversation_id=str(conv_id),
+            raw_message_id=str(msg_id),
+            raw_body="Updated",
+        )
+    with pytest.raises(MessageModificationForbiddenError):
+        await service.delete_message(
+            current_user_id=alice_id,
+            raw_conversation_id=str(conv_id),
+            raw_message_id=str(msg_id),
+        )
+
+    # Rate limits
+    limited = InMemoryRateLimiter()
+    for _ in range(MESSAGE_EDIT_USER_RULE.max_attempts):
+        limited.record_hit(f"msg_edit:user:{alice_id}", MESSAGE_EDIT_USER_RULE)
+    for _ in range(MESSAGE_DELETE_USER_RULE.max_attempts):
+        limited.record_hit(f"msg_delete:user:{alice_id}", MESSAGE_DELETE_USER_RULE)
+    for _ in range(MESSAGE_SEARCH_USER_RULE.max_attempts):
+        limited.record_hit(f"msg_search:user:{alice_id}", MESSAGE_SEARCH_USER_RULE)
+
+    limited_service = MessagingService(
+        session=cast(AsyncSession, session),
+        rate_limiter=limited,
+        repo=cast(MessagingRepository, repo),
+        conversations_service=cast(ConversationsService, conv_service),
+    )
+    with pytest.raises(CoreRateLimitedError):
+        await limited_service.edit_message(
+            current_user_id=alice_id,
+            raw_conversation_id=str(conv_id),
+            raw_message_id=str(msg_id),
+            raw_body="Updated",
+        )
+    with pytest.raises(CoreRateLimitedError):
+        await limited_service.delete_message(
+            current_user_id=alice_id,
+            raw_conversation_id=str(conv_id),
+            raw_message_id=str(msg_id),
+        )
+    with pytest.raises(CoreRateLimitedError):
+        await limited_service.search_messages(
+            current_user_id=alice_id,
+            raw_conversation_id=str(conv_id),
+            raw_query="hello",
+        )

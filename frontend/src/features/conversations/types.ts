@@ -30,6 +30,8 @@ export interface ConversationSummaryResponse {
   last_read_seq?: number | null;
   is_hidden?: boolean;
   is_blocked_by_me?: boolean;
+  last_message_is_deleted?: boolean;
+  can_modify_messages?: boolean;
 }
 
 export interface ConversationListResponse {

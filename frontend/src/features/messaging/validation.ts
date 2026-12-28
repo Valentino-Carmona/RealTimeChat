@@ -1,7 +1,16 @@
 export const MAX_MESSAGE_LENGTH = 2000;
+export const MESSAGE_EDIT_DELETE_WINDOW_MS = 15 * 60 * 1000;
 export const COUNTER_SHOW_THRESHOLD = 1800;
 export const COUNTER_WARN_THRESHOLD = 1950;
 export const MAX_LENGTH_WARNING_MESSAGE = "Maximum 2,000 characters reached.";
+
+export function isWithinEditDeleteWindow(createdAtIso: string, nowMs: number = Date.now()): boolean {
+  const createdMs = Date.parse(createdAtIso);
+  if (!Number.isFinite(createdMs) || !Number.isFinite(nowMs)) {
+    return false;
+  }
+  return nowMs <= createdMs + MESSAGE_EDIT_DELETE_WINDOW_MS;
+}
 
 export type CounterLevel = "hidden" | "subtle" | "warning" | "limit";
 

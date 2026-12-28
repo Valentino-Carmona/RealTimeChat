@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Text,
@@ -25,13 +26,34 @@ class MessageModel(Base):
     __tablename__ = "messages"
     __table_args__ = (
         UniqueConstraint("seq", name="uq_messages_seq"),
-        CheckConstraint(
-            "char_length(body) BETWEEN 1 AND 2000",
-            name="ck_messages_body_len",
+        UniqueConstraint("conversation_id", "id", name="uq_messages_conversation_id_id"),
+        ForeignKeyConstraint(
+            ["conversation_id", "quoted_message_id"],
+            ["messages.conversation_id", "messages.id"],
+            ondelete="SET NULL (quoted_message_id)",
+            name="fk_messages_quoted_same_conversation",
         ),
         CheckConstraint(
-            "btrim(body) <> ''",
-            name="ck_messages_body_not_blank",
+            "(deleted_at IS NOT NULL AND body = '') "
+            "OR (deleted_at IS NULL AND char_length(body) BETWEEN 1 AND 2000 "
+            "AND btrim(body) <> '')",
+            name="ck_messages_body_active_or_deleted",
+        ),
+        CheckConstraint(
+            "edited_at IS NULL OR edited_at >= created_at",
+            name="ck_messages_edited_after_created",
+        ),
+        CheckConstraint(
+            "deleted_at IS NULL OR deleted_at >= created_at",
+            name="ck_messages_deleted_after_created",
+        ),
+        CheckConstraint(
+            "deleted_at IS NULL OR edited_at IS NULL",
+            name="ck_messages_not_edited_and_deleted",
+        ),
+        CheckConstraint(
+            "quoted_message_id IS NULL OR quoted_message_id <> id",
+            name="ck_messages_no_self_quote",
         ),
         CheckConstraint(
             "visible_only_to_user_id IS NULL OR visible_only_to_user_id = sender_id",
@@ -54,6 +76,17 @@ class MessageModel(Base):
             "idx_messages_visible_only_to_user_id",
             "visible_only_to_user_id",
             postgresql_where=text("visible_only_to_user_id IS NOT NULL"),
+        ),
+        Index(
+            "idx_messages_quoted_message_id",
+            "quoted_message_id",
+            postgresql_where=text("quoted_message_id IS NOT NULL"),
+        ),
+        Index(
+            "idx_messages_body_lower_trgm",
+            text("lower(body) gin_trgm_ops"),
+            postgresql_using="gin",
+            postgresql_where=text("deleted_at IS NULL"),
         ),
     )
 
@@ -86,5 +119,17 @@ class MessageModel(Base):
     visible_only_to_user_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    edited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    quoted_message_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
         nullable=True,
     )

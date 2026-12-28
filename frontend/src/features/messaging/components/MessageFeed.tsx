@@ -6,7 +6,7 @@ import { MessageBubble } from "@/features/messaging/components/MessageBubble";
 import { SystemNotice } from "@/features/messaging/components/SystemNotice";
 import { UnreadDivider } from "@/features/messaging/components/UnreadDivider";
 import { formatDaySeparatorLabel, getLocalDayKey } from "@/features/messaging/date-format";
-import type { ConversationKind, FeedItem } from "@/features/messaging/types";
+import type { ConversationKind, FeedItem, UserMessageFeedItem } from "@/features/messaging/types";
 
 const TOP_SCROLL_THRESHOLD_PX = 40;
 const BOTTOM_STICK_THRESHOLD_PX = 120;
@@ -24,6 +24,21 @@ export interface MessageFeedProps {
   readonly initialUnreadCount?: number;
   readonly ownSendSignal?: number;
   readonly onMarkRead?: (lastReadSeq: number) => void;
+  readonly canModifyMessages?: boolean;
+  readonly canReply?: boolean;
+  readonly editingMessageId?: string | null;
+  readonly highlightedMessageId?: string | null;
+  readonly searchHighlightQuery?: string;
+  readonly activeSearchMessageId?: string | null;
+  readonly jumpNotice?: string | null;
+  readonly onReply?: (item: UserMessageFeedItem) => void;
+  readonly onJumpToMessage?: (messageId: string) => void;
+  readonly onStartEdit?: (messageId: string) => void;
+  readonly onSaveEdit?: (messageId: string, body: string) => Promise<void>;
+  readonly onCancelEdit?: () => void;
+  readonly onRequestDelete?: (messageId: string, triggerEl: HTMLElement | null) => void;
+  readonly onMediaRejected?: () => void;
+  readonly onActionMenuOpenChange?: (open: boolean) => void;
 }
 
 function prefersReducedMotion(): boolean {
@@ -54,6 +69,21 @@ export function MessageFeed({
   initialUnreadCount = 0,
   ownSendSignal = 0,
   onMarkRead,
+  canModifyMessages = true,
+  canReply = true,
+  editingMessageId = null,
+  highlightedMessageId = null,
+  searchHighlightQuery,
+  activeSearchMessageId = null,
+  jumpNotice = null,
+  onReply,
+  onJumpToMessage,
+  onStartEdit,
+  onSaveEdit,
+  onCancelEdit,
+  onRequestDelete,
+  onMediaRejected,
+  onActionMenuOpenChange,
 }: MessageFeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const didInitialScrollRef = useRef(false);
@@ -202,6 +232,27 @@ export function MessageFeed({
     hasLoadedFirstUnread,
     lastItem,
   ]);
+
+  // Scroll highlighted or active search message into view when jumping.
+  const scrollTargetMessageId = highlightedMessageId ?? activeSearchMessageId;
+  useEffect(() => {
+    if (!scrollTargetMessageId) {
+      return;
+    }
+    const scroller = scrollRef.current;
+    if (!scroller) {
+      return;
+    }
+    const targetEl = scroller.querySelector(
+      `[data-testid="message-bubble-${scrollTargetMessageId}"]`,
+    );
+    if (targetEl && typeof targetEl.scrollIntoView === "function") {
+      targetEl.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "center",
+      });
+    }
+  }, [scrollTargetMessageId, items.length]);
 
   // Dismiss divider and scroll to bottom when parent signals an own send.
   useEffect(() => {
@@ -443,6 +494,21 @@ export function MessageFeed({
           item={item}
           isOwn={isOwn}
           showSenderName={conversationType === "group" && !isOwn}
+          currentUserId={currentUserId}
+          canModifyMessages={canModifyMessages}
+          canReply={canReply}
+          isEditing={editingMessageId === item.id}
+          isHighlighted={highlightedMessageId === item.id}
+          searchHighlightQuery={searchHighlightQuery}
+          isSearchActive={activeSearchMessageId === item.id}
+          onReply={onReply}
+          onJumpToMessage={onJumpToMessage}
+          onStartEdit={onStartEdit}
+          onSaveEdit={onSaveEdit}
+          onCancelEdit={onCancelEdit}
+          onRequestDelete={onRequestDelete}
+          onMediaRejected={onMediaRejected}
+          onActionMenuOpenChange={onActionMenuOpenChange}
         />,
       );
     }
@@ -481,6 +547,18 @@ export function MessageFeed({
           {renderedEntries}
         </div>
       </div>
+
+      {jumpNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-3"
+        >
+          <span className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground shadow-card">
+            {jumpNotice}
+          </span>
+        </div>
+      )}
 
       {isScrolledUp && (
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
