@@ -32,8 +32,9 @@ blocking_router = APIRouter(prefix="/api/v1/blocks", tags=["blocking"])
 async def list_blocked_users(
     current_user: Annotated[UserAccount, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
 ) -> BlockedUsersListResponse:
-    service = BlockingService(session=session)
+    service = BlockingService(session=session, rate_limiter=rate_limiter)
     entries = await service.list_blocked_users(current_user_id=current_user.id)
     return BlockedUsersListResponse.from_entries(entries)
 

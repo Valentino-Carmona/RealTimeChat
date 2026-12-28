@@ -32,6 +32,32 @@ from app.modules.conversations.infrastructure.models import (
 DEFAULT_SIDEBAR_PAGE_SIZE = 50
 MAX_VISIBLE_DMS_LIMIT = 100
 
+_LAST_MESSAGE_AT_EXPR = """NULLIF(
+                    GREATEST(
+                        COALESCE(c.last_message_at, '-infinity'::timestamptz),
+                        COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
+                    ),
+                    '-infinity'::timestamptz
+                )"""
+
+_EFFECTIVE_ACTIVITY_AT_EXPR = f"""COALESCE(
+                    {_LAST_MESSAGE_AT_EXPR},
+                    c.created_at
+                )"""
+
+
+def _is_blocked_by_me_sql(viewer_expr: str) -> str:
+    return f"""EXISTS (
+                    SELECT 1
+                    FROM user_blocks ub
+                    WHERE ub.blocker_user_id = {viewer_expr}
+                      AND ub.blocked_user_id = u.id
+                )"""
+
+
+def _visible_message_sql(viewer_expr: str) -> str:
+    return f"(m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = {viewer_expr})"
+
 
 class ConversationsRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -145,29 +171,11 @@ class ConversationsRepository:
             cursor_ts, cursor_id = cursor
             params["cursor_ts"] = cursor_ts
             params["cursor_id"] = cursor_id
-            cursor_clause = """
+            cursor_clause = f"""
               AND (
-                  COALESCE(
-                      NULLIF(
-                          GREATEST(
-                              COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                              COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                          ),
-                          '-infinity'::timestamptz
-                      ),
-                      c.created_at
-                  ) < :cursor_ts
+                  {_EFFECTIVE_ACTIVITY_AT_EXPR} < :cursor_ts
                   OR (
-                      COALESCE(
-                          NULLIF(
-                              GREATEST(
-                                  COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                                  COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                              ),
-                              '-infinity'::timestamptz
-                          ),
-                          c.created_at
-                      ) = :cursor_ts
+                      {_EFFECTIVE_ACTIVITY_AT_EXPR} = :cursor_ts
                       AND c.id > :cursor_id
                   )
               )
@@ -178,31 +186,11 @@ class ConversationsRepository:
                 c.id AS conversation_id,
                 c.type AS conversation_type,
                 c.created_at AS created_at,
-                NULLIF(
-                    GREATEST(
-                        COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                        COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                    ),
-                    '-infinity'::timestamptz
-                ) AS last_message_at,
-                COALESCE(
-                    NULLIF(
-                        GREATEST(
-                            COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                            COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                        ),
-                        '-infinity'::timestamptz
-                    ),
-                    c.created_at
-                ) AS effective_activity_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
+                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
-                EXISTS (
-                    SELECT 1
-                    FROM user_blocks ub
-                    WHERE ub.blocker_user_id = :user_id
-                      AND ub.blocked_user_id = u.id
-                ) AS is_blocked_by_me,
+                {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -223,7 +211,7 @@ class ConversationsRepository:
                 SELECT m.body, m.sender_id
                 FROM messages m
                 WHERE m.conversation_id = c.id
-                  AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -239,7 +227,7 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> :user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
-                  AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -254,16 +242,7 @@ class ConversationsRepository:
               )
               {filter_clause}
               {cursor_clause}
-            ORDER BY COALESCE(
-                NULLIF(
-                    GREATEST(
-                        COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                        COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                    ),
-                    '-infinity'::timestamptz
-                ),
-                c.created_at
-            ) DESC, c.id ASC
+            ORDER BY {_EFFECTIVE_ACTIVITY_AT_EXPR} DESC, c.id ASC
             LIMIT :fetch_limit
             """
         )
@@ -307,36 +286,16 @@ class ConversationsRepository:
         user_id: UUID,
     ) -> ConversationSummary | None:
         stmt = text(
-            """
+            f"""
             SELECT
                 c.id AS conversation_id,
                 c.type AS conversation_type,
                 c.created_at AS created_at,
-                NULLIF(
-                    GREATEST(
-                        COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                        COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                    ),
-                    '-infinity'::timestamptz
-                ) AS last_message_at,
-                COALESCE(
-                    NULLIF(
-                        GREATEST(
-                            COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                            COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                        ),
-                        '-infinity'::timestamptz
-                    ),
-                    c.created_at
-                ) AS effective_activity_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
+                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
-                EXISTS (
-                    SELECT 1
-                    FROM user_blocks ub
-                    WHERE ub.blocker_user_id = :user_id
-                      AND ub.blocked_user_id = u.id
-                ) AS is_blocked_by_me,
+                {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -357,7 +316,7 @@ class ConversationsRepository:
                 SELECT m.body, m.sender_id
                 FROM messages m
                 WHERE m.conversation_id = c.id
-                  AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -373,7 +332,7 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> :user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
-                  AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -456,27 +415,16 @@ class ConversationsRepository:
         """
         preview = format_message_preview(latest_message_body)
         stmt = text(
-            """
+            f"""
             SELECT
                 cm.user_id AS viewer_id,
                 c.id AS conversation_id,
                 c.type AS conversation_type,
                 c.created_at AS created_at,
-                NULLIF(
-                    GREATEST(
-                        COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                        COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                    ),
-                    '-infinity'::timestamptz
-                ) AS last_message_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
-                EXISTS (
-                    SELECT 1
-                    FROM user_blocks ub
-                    WHERE ub.blocker_user_id = cm.user_id
-                      AND ub.blocked_user_id = u.id
-                ) AS is_blocked_by_me,
+                {_is_blocked_by_me_sql("cm.user_id")} AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -496,7 +444,7 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> cm.user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
-                  AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = cm.user_id)
+                  AND {_visible_message_sql("cm.user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -825,31 +773,11 @@ class ConversationsRepository:
                 c.id AS conversation_id,
                 c.type AS conversation_type,
                 c.created_at AS created_at,
-                NULLIF(
-                    GREATEST(
-                        COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                        COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                    ),
-                    '-infinity'::timestamptz
-                ) AS last_message_at,
-                COALESCE(
-                    NULLIF(
-                        GREATEST(
-                            COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                            COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                        ),
-                        '-infinity'::timestamptz
-                    ),
-                    c.created_at
-                ) AS effective_activity_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
+                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
-                EXISTS (
-                    SELECT 1
-                    FROM user_blocks ub
-                    WHERE ub.blocker_user_id = :user_id
-                      AND ub.blocked_user_id = u.id
-                ) AS is_blocked_by_me,
+                {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -870,7 +798,7 @@ class ConversationsRepository:
                 SELECT m.body, m.sender_id
                 FROM messages m
                 WHERE m.conversation_id = c.id
-                  AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -886,7 +814,7 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> :user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
-                  AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -900,16 +828,7 @@ class ConversationsRepository:
                   OR cm.last_isolated_message_at IS NOT NULL
               )
               AND {match_clause}
-            ORDER BY COALESCE(
-                NULLIF(
-                    GREATEST(
-                        COALESCE(c.last_message_at, '-infinity'::timestamptz),
-                        COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
-                    ),
-                    '-infinity'::timestamptz
-                ),
-                c.created_at
-            ) DESC, c.id ASC
+            ORDER BY {_EFFECTIVE_ACTIVITY_AT_EXPR} DESC, c.id ASC
             LIMIT :limit
             """
         )

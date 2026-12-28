@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.accounts.infrastructure.models import UserModel
 from app.modules.blocking.domain.errors import ConversationBlockedError
-from app.modules.blocking.infrastructure.repository import BlockingRepository
+from app.modules.blocking.domain.ports import BlockingQueryPort
 from app.modules.conversations.domain.entities import ParticipantVisibility
 from app.modules.conversations.infrastructure.models import (
     ConversationMemberModel,
@@ -22,19 +22,18 @@ def apply_message_visibility_cutoff[*Ts](
     stmt: Select[*Ts],
     visibility: ParticipantVisibility | None,
     *,
-    viewer_id: UUID | None = None,
+    viewer_id: UUID,
 ) -> Select[*Ts]:
     """Apply the authoritative per-user visibility and DM clear cutoff to any message query.
 
     Shared seam for feed pagination and Sprint 5 (US-34) in-conversation search.
     """
-    if viewer_id is not None:
-        stmt = stmt.where(
-            or_(
-                MessageModel.visible_only_to_user_id.is_(None),
-                MessageModel.visible_only_to_user_id == viewer_id,
-            )
+    stmt = stmt.where(
+        or_(
+            MessageModel.visible_only_to_user_id.is_(None),
+            MessageModel.visible_only_to_user_id == viewer_id,
         )
+    )
     if visibility is None or visibility.cleared_at is None:
         return stmt
     cleared_before_seq = (
@@ -47,8 +46,19 @@ def apply_message_visibility_cutoff[*Ts](
 
 
 class MessagingRepository:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        blocking_queries: BlockingQueryPort | None = None,
+    ) -> None:
         self._session = session
+        if blocking_queries is None:
+            from app.modules.blocking.infrastructure.repository import BlockingRepository
+
+            self._blocking_queries: BlockingQueryPort = BlockingRepository(session)
+        else:
+            self._blocking_queries = blocking_queries
 
     async def create_message_and_touch_conversation(
         self,
@@ -82,7 +92,7 @@ class MessagingRepository:
 
         isolated_to_sender = False
         if partner_id is not None:
-            block_state = await BlockingRepository(self._session).get_block_state_between(
+            block_state = await self._blocking_queries.get_block_state_between(
                 viewer_id=sender_id,
                 partner_id=partner_id,
             )
@@ -195,7 +205,7 @@ class MessagingRepository:
         limit: int,
         before: tuple[datetime, int] | None,
         visibility: ParticipantVisibility | None = None,
-        viewer_id: UUID | None = None,
+        viewer_id: UUID,
     ) -> tuple[list[MessageRecord], bool]:
         stmt = (
             select(

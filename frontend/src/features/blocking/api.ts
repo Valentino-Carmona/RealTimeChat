@@ -1,95 +1,33 @@
-import {
-  type InfiniteData,
-  type QueryClient,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   BlockUserResponse,
   BlockedUserEntry,
   BlockedUsersListResponse,
   UnblockUserResponse,
 } from "@/features/blocking/types";
-import { CONVERSATIONS_QUERY_KEY } from "@/features/conversations/api";
-import type {
-  ConversationListResponse,
-  ConversationSummaryResponse,
-} from "@/features/conversations/types";
+import { mapCachedConversations } from "@/features/conversations/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import { apiRequest } from "@/lib/api-client";
 
 export const BLOCKS_QUERY_KEY = ["blocks"] as const;
-
-type CachedConversationList =
-  | ConversationListResponse
-  | InfiniteData<ConversationListResponse, string | undefined>;
-
-function isInfiniteData(
-  value: CachedConversationList,
-): value is InfiniteData<ConversationListResponse, string | undefined> {
-  return "pages" in value && Array.isArray(value.pages);
-}
 
 function updateConversationBlockState(
   queryClient: QueryClient,
   partnerId: string,
   isBlockedByMe: boolean,
 ): Set<string> {
-  const queries = queryClient.getQueriesData<CachedConversationList>({
-    queryKey: CONVERSATIONS_QUERY_KEY,
-  });
-
   const affectedConversationIds = new Set<string>();
 
-  for (const [queryKey, data] of queries) {
-    if (!data) {
-      continue;
+  mapCachedConversations(queryClient, (conversation) => {
+    if (conversation.partner?.id === partnerId) {
+      affectedConversationIds.add(conversation.id);
+      return {
+        ...conversation,
+        is_blocked_by_me: isBlockedByMe,
+      };
     }
-    if (queryKey[1] === "detail") {
-      const detail = data as unknown as ConversationSummaryResponse;
-      if (detail.partner?.id === partnerId) {
-        affectedConversationIds.add(detail.id);
-        queryClient.setQueryData<ConversationSummaryResponse>(queryKey, {
-          ...detail,
-          is_blocked_by_me: isBlockedByMe,
-        });
-      }
-      continue;
-    }
-
-    const updateItems = (
-      items: readonly ConversationSummaryResponse[],
-    ): ConversationSummaryResponse[] =>
-      items.map((item) => {
-        if (item.partner?.id === partnerId) {
-          affectedConversationIds.add(item.id);
-          return {
-            ...item,
-            is_blocked_by_me: isBlockedByMe,
-          };
-        }
-        return item;
-      });
-
-    if (isInfiniteData(data)) {
-      queryClient.setQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
-        queryKey,
-        {
-          ...data,
-          pages: data.pages.map((page) => ({
-            ...page,
-            items: updateItems(page.items),
-          })),
-        },
-      );
-    } else if ("items" in data && Array.isArray(data.items)) {
-      queryClient.setQueryData<ConversationListResponse>(queryKey, {
-        ...data,
-        items: updateItems(data.items),
-      });
-    }
-  }
+    return conversation;
+  });
 
   return affectedConversationIds;
 }

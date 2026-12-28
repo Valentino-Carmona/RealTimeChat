@@ -67,17 +67,17 @@ def upgrade() -> None:
             nullable=True,
         ),
     )
+    op.create_index(
+        "idx_messages_visible_only_to_user_id",
+        "messages",
+        ["visible_only_to_user_id"],
+        postgresql_where=sa.text("visible_only_to_user_id IS NOT NULL"),
+    )
     op.execute(
         """
         ALTER TABLE messages
         ADD CONSTRAINT ck_messages_visible_only_to_sender
         CHECK (visible_only_to_user_id IS NULL OR visible_only_to_user_id = sender_id) NOT VALID
-        """
-    )
-    op.execute(
-        """
-        ALTER TABLE messages
-        VALIDATE CONSTRAINT ck_messages_visible_only_to_sender
         """
     )
 
@@ -92,12 +92,19 @@ def upgrade() -> None:
         CHECK (last_isolated_message_at IS NULL OR last_isolated_message_at >= joined_at) NOT VALID
         """
     )
-    op.execute(
-        """
-        ALTER TABLE conversation_members
-        VALIDATE CONSTRAINT ck_conversation_members_isolated_after_join
-        """
-    )
+    with op.get_context().autocommit_block():
+        op.execute(
+            """
+            ALTER TABLE messages
+            VALIDATE CONSTRAINT ck_messages_visible_only_to_sender
+            """
+        )
+        op.execute(
+            """
+            ALTER TABLE conversation_members
+            VALIDATE CONSTRAINT ck_conversation_members_isolated_after_join
+            """
+        )
 
 
 def downgrade() -> None:
@@ -108,11 +115,15 @@ def downgrade() -> None:
     )
     op.drop_column("conversation_members", "last_isolated_message_at")
 
+    op.execute(
+        "DELETE FROM messages WHERE visible_only_to_user_id IS NOT NULL"
+    )
     op.drop_constraint(
         "ck_messages_visible_only_to_sender",
         "messages",
         type_="check",
     )
+    op.drop_index("idx_messages_visible_only_to_user_id", table_name="messages")
     op.drop_column("messages", "visible_only_to_user_id")
 
     op.drop_index("idx_user_blocks_blocked_user_id", table_name="user_blocks")

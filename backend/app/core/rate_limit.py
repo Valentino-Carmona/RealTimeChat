@@ -40,6 +40,7 @@ CONVERSATION_HIDE_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
 CONVERSATION_CLEAR_USER_RULE = RateLimitRule(max_attempts=10, window_seconds=60)
 USER_BLOCK_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
 USER_UNBLOCK_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
+USER_BLOCKS_LIST_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
 
 
 class RateLimiter(Protocol):

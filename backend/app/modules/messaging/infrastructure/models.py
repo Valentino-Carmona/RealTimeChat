@@ -50,6 +50,11 @@ class MessageModel(Base):
             "sender_id",
         ),
         Index("idx_messages_sender_id", "sender_id"),
+        Index(
+            "idx_messages_visible_only_to_user_id",
+            "visible_only_to_user_id",
+            postgresql_where=text("visible_only_to_user_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(

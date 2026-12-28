@@ -31,6 +31,17 @@ class AppError(Exception):
         self.headers = dict(headers) if headers else None
 
 
+class RateLimitedError(AppError):
+    def __init__(self, retry_after_seconds: int) -> None:
+        safe_retry = max(1, retry_after_seconds)
+        super().__init__(
+            status_code=429,
+            code="rate_limited",
+            message="Too many attempts. Please wait a moment and try again.",
+            headers={"Retry-After": str(safe_retry)},
+        )
+
+
 def build_error_payload(
     *,
     code: str,

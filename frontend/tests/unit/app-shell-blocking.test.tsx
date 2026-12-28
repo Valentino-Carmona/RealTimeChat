@@ -255,6 +255,39 @@ describe("AppShell blocking integration (US1)", () => {
     expect(screen.queryByRole("region", { name: "Blocked contact notice" })).toBeNull();
     expect(useDraftStore.getState().getDraft("conv-bob")).toBe("Still here");
   });
+
+  it("converges live and discards draft when receiving user_blocked WS event", async () => {
+    useDraftStore.getState().setDraft("conv-bob", "Unsent WS draft");
+    const { queryClient } = renderShell(false);
+    expect(screen.getByRole("textbox")).toBeTruthy();
+
+    const event = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "user_blocked",
+        event_id: "evt-ws-blk",
+        occurred_at: "2026-12-27T12:20:00Z",
+        payload: {
+          blocked_user: {
+            id: "user-bob",
+            display_name: "Bob",
+            username: "Bob_Two",
+            blocked_at: "2026-12-27T12:20:00Z",
+          },
+        },
+      }),
+    );
+    expect(event).not.toBeNull();
+    act(() => {
+      applyRealtimeServerEvent(queryClient, event!);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "Blocked contact notice" })).toBeTruthy();
+    });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(useDraftStore.getState().getDraft("conv-bob")).toBe("");
+  });
 });
 
 describe("AppShell unblocking integration (US2)", () => {

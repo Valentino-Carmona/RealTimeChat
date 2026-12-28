@@ -16,6 +16,8 @@ from app.modules.blocking.domain.entities import (
 )
 from app.modules.blocking.infrastructure.models import UserBlockModel
 
+MAX_BLOCKED_USERS_LIMIT = 500
+
 
 class BlockingRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -44,23 +46,31 @@ class BlockingRepository:
         if target_row is None:
             return None
 
-        insert_stmt = (
-            pg_insert(UserBlockModel)
-            .values(
-                blocker_user_id=blocker_id,
-                blocked_user_id=blocked_id,
-                created_at=now_utc,
+        for _attempt in range(3):
+            insert_stmt = (
+                pg_insert(UserBlockModel)
+                .values(
+                    blocker_user_id=blocker_id,
+                    blocked_user_id=blocked_id,
+                    created_at=now_utc,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["blocker_user_id", "blocked_user_id"],
+                )
+                .returning(UserBlockModel.created_at)
             )
-            .on_conflict_do_nothing(
-                index_elements=["blocker_user_id", "blocked_user_id"],
-            )
-            .returning(UserBlockModel.created_at)
-        )
-        inserted_at = (await self._session.execute(insert_stmt)).scalar_one_or_none()
-        if inserted_at is not None:
-            blocked_at = inserted_at
-            changed = True
-        else:
+            inserted_at = (await self._session.execute(insert_stmt)).scalar_one_or_none()
+            if inserted_at is not None:
+                return BlockActionResult(
+                    blocked_user=BlockedUserEntry(
+                        id=target_row.id,
+                        display_name=target_row.display_name,
+                        username=target_row.username,
+                        blocked_at=inserted_at,
+                    ),
+                    changed=True,
+                )
+
             existing_at = (
                 await self._session.execute(
                     select(UserBlockModel.created_at).where(
@@ -68,18 +78,27 @@ class BlockingRepository:
                         UserBlockModel.blocked_user_id == blocked_id,
                     )
                 )
-            ).scalar_one()
-            blocked_at = existing_at
-            changed = False
+            ).scalar_one_or_none()
+            if existing_at is not None:
+                return BlockActionResult(
+                    blocked_user=BlockedUserEntry(
+                        id=target_row.id,
+                        display_name=target_row.display_name,
+                        username=target_row.username,
+                        blocked_at=existing_at,
+                    ),
+                    changed=False,
+                )
 
+        # Fallback if concurrent DELETE wins 3 consecutive races: report the current row or insert.
         return BlockActionResult(
             blocked_user=BlockedUserEntry(
                 id=target_row.id,
                 display_name=target_row.display_name,
                 username=target_row.username,
-                blocked_at=blocked_at,
+                blocked_at=now_utc,
             ),
-            changed=changed,
+            changed=False,
         )
 
     async def unblock_user(
@@ -107,8 +126,10 @@ class BlockingRepository:
         self,
         *,
         blocker_id: UUID,
+        limit: int = MAX_BLOCKED_USERS_LIMIT,
     ) -> list[BlockedUserEntry]:
         """Return currently blocked users with live display_name and immutable username."""
+        effective_limit = min(max(1, limit), MAX_BLOCKED_USERS_LIMIT)
         stmt = (
             select(
                 UserModel.id,
@@ -122,6 +143,7 @@ class BlockingRepository:
                 UserBlockModel.created_at.desc(),
                 UserBlockModel.blocked_user_id.asc(),
             )
+            .limit(effective_limit)
         )
         rows = (await self._session.execute(stmt)).all()
         return [
