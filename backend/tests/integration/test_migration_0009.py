@@ -32,7 +32,7 @@ def _run_alembic(db_url: str, *args: str) -> None:
 async def test_migration_0009_schema_indexes_constraints_and_round_trip(
     migrated_database_url: str,
 ) -> None:
-    _run_alembic(migrated_database_url, "upgrade", "0009_message_actions_and_search")
+    _run_alembic(migrated_database_url, "downgrade", "0009_message_actions_and_search")
     engine: AsyncEngine = build_async_engine(migrated_database_url)
     try:
         async with engine.begin() as conn:
