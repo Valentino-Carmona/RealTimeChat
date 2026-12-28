@@ -51,7 +51,7 @@
 ### Frontend Shared Lightweight Partner Profile Popover
 
 - [X] T007 [P] [RED] Write failing unit tests for `PartnerProfilePopover` (`role="dialog"`, displays live `display_name` with `whitespace-pre` and immutable original-casing `@username`, `min-h-11` Close and `"Block"`/`"Unblock"` buttons, outside-click and `Escape` dismissal with `preventDefault`/`stopPropagation` and focus restoration, zero prohibited controls) in `frontend/tests/unit/partner-profile-popover.test.tsx` (depends on T002; covers FR-004, FR-013, FR-020, FR-025, INV-6, INV-8, INV-10, R-06)
-- [ ] T008 [GREEN] Implement zero-dependency WCAG 2.2 AA `PartnerProfilePopover` in `frontend/src/features/blocking/components/PartnerProfilePopover.tsx` to pass T007 (depends on T007; covers FR-004, FR-013, FR-020, FR-025, INV-6, INV-8, INV-10, R-06)
+- [X] T008 [GREEN] Implement zero-dependency WCAG 2.2 AA `PartnerProfilePopover` in `frontend/src/features/blocking/components/PartnerProfilePopover.tsx` to pass T007 (depends on T007; covers FR-004, FR-013, FR-020, FR-025, INV-6, INV-8, INV-10, R-06)
 
 **Checkpoint**: Foundational schema (`0008`), `blocking` domain/port/WS events, rate limits, and shared accessible `PartnerProfilePopover` are green. User story phases can now execute.
 
