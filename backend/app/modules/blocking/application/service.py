@@ -6,13 +6,13 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     USER_BLOCK_USER_RULE,
     USER_BLOCKS_LIST_USER_RULE,
     USER_UNBLOCK_USER_RULE,
     RateLimiter,
 )
-from app.core.errors import RateLimitedError
 from app.modules.blocking.domain.entities import (
     BlockActionResult,
     BlockedUserEntry,
