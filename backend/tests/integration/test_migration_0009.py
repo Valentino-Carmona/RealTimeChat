@@ -32,11 +32,11 @@ def _run_alembic(db_url: str, *args: str) -> None:
 async def test_migration_0009_schema_indexes_constraints_and_round_trip(
     migrated_database_url: str,
 ) -> None:
-    _run_alembic(migrated_database_url, "upgrade", "head")
+    _run_alembic(migrated_database_url, "upgrade", "0009_message_actions_and_search")
     engine: AsyncEngine = build_async_engine(migrated_database_url)
     try:
         async with engine.begin() as conn:
-            # Verify current head is 0009_message_actions_and_search
+            # Verify revision is 0009_message_actions_and_search
             rev_res = await conn.execute(text("SELECT version_num FROM alembic_version"))
             assert rev_res.scalar_one() == "0009_message_actions_and_search"
 
@@ -288,10 +288,11 @@ async def test_migration_0009_schema_indexes_constraints_and_round_trip(
             )
             assert idx_down.fetchall() == []
 
-        # Upgrade back to head (0009_message_actions_and_search)
-        _run_alembic(migrated_database_url, "upgrade", "head")
+        # Upgrade back to 0009_message_actions_and_search, then restore head
+        _run_alembic(migrated_database_url, "upgrade", "0009_message_actions_and_search")
         async with engine.connect() as conn:
             rev_up = await conn.execute(text("SELECT version_num FROM alembic_version"))
             assert rev_up.scalar_one() == "0009_message_actions_and_search"
     finally:
+        _run_alembic(migrated_database_url, "upgrade", "head")
         await engine.dispose()
