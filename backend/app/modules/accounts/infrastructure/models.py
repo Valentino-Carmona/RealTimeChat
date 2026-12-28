@@ -50,6 +50,16 @@ class UserModel(Base):
             "updated_at >= created_at",
             name="ck_users_updated_after_created",
         ),
+        Index(
+            "idx_users_username_norm_trgm",
+            text("username_normalized gin_trgm_ops"),
+            postgresql_using="gin",
+        ),
+        Index(
+            "idx_users_display_name_lower_trgm",
+            text("lower(display_name) gin_trgm_ops"),
+            postgresql_using="gin",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
