@@ -659,10 +659,8 @@ export function AppShell({
         isLoadingOlder={messagesQuery.isFetchingNextPage}
         onLoadOlder={handleLoadOlderMessages}
         emptyPrompt="No messages yet. Say hello to start the conversation."
-        initialFirstUnreadSeq={
-          clearGeneration > 0 ? null : (activeConversation.firstUnreadSeq ?? null)
-        }
-        initialUnreadCount={clearGeneration > 0 ? 0 : (activeConversation.unreadCount ?? 0)}
+        initialFirstUnreadSeq={activeConversation.firstUnreadSeq ?? null}
+        initialUnreadCount={activeConversation.unreadCount ?? 0}
         ownSendSignal={ownSendSignal}
         onMarkRead={handleMarkRead}
       />
