@@ -1,4 +1,4 @@
-import { MoreVertical, Pencil, Trash2 } from "lucide-react";
+import { MoreVertical, Pencil, Reply, Trash2 } from "lucide-react";
 import {
   type KeyboardEvent,
   type RefObject,
@@ -15,7 +15,9 @@ export interface MessageActionMenuProps {
   readonly isOwn: boolean;
   readonly isDeleted: boolean;
   readonly canModifyMessages: boolean;
+  readonly canReply?: boolean;
   readonly createdAt: string;
+  readonly onReply?: () => void;
   readonly onEdit?: () => void;
   readonly onDelete?: () => void;
   readonly onOpenChange?: (open: boolean) => void;
@@ -34,7 +36,9 @@ export function MessageActionMenu({
   isOwn,
   isDeleted,
   canModifyMessages,
+  canReply = true,
   createdAt,
+  onReply,
   onEdit,
   onDelete,
   onOpenChange,
@@ -53,6 +57,9 @@ export function MessageActionMenu({
       return [];
     }
     const entries: ActionEntry[] = [];
+    if (canReply && onReply) {
+      entries.push({ id: "reply", label: "Reply", icon: Reply, onSelect: onReply });
+    }
     const canEditOrDelete =
       isOwn && canModifyMessages && isWithinEditDeleteWindow(createdAt, nowMs);
     if (canEditOrDelete && onEdit) {

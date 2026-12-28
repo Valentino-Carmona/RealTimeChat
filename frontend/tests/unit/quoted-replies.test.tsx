@@ -42,8 +42,8 @@ describe("QuotedReplyBanner (US-33)", () => {
       />,
     );
 
-    expect(screen.getByText("You")).toBeInTheDocument();
-    expect(screen.getByText("Note to self")).toBeInTheDocument();
+    expect(screen.getByText("You")).toBeTruthy();
+    expect(screen.getByText("Note to self")).toBeTruthy();
 
     rerender(
       <QuotedReplyBanner
@@ -59,8 +59,8 @@ describe("QuotedReplyBanner (US-33)", () => {
       />,
     );
 
-    expect(screen.getByText("Alice Renamed")).toBeInTheDocument();
-    expect(screen.getByText("Meet at 5")).toBeInTheDocument();
+    expect(screen.getByText("Alice Renamed")).toBeTruthy();
+    expect(screen.getByText("Meet at 5")).toBeTruthy();
   });
 
   it("invokes onCancel when Cancel reply button is clicked and leaves text draft intact", () => {
@@ -87,7 +87,8 @@ describe("QuotedReplyBanner (US-33)", () => {
     );
 
     const cancelButton = screen.getByRole("button", { name: "Cancel reply" });
-    expect(cancelButton).toHaveClass("min-h-11", "min-w-11");
+    expect(cancelButton.className).toContain("min-h-11");
+    expect(cancelButton.className).toContain("min-w-11");
     fireEvent.click(cancelButton);
 
     expect(onCancel).toHaveBeenCalledTimes(1);
@@ -132,9 +133,9 @@ describe("QuotedMessagePreview (US-33)", () => {
       />,
     );
 
-    expect(screen.getByText("You")).toBeInTheDocument();
+    expect(screen.getByText("You")).toBeTruthy();
     const btn = screen.getByRole("button");
-    expect(btn).toHaveClass("min-h-11");
+    expect(btn.className).toContain("min-h-11");
     fireEvent.click(btn);
     expect(onJump).toHaveBeenCalledWith("orig-1");
 
@@ -145,7 +146,7 @@ describe("QuotedMessagePreview (US-33)", () => {
         onJump={onJump}
       />,
     );
-    expect(screen.getByText("Alice Live")).toBeInTheDocument();
+    expect(screen.getByText("Alice Live")).toBeTruthy();
   });
 
   it("renders 'This message was deleted' when quoted original is deleted with zero original text", () => {
@@ -157,8 +158,8 @@ describe("QuotedMessagePreview (US-33)", () => {
       />,
     );
 
-    expect(screen.getByText("This message was deleted")).toBeInTheDocument();
-    expect(screen.queryByText("Meet at 4 near the station")).not.toBeInTheDocument();
+    expect(screen.getByText("This message was deleted")).toBeTruthy();
+    expect(screen.queryByText("Meet at 4 near the station")).toBeNull();
   });
 
   it("renders 'Original message unavailable' when quoted original is not visible to viewer", () => {
@@ -171,9 +172,9 @@ describe("QuotedMessagePreview (US-33)", () => {
       />,
     );
 
-    expect(screen.getByText("Original message unavailable")).toBeInTheDocument();
-    expect(screen.queryByText("Meet at 4 near the station")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText("Original message unavailable")).toBeTruthy();
+    expect(screen.queryByText("Meet at 4 near the station")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
     expect(onJump).not.toHaveBeenCalled();
   });
 });
