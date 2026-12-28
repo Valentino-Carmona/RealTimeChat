@@ -1,10 +1,10 @@
-import { ArrowLeft, Ban, EyeOff, Trash2, User, X } from "lucide-react";
+import { ArrowLeft, Ban, EyeOff, Trash2, User, UserCheck, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useLogout } from "@/features/accounts/api";
-import { useBlockUser } from "@/features/blocking/api";
+import { useBlockUser, useUnblockUser } from "@/features/blocking/api";
 import { BlockedComposerNotice } from "@/features/blocking/components/BlockedComposerNotice";
 import { BlockUserDialog } from "@/features/blocking/components/BlockUserDialog";
 import { PartnerProfilePopover } from "@/features/blocking/components/PartnerProfilePopover";
@@ -105,6 +105,7 @@ export function AppShell({
   const logout = useLogout();
   const openDm = useOpenDm();
   const blockUser = useBlockUser();
+  const unblockUser = useUnblockUser();
   const hideConversation = useHideConversation();
   const clearConversation = useClearConversation();
   const markConversationRead = useMarkConversationRead();
@@ -578,6 +579,23 @@ export function AppShell({
     }
   }, [blockDialogTarget, blockUser]);
 
+  const handleUnblockUser = useCallback(
+    async (partnerId: string) => {
+      setActionError(null);
+      try {
+        await unblockUser.mutateAsync(partnerId);
+        setIsProfilePopoverOpen(false);
+      } catch (error) {
+        const message =
+          error instanceof ApiError && error.code === "rate_limited"
+            ? error.message
+            : "Could not unblock this user. Please check your connection and try again.";
+        setActionError(message);
+      }
+    },
+    [unblockUser],
+  );
+
   const activeHeaderMenuItems = useMemo<ConversationActionMenuItem[]>(() => {
     if (!activeConversation || activeConversation.type === "group") {
       return [];
@@ -587,7 +605,11 @@ export function AppShell({
         id: "view-profile",
         label: "View profile",
         icon: User,
-        disabled: blockUser.isPending || hideConversation.isPending || clearConversation.isPending,
+        disabled:
+          blockUser.isPending ||
+          unblockUser.isPending ||
+          hideConversation.isPending ||
+          clearConversation.isPending,
         onSelect: () => handleOpenProfile(),
       },
       {
@@ -608,15 +630,36 @@ export function AppShell({
         onSelect: () => handleOpenClearDialog(activeConversation),
       },
     ];
-    if (!activeConversation.isBlockedByMe && activeConversation.partnerId) {
-      items.push({
-        id: "block-user",
-        label: "Block",
-        icon: Ban,
-        destructive: true,
-        disabled: blockUser.isPending || hideConversation.isPending || clearConversation.isPending,
-        onSelect: () => handleOpenBlockDialog(activeConversation),
-      });
+    if (activeConversation.partnerId) {
+      if (activeConversation.isBlockedByMe) {
+        const partnerId = activeConversation.partnerId;
+        items.push({
+          id: "unblock-user",
+          label: "Unblock",
+          icon: UserCheck,
+          disabled:
+            blockUser.isPending ||
+            unblockUser.isPending ||
+            hideConversation.isPending ||
+            clearConversation.isPending,
+          onSelect: () => {
+            void handleUnblockUser(partnerId);
+          },
+        });
+      } else {
+        items.push({
+          id: "block-user",
+          label: "Block",
+          icon: Ban,
+          destructive: true,
+          disabled:
+            blockUser.isPending ||
+            unblockUser.isPending ||
+            hideConversation.isPending ||
+            clearConversation.isPending,
+          onSelect: () => handleOpenBlockDialog(activeConversation),
+        });
+      }
     }
     return items;
   }, [
@@ -627,7 +670,9 @@ export function AppShell({
     handleOpenBlockDialog,
     handleOpenClearDialog,
     handleOpenProfile,
+    handleUnblockUser,
     hideConversation.isPending,
+    unblockUser.isPending,
   ]);
 
   if (!user) {
@@ -763,10 +808,14 @@ export function AppShell({
         displayName={activeConversation.title}
         username={activeConversation.partnerUsername ?? ""}
         isBlockedByMe={Boolean(activeConversation.isBlockedByMe)}
-        isPending={blockUser.isPending}
+        isPending={blockUser.isPending || unblockUser.isPending}
         restoreFocusRef={identityTriggerRef}
         onBlockClick={() => handleOpenBlockDialog(activeConversation)}
-        onUnblockClick={() => undefined}
+        onUnblockClick={() => {
+          if (activeConversation.partnerId) {
+            void handleUnblockUser(activeConversation.partnerId);
+          }
+        }}
         onClose={handleCloseProfile}
       />
     ) : null;
@@ -775,8 +824,12 @@ export function AppShell({
     activeConversation.isBlockedByMe ? (
       <BlockedComposerNotice
         displayName={activeConversation.title}
-        isPending={false}
-        onUnblock={() => undefined}
+        isPending={unblockUser.isPending}
+        onUnblock={() => {
+          if (activeConversation.partnerId) {
+            void handleUnblockUser(activeConversation.partnerId);
+          }
+        }}
       />
     ) : (
       <MessageComposer
