@@ -21,3 +21,9 @@ class MessagePage:
     items: list[MessageRecord]
     has_more: bool
     next_cursor: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SendMessageOutcome:
+    record: MessageRecord
+    isolated_to_sender: bool = False
