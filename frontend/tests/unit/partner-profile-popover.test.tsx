@@ -62,8 +62,8 @@ describe("PartnerProfilePopover", () => {
   it("renders dialog with live display_name preserving spaces, immutable @username, min-h-11 controls, and zero prohibited controls", () => {
     render(<PopoverHarness initialOpen={true} displayName="Sam  Lee" username="Sam_Dev" />);
 
-    const dialog = screen.getByRole("dialog", { name: "Sam  Lee profile" });
-    expect(dialog).toBeTruthy();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.getAttribute("aria-label")).toBe("Sam  Lee profile");
 
     const nameEl = screen.getByText(
       (_, el) => el?.tagName === "H2" && el.textContent === "Sam  Lee",
