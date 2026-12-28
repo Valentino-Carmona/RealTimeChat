@@ -862,13 +862,8 @@ class MessagingRepository:
         ).all()
 
         truncated = len(rows) > max_matches
-        if truncated:
-            count_stmt = select(func.count()).select_from(base_stmt.subquery())
-            total_matches = int((await self._session.execute(count_stmt)).scalar_one())
-            match_rows = rows[:max_matches]
-        else:
-            total_matches = len(rows)
-            match_rows = rows
+        match_rows = rows[:max_matches] if truncated else rows
+        total_matches = len(match_rows)
 
         matches = [
             MessageSearchMatch(id=row.id, seq=row.seq, created_at=row.created_at)

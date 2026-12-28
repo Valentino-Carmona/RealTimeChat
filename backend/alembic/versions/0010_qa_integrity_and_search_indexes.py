@@ -41,9 +41,18 @@ def upgrade() -> None:
         op.execute(
             "ALTER TABLE messages VALIDATE CONSTRAINT fk_messages_quoted_same_conversation"
         )
+        op.execute(
+            """
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_messages_body_lower_trgm
+            ON messages USING gin (lower(body) gin_trgm_ops)
+            WHERE deleted_at IS NULL
+            """
+        )
 
 
 def downgrade() -> None:
+    with op.get_context().autocommit_block():
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_messages_body_lower_trgm")
     op.execute(
         "ALTER TABLE messages DROP CONSTRAINT IF EXISTS fk_messages_quoted_same_conversation"
     )

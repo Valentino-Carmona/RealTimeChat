@@ -78,6 +78,12 @@ class MessageModel(Base):
             "quoted_message_id",
             postgresql_where=text("quoted_message_id IS NOT NULL"),
         ),
+        Index(
+            "idx_messages_body_lower_trgm",
+            text("lower(body) gin_trgm_ops"),
+            postgresql_using="gin",
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
