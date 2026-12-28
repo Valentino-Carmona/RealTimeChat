@@ -12,6 +12,7 @@ import type {
   ConversationListResponse,
   ConversationSummaryResponse,
 } from "@/features/conversations/types";
+import { useDraftStore } from "@/features/messaging/draft-store";
 import type {
   DeleteMessageResponse,
   MessageItemResponse,
@@ -330,6 +331,11 @@ export function useDeleteMessage(conversationId: string) {
           };
         },
       );
+
+      const draftStore = useDraftStore.getState();
+      if (draftStore.replyTargets[conversationId]?.messageId === deleted.id) {
+        draftStore.clearReplyTarget(conversationId);
+      }
     },
   });
 }

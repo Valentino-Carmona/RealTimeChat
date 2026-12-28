@@ -29,7 +29,7 @@ export interface MessageFeedProps {
   readonly onStartEdit?: (messageId: string) => void;
   readonly onSaveEdit?: (messageId: string, body: string) => Promise<void>;
   readonly onCancelEdit?: () => void;
-  readonly onRequestDelete?: (messageId: string) => void;
+  readonly onRequestDelete?: (messageId: string, triggerEl: HTMLElement | null) => void;
   readonly onMediaRejected?: () => void;
   readonly onActionMenuOpenChange?: (open: boolean) => void;
 }

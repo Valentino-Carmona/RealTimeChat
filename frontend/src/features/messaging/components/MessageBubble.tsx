@@ -15,7 +15,7 @@ export interface MessageBubbleProps {
   onStartEdit?: (messageId: string) => void;
   onSaveEdit?: (messageId: string, body: string) => Promise<void>;
   onCancelEdit?: () => void;
-  onRequestDelete?: (messageId: string) => void;
+  onRequestDelete?: (messageId: string, triggerEl: HTMLElement | null) => void;
   onMediaRejected?: () => void;
   onActionMenuOpenChange?: (open: boolean) => void;
 }
@@ -36,6 +36,7 @@ export function MessageBubble({
   const [isHoveredOrFocused, setIsHoveredOrFocused] = useState(false);
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const actionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const tooltipId = useId();
   const popoverId = useId();
 
@@ -52,8 +53,13 @@ export function MessageBubble({
         isDeleted={isDeleted}
         canModifyMessages={canModifyMessages}
         createdAt={item.createdAt}
+        triggerRef={actionTriggerRef}
         onEdit={onStartEdit ? () => onStartEdit(item.id) : undefined}
-        onDelete={onRequestDelete ? () => onRequestDelete(item.id) : undefined}
+        onDelete={
+          onRequestDelete
+            ? () => onRequestDelete(item.id, actionTriggerRef.current)
+            : undefined
+        }
         onOpenChange={onActionMenuOpenChange}
       />
     ) : null;

@@ -1,5 +1,13 @@
 import { MoreVertical, Pencil, Trash2 } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { isWithinEditDeleteWindow } from "@/features/messaging/validation";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +19,7 @@ export interface MessageActionMenuProps {
   readonly onEdit?: () => void;
   readonly onDelete?: () => void;
   readonly onOpenChange?: (open: boolean) => void;
+  readonly triggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
 interface ActionEntry {
@@ -29,11 +38,13 @@ export function MessageActionMenu({
   onEdit,
   onDelete,
   onOpenChange,
+  triggerRef: externalTriggerRef,
 }: MessageActionMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [openSnapshotActions, setOpenSnapshotActions] = useState<ActionEntry[]>([]);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const internalTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = externalTriggerRef ?? internalTriggerRef;
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const menuId = useId();
 
@@ -68,7 +79,7 @@ export function MessageActionMenu({
         triggerRef.current?.focus();
       }
     },
-    [onOpenChange],
+    [onOpenChange, triggerRef],
   );
 
   useEffect(() => {

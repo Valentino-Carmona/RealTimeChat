@@ -140,6 +140,7 @@ export function AppShell({
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const identityTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const deleteTriggerRef = useRef<HTMLElement | null>(null);
   const directLinkUnhiddenRef = useRef<string | null>(null);
   const pendingFocusListRef = useRef(false);
   const isOverlayOpen =
@@ -249,10 +250,14 @@ export function AppShell({
     [activeConversationId, editMessage],
   );
 
-  const handleRequestDeleteMessage = useCallback((messageId: string) => {
-    setDeleteDialogError(null);
-    setDeleteDialogMessageId(messageId);
-  }, []);
+  const handleRequestDeleteMessage = useCallback(
+    (messageId: string, triggerEl: HTMLElement | null) => {
+      deleteTriggerRef.current = triggerEl;
+      setDeleteDialogError(null);
+      setDeleteDialogMessageId(messageId);
+    },
+    [],
+  );
 
   const handleCancelDeleteMessage = useCallback(() => {
     if (!deleteMessage.isPending) {
@@ -1044,6 +1049,7 @@ export function AppShell({
         open={deleteDialogMessageId !== null}
         isPending={deleteMessage.isPending}
         errorMessage={deleteDialogError}
+        restoreFocusRef={deleteTriggerRef}
         onCancel={handleCancelDeleteMessage}
         onConfirm={() => {
           void handleConfirmDeleteMessage();
