@@ -788,4 +788,46 @@ describe("AppShell hide conversation (US-12)", () => {
     expect(screen.getByRole("button", { name: /^Bob Chen/ })).toBeInTheDocument();
     expect(useDraftStore.getState().getDraft("conv-1")).toBe("keep draft on hide error");
   });
+
+  it("renders exactly one role=alert error notice on desktop when an open DM action fails", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/clear")) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "rate_limited",
+              message: "Too many requests. Please try again later.",
+              field_errors: {},
+            },
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/messages")) {
+        return new Response(JSON.stringify(makeMessagesPage().pages[0]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderReactiveShell({ initialPath: "/conversations/conv-1", width: 1280 });
+    expect(await screen.findByText("Message 1 from Bob")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Conversation options" }));
+    await user.click(screen.getByRole("menuitem", { name: "Clear chat" }));
+    await user.click(screen.getByRole("button", { name: "Clear chat" }));
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent("Too many requests. Please try again later.");
+    expect(within(screen.getByRole("main")).getByRole("alert")).toBe(alerts[0]);
+    expect(
+      within(screen.getByRole("complementary", { name: "Conversations" })).queryByRole("alert"),
+    ).not.toBeInTheDocument();
+  });
 });

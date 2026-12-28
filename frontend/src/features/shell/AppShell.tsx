@@ -687,7 +687,7 @@ export function AppShell({
             isSigningOut={signingOut}
             onSelectConversation={handleSelectConversation}
             onSignOut={handleSignOut}
-            notice={actionErrorNotice}
+            notice={activeConversation ? null : actionErrorNotice}
             directorySearch={directorySearchElement}
             isDirectorySearchActive={isDirectorySearchActive}
             activeFilter={effectiveFilter}
