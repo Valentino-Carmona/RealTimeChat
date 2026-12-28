@@ -368,7 +368,8 @@ describe("DeleteMessageDialog (US-32)", () => {
     fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(confirmButton);
 
-    // Escape calls onCancel without bubbling.
+    // Escape calls onCancel without bubbling to parent.
+    onParentEscape.mockClear();
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onParentEscape).not.toHaveBeenCalled();

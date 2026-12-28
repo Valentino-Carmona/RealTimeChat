@@ -29,6 +29,7 @@ export interface MessageFeedProps {
   readonly onStartEdit?: (messageId: string) => void;
   readonly onSaveEdit?: (messageId: string, body: string) => Promise<void>;
   readonly onCancelEdit?: () => void;
+  readonly onRequestDelete?: (messageId: string) => void;
   readonly onMediaRejected?: () => void;
   readonly onActionMenuOpenChange?: (open: boolean) => void;
 }
@@ -66,6 +67,7 @@ export function MessageFeed({
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
+  onRequestDelete,
   onMediaRejected,
   onActionMenuOpenChange,
 }: MessageFeedProps) {
@@ -462,6 +464,7 @@ export function MessageFeed({
           onStartEdit={onStartEdit}
           onSaveEdit={onSaveEdit}
           onCancelEdit={onCancelEdit}
+          onRequestDelete={onRequestDelete}
           onMediaRejected={onMediaRejected}
           onActionMenuOpenChange={onActionMenuOpenChange}
         />,

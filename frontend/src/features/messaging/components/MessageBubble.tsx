@@ -15,6 +15,7 @@ export interface MessageBubbleProps {
   onStartEdit?: (messageId: string) => void;
   onSaveEdit?: (messageId: string, body: string) => Promise<void>;
   onCancelEdit?: () => void;
+  onRequestDelete?: (messageId: string) => void;
   onMediaRejected?: () => void;
   onActionMenuOpenChange?: (open: boolean) => void;
 }
@@ -28,6 +29,7 @@ export function MessageBubble({
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
+  onRequestDelete,
   onMediaRejected,
   onActionMenuOpenChange,
 }: MessageBubbleProps) {
@@ -44,13 +46,14 @@ export function MessageBubble({
   const showEditedLabel = Boolean(item.editedAt) && !isDeleted;
 
   const actionMenu =
-    !isEditing && !isDeleted && onStartEdit ? (
+    !isEditing && !isDeleted && (onStartEdit || onRequestDelete) ? (
       <MessageActionMenu
         isOwn={isOwn}
         isDeleted={isDeleted}
         canModifyMessages={canModifyMessages}
         createdAt={item.createdAt}
-        onEdit={() => onStartEdit(item.id)}
+        onEdit={onStartEdit ? () => onStartEdit(item.id) : undefined}
+        onDelete={onRequestDelete ? () => onRequestDelete(item.id) : undefined}
         onOpenChange={onActionMenuOpenChange}
       />
     ) : null;
@@ -116,7 +119,16 @@ export function MessageBubble({
           </span>
         )}
 
-        {isEditing && onSaveEdit && onCancelEdit ? (
+        {isDeleted ? (
+          <p
+            className={cn(
+              "m-0 min-w-0 break-words italic",
+              isOwn ? "text-bubble-own-meta" : "text-bubble-other-meta",
+            )}
+          >
+            This message was deleted
+          </p>
+        ) : isEditing && onSaveEdit && onCancelEdit ? (
           <InlineMessageEditor
             initialBody={item.body}
             onSave={(body) => onSaveEdit(item.id, body)}

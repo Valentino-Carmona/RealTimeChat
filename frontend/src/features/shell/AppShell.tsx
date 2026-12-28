@@ -25,10 +25,12 @@ import {
 import type { DirectoryUserEntry, SidebarFilter } from "@/features/conversations/types";
 import {
   flattenMessagePages,
+  useDeleteMessage,
   useEditMessage,
   useMessagesInfiniteQuery,
   useSendMessage,
 } from "@/features/messaging/api";
+import { DeleteMessageDialog } from "@/features/messaging/components/DeleteMessageDialog";
 import { MessageComposer } from "@/features/messaging/components/MessageComposer";
 import { MessageFeed } from "@/features/messaging/components/MessageFeed";
 import { toUserMessageFeedItem } from "@/features/messaging/types";
@@ -132,6 +134,8 @@ export function AppShell({
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isSidebarMenuOpen, setIsSidebarMenuOpen] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [deleteDialogMessageId, setDeleteDialogMessageId] = useState<string | null>(null);
+  const [deleteDialogError, setDeleteDialogError] = useState<string | null>(null);
   const [isMessageMenuOpen, setIsMessageMenuOpen] = useState(false);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -145,7 +149,8 @@ export function AppShell({
     isActionMenuOpen ||
     isSidebarMenuOpen ||
     isMessageMenuOpen ||
-    editingMessageId !== null;
+    editingMessageId !== null ||
+    deleteDialogMessageId !== null;
   const isControlledFilter = onFilterChange !== undefined;
   const effectiveFilter = isControlledFilter ? (activeFilter ?? "all") : internalFilter;
   const handleFilterChange = onFilterChange ?? setInternalFilter;
@@ -203,9 +208,12 @@ export function AppShell({
   });
   const sendMessage = useSendMessage(activeConversationId ?? "");
   const editMessage = useEditMessage(activeConversationId ?? "");
+  const deleteMessage = useDeleteMessage(activeConversationId ?? "");
 
   useEffect(() => {
     setEditingMessageId(null);
+    setDeleteDialogMessageId(null);
+    setDeleteDialogError(null);
     setIsMessageMenuOpen(false);
   }, [activeConversationId]);
 
@@ -240,6 +248,35 @@ export function AppShell({
     },
     [activeConversationId, editMessage],
   );
+
+  const handleRequestDeleteMessage = useCallback((messageId: string) => {
+    setDeleteDialogError(null);
+    setDeleteDialogMessageId(messageId);
+  }, []);
+
+  const handleCancelDeleteMessage = useCallback(() => {
+    if (!deleteMessage.isPending) {
+      setDeleteDialogMessageId(null);
+      setDeleteDialogError(null);
+    }
+  }, [deleteMessage.isPending]);
+
+  const handleConfirmDeleteMessage = useCallback(async () => {
+    if (!activeConversationId || !deleteDialogMessageId) {
+      return;
+    }
+    setDeleteDialogError(null);
+    try {
+      await deleteMessage.mutateAsync(deleteDialogMessageId);
+      setDeleteDialogMessageId(null);
+    } catch (error) {
+      const message =
+        error instanceof ApiError
+          ? error.message
+          : "This message could not be deleted. Please try again.";
+      setDeleteDialogError(message);
+    }
+  }, [activeConversationId, deleteDialogMessageId, deleteMessage]);
 
   const handleMarkRead = useCallback(
     (lastReadSeq: number) => {
@@ -832,6 +869,7 @@ export function AppShell({
         onStartEdit={handleStartEditMessage}
         onSaveEdit={handleSaveEditMessage}
         onCancelEdit={handleCancelEditMessage}
+        onRequestDelete={handleRequestDeleteMessage}
         onMediaRejected={handleMediaRejected}
         onActionMenuOpenChange={setIsMessageMenuOpen}
       />
@@ -999,6 +1037,16 @@ export function AppShell({
         onCancel={handleCancelBlockDialog}
         onConfirm={() => {
           void handleConfirmBlockDialog();
+        }}
+      />
+
+      <DeleteMessageDialog
+        open={deleteDialogMessageId !== null}
+        isPending={deleteMessage.isPending}
+        errorMessage={deleteDialogError}
+        onCancel={handleCancelDeleteMessage}
+        onConfirm={() => {
+          void handleConfirmDeleteMessage();
         }}
       />
 
