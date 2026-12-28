@@ -108,6 +108,9 @@ def downgrade() -> None:
     )
     op.drop_column("conversation_members", "last_isolated_message_at")
 
+    op.execute(
+        "DELETE FROM messages WHERE visible_only_to_user_id IS NOT NULL"
+    )
     op.drop_constraint(
         "ck_messages_visible_only_to_sender",
         "messages",
