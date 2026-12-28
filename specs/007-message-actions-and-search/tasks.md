@@ -16,6 +16,7 @@
 ---
 
 ## Phase 1: Setup (Shared Infrastructure)
+**GitHub Issue**: [#102](https://github.com/Valentino-Carmona/RealTimeChat/issues/102)
 
 **Purpose**: Additive semantic CSS tokens and rate-limit rules shared across all `007` user stories (zero new dependencies, zero external services).
 
@@ -25,6 +26,7 @@
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
+**GitHub Issue**: [#103](https://github.com/Valentino-Carmona/RealTimeChat/issues/103)
 
 **Purpose**: Database schema evolution (`0009_message_actions_and_search.py`), shared domain entities/errors/validators, WebSocket event payload extensions, conversation summary capability/deleted-preview projections, and frontend type foundations.
 
@@ -46,6 +48,7 @@
 ---
 
 ## Phase 3: User Story 1 - Edit own messages within 15 minutes (Priority: P1) 🎯 MVP
+**GitHub Issue**: [#104](https://github.com/Valentino-Carmona/RealTimeChat/issues/104)
 
 *Maps to `US-31` (5 SP, High).*
 
@@ -65,6 +68,7 @@
 ---
 
 ## Phase 4: User Story 2 - Delete own messages within 15 minutes (Priority: P1)
+**GitHub Issue**: [#105](https://github.com/Valentino-Carmona/RealTimeChat/issues/105)
 
 *Maps to `US-32` (3 SP, High).*
 
@@ -84,6 +88,7 @@
 ---
 
 ## Phase 5: User Story 3 - Reply by quoting a specific message (Priority: P2)
+**GitHub Issue**: [#106](https://github.com/Valentino-Carmona/RealTimeChat/issues/106)
 
 *Maps to `US-33` (5 SP, Medium; depends on `US-32` for live deletion updates).*
 
@@ -101,6 +106,7 @@
 ---
 
 ## Phase 6: User Story 4 - Search messages within the currently open conversation (Priority: P2)
+**GitHub Issue**: [#107](https://github.com/Valentino-Carmona/RealTimeChat/issues/107)
 
 *Maps to `US-34` (5 SP, Medium; closes `US-13` S2 for cleared DMs and defines group visibility handoff).*
 
@@ -118,6 +124,7 @@
 ---
 
 ## Phase 7: Polish & Cross-Cutting Concerns
+**GitHub Issue**: [#108](https://github.com/Valentino-Carmona/RealTimeChat/issues/108)
 
 **Purpose**: Full end-to-end Playwright verification across desktop and `320px` mobile viewports, WCAG 2.2 AA & multi-tab checks, and execution of all `quickstart.md` quality gates.
 
