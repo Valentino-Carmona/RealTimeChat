@@ -233,6 +233,17 @@ export function AppShell({
     }
   }, [activeConversationId]);
 
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      if (jumpNoticeTimerRef.current !== null) {
+        window.clearTimeout(jumpNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
   const feedItems = flattenMessagePages(messagesQuery.data).map(toUserMessageFeedItem);
 
   const handleSendMessage = useCallback(
