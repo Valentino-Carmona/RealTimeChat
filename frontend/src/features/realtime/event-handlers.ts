@@ -13,6 +13,7 @@ import type {
   ConversationSummaryResponse,
 } from "@/features/conversations/types";
 import { getMessagesQueryKey } from "@/features/messaging/api";
+import { useDraftStore } from "@/features/messaging/draft-store";
 import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
 import type {
   GroupSystemNotice,
@@ -398,6 +399,102 @@ function applyReadStateUpdated(
   }
 }
 
+function formatMessageSnippet(body: string): string {
+  const collapsed = body.replace(/\r\n|\r|\n/g, " ");
+  return collapsed.length > 200 ? `${collapsed.slice(0, 200)}…` : collapsed;
+}
+
+function applyMessageEditedToCaches(
+  queryClient: QueryClient,
+  event: MessageEditedEvent,
+): void {
+  const { conversation_id, message, affected_reply_ids, updated_preview } = event.payload;
+  const affectedReplies = new Set(affected_reply_ids);
+  const snippet = formatMessageSnippet(message.body);
+
+  const messagesKey = getMessagesQueryKey(conversation_id);
+  const currentMessages = queryClient.getQueryData<
+    InfiniteData<MessagePageResponse, string | undefined>
+  >(messagesKey);
+  if (currentMessages) {
+    queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(messagesKey, {
+      ...currentMessages,
+      pages: currentMessages.pages.map((page) => ({
+        ...page,
+        items: page.items.map((item) => {
+          if (item.id === message.id) {
+            return {
+              ...item,
+              body: message.body,
+              edited_at: message.edited_at,
+            };
+          }
+          if (
+            item.quoted_message &&
+            (item.quoted_message.id === message.id || affectedReplies.has(item.id)) &&
+            !item.quoted_message.is_deleted &&
+            item.quoted_message.is_visible_to_viewer
+          ) {
+            return {
+              ...item,
+              quoted_message: {
+                ...item.quoted_message,
+                body_snippet: snippet,
+              },
+            };
+          }
+          return item;
+        }),
+      })),
+    });
+  }
+
+  useDraftStore.getState().updateReplyTargetSnippet(conversation_id, message.id, snippet);
+
+  if (updated_preview !== null) {
+    const convQueries = queryClient.getQueriesData<CachedConversationList>({
+      queryKey: CONVERSATIONS_QUERY_KEY,
+    });
+    for (const [queryKey, data] of convQueries) {
+      if (!data) {
+        continue;
+      }
+      if (queryKey[1] === "detail") {
+        if (queryKey[2] === conversation_id) {
+          queryClient.setQueryData(queryKey, {
+            ...(data as unknown as ExtendedConversationItem),
+            last_message_preview: updated_preview,
+            last_message_is_deleted: false,
+          });
+        }
+        continue;
+      }
+      const updateItem = (item: ExtendedConversationItem): ExtendedConversationItem =>
+        item.id === conversation_id
+          ? {
+              ...item,
+              last_message_preview: updated_preview,
+              last_message_is_deleted: false,
+            }
+          : item;
+      if (isInfiniteData(data)) {
+        queryClient.setQueryData(queryKey, {
+          ...data,
+          pages: data.pages.map((page) => ({
+            ...page,
+            items: (page.items as ExtendedConversationItem[]).map(updateItem),
+          })),
+        });
+      } else if ("items" in data && Array.isArray(data.items)) {
+        queryClient.setQueryData(queryKey, {
+          ...data,
+          items: (data.items as ExtendedConversationItem[]).map(updateItem),
+        });
+      }
+    }
+  }
+}
+
 export function applyRealtimeServerEvent(
   queryClient: QueryClient,
   event: RealtimeServerEvent,
@@ -406,6 +503,9 @@ export function applyRealtimeServerEvent(
     case "message_created":
       upsertConversationSnapshotInCache(queryClient, event.payload.conversation);
       applyMessageCreatedToMessagesCache(queryClient, event);
+      return;
+    case "message_edited":
+      applyMessageEditedToCaches(queryClient, event);
       return;
     case "read_state_updated":
       applyReadStateUpdated(queryClient, event);
@@ -427,7 +527,6 @@ export function applyRealtimeServerEvent(
       return;
     case "connected":
     case "pong":
-    case "message_edited":
     case "message_deleted":
     case "group_updated":
       return;

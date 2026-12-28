@@ -207,3 +207,72 @@ export function useSendMessage(conversationId: string) {
     },
   });
 }
+
+export interface EditMessageVariables {
+  readonly messageId: string;
+  readonly body: string;
+}
+
+export function useEditMessage(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ messageId, body }: EditMessageVariables) =>
+      apiRequest<MessageItemResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+        {
+          method: "PATCH",
+          body: { body },
+        },
+      ),
+    onSuccess: (updatedMessage) => {
+      const collapsedSnippet = updatedMessage.body.replace(/\r\n|\r|\n/g, " ");
+      const formattedSnippet =
+        collapsedSnippet.length > 200
+          ? `${collapsedSnippet.slice(0, 200)}…`
+          : collapsedSnippet;
+
+      const key = getMessagesQueryKey(conversationId);
+      queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(
+        key,
+        (current) => {
+          if (!current) {
+            return current;
+          }
+          return {
+            ...current,
+            pages: current.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) => {
+                if (item.id === updatedMessage.id) {
+                  return {
+                    ...item,
+                    body: updatedMessage.body,
+                    edited_at: updatedMessage.edited_at ?? item.edited_at ?? null,
+                    is_deleted: updatedMessage.is_deleted ?? item.is_deleted ?? false,
+                    deleted_at: updatedMessage.deleted_at ?? item.deleted_at ?? null,
+                  };
+                }
+                if (
+                  item.quoted_message &&
+                  item.quoted_message.id === updatedMessage.id &&
+                  !item.quoted_message.is_deleted &&
+                  item.quoted_message.is_visible_to_viewer
+                ) {
+                  return {
+                    ...item,
+                    quoted_message: {
+                      ...item.quoted_message,
+                      body_snippet: formattedSnippet,
+                    },
+                  };
+                }
+                return item;
+              }),
+            })),
+          };
+        },
+      );
+    },
+  });
+}
