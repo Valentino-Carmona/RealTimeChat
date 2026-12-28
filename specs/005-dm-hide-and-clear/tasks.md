@@ -157,3 +157,12 @@
 1. Deliver Phase 3 (`US-13` Clear DM) → verified checkpoint.
 2. Deliver Phase 4 (`US-12` Hide DM) → verified checkpoint (including interaction with cleared DMs, unread preservation, search/direct-link reopen, and incoming-message reappearance).
 3. Deliver Phase 5 (`T025`–`T027`) → full Playwright E2E (`V-01`–`V-08`) and CI parity across `001`–`005`.
+
+
+---
+
+## Phase 6: Convergence
+**GitHub Issue**: [#90](https://github.com/Valentino-Carmona/RealTimeChat/issues/90)
+
+- [X] T028 Remove permanent `clearGeneration > 0` suppression of `initialFirstUnreadSeq` and `initialUnreadCount` on `MessageFeed` in `frontend/src/features/shell/AppShell.tsx` (relying on `key={`${activeConversation.id}:${clearGeneration}`}` and cleared cache state) and add a regression test in `frontend/tests/unit/app-shell-hide-clear.test.tsx` verifying that reopening a previously cleared DM with fresh post-clear unread messages in the same session displays the `"Unread messages"` divider and marks read on open per Constitution II / FR-015 / INV-4 (partial)
+- [X] T029 Avoid rendering duplicate `role="alert"` `actionErrorNotice` regions simultaneously in desktop `ShellSidebar` and `ConversationPanel` in `frontend/src/features/shell/AppShell.tsx` when a conversation is open, and add a desktop open-DM error assertion in `frontend/tests/unit/app-shell-hide-clear.test.tsx` per FR-019 / FR-021 / INV-8 (partial)

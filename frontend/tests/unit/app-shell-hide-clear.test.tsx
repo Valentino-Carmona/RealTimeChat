@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { type InfiniteData, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -353,6 +353,130 @@ describe("AppShell clear conversation (US-13)", () => {
       "Could not clear this chat. Please check your connection and try again.",
     );
   });
+
+  it("shows Unread messages divider and marks read when reopening a previously cleared DM with fresh post-clear unread messages in the same session", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(fetch);
+    const readPayloads: Array<{ last_read_seq?: number }> = [];
+    let isCleared = false;
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/clear")) {
+        isCleared = true;
+        return new Response(
+          JSON.stringify({
+            conversation_id: "conv-1",
+            cleared_at: "2026-12-27T12:00:00Z",
+            cleared_before_seq: 2,
+            last_read_seq: 2,
+            unread_count: 0,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/read")) {
+        const body = init?.body ? (JSON.parse(String(init.body)) as { last_read_seq?: number }) : {};
+        readPayloads.push(body);
+        return new Response(
+          JSON.stringify({
+            conversation_id: "conv-1",
+            last_read_seq: body.last_read_seq ?? 3,
+            unread_count: 0,
+            first_unread_seq: null,
+            last_read_at: "2026-12-27T12:05:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/messages")) {
+        const items = isCleared
+          ? [
+              {
+                id: "m-3",
+                seq: 3,
+                conversation_id: "conv-1",
+                sender_id: "user-bob",
+                sender_display_name: "Bob Chen",
+                body: "Fresh message after clear",
+                created_at: "2026-12-27T12:01:00Z",
+              },
+            ]
+          : makeMessagesPage().pages[0]!.items;
+        return new Response(
+          JSON.stringify({ items, has_more: false, next_cursor: null }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    const { queryClient } = renderReactiveShell({ initialPath: "/conversations/conv-1", width: 1280 });
+    expect(await screen.findByText("Message 1 from Bob")).toBeInTheDocument();
+
+    // Clear conv-1
+    await user.click(screen.getByRole("button", { name: "Conversation options" }));
+    await user.click(screen.getByRole("menuitem", { name: "Clear chat" }));
+    await user.click(screen.getByRole("button", { name: "Clear chat" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("No messages yet. Say hello to start the conversation.")).toBeInTheDocument();
+    });
+    expect(useRealtimeControlStore.getState().clearGenerationById["conv-1"]).toBe(1);
+
+    // Switch away to conv-2 so conv-1 unmounts
+    await user.click(screen.getByRole("button", { name: /^Carol Diaz/ }));
+    expect(await screen.findByRole("heading", { name: "Carol Diaz" })).toBeInTheDocument();
+    readPayloads.length = 0;
+
+    // A fresh post-clear message arrives while conv-1 is closed
+    act(() => {
+      applyRealtimeServerEvent(queryClient, {
+        v: 1,
+        type: "message_created",
+        event_id: "evt-post-clear-unread",
+        occurred_at: "2026-12-27T12:01:00Z",
+        payload: {
+          conversation: {
+            id: "conv-1",
+            type: "dm",
+            title: "Bob Chen",
+            partner: {
+              id: "user-bob",
+              display_name: "Bob Chen",
+              username: "bob_c",
+            },
+            created_at: "2026-12-27T10:00:00Z",
+            last_message_at: "2026-12-27T12:01:00Z",
+            effective_activity_at: "2026-12-27T12:01:00Z",
+            last_message_preview: "Fresh message after clear",
+            last_message_sender_id: "user-bob",
+            unread_count: 1,
+            first_unread_seq: 3,
+            last_read_seq: 2,
+          },
+          message: {
+            id: "m-3",
+            seq: 3,
+            conversation_id: "conv-1",
+            sender_id: "user-bob",
+            sender_display_name: "Bob Chen",
+            body: "Fresh message after clear",
+            created_at: "2026-12-27T12:01:00Z",
+          },
+        },
+      });
+    });
+
+    // Reopen conv-1 in the same session (clearGeneration is still 1)
+    await user.click(screen.getByRole("button", { name: /^Bob Chen/ }));
+    const main = screen.getByRole("main");
+    expect(await within(main).findByText("Fresh message after clear")).toBeInTheDocument();
+    expect(within(main).getByText("Unread messages")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(readPayloads.some((p) => p.last_read_seq === 3)).toBe(true);
+    });
+  });
 });
 
 function renderReactiveShell({
@@ -663,5 +787,47 @@ describe("AppShell hide conversation (US-12)", () => {
     );
     expect(screen.getByRole("button", { name: /^Bob Chen/ })).toBeInTheDocument();
     expect(useDraftStore.getState().getDraft("conv-1")).toBe("keep draft on hide error");
+  });
+
+  it("renders exactly one role=alert error notice on desktop when an open DM action fails", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/clear")) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: "rate_limited",
+              message: "Too many requests. Please try again later.",
+              field_errors: {},
+            },
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/messages")) {
+        return new Response(JSON.stringify(makeMessagesPage().pages[0]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderReactiveShell({ initialPath: "/conversations/conv-1", width: 1280 });
+    expect(await screen.findByText("Message 1 from Bob")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Conversation options" }));
+    await user.click(screen.getByRole("menuitem", { name: "Clear chat" }));
+    await user.click(screen.getByRole("button", { name: "Clear chat" }));
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent("Too many requests. Please try again later.");
+    expect(within(screen.getByRole("main")).getByRole("alert")).toBe(alerts[0]);
+    expect(
+      within(screen.getByRole("complementary", { name: "Conversations" })).queryByRole("alert"),
+    ).not.toBeInTheDocument();
   });
 });
