@@ -12,7 +12,11 @@ import type {
   ConversationListResponse,
   ConversationSummaryResponse,
 } from "@/features/conversations/types";
-import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
+import type {
+  DeleteMessageResponse,
+  MessageItemResponse,
+  MessagePageResponse,
+} from "@/features/messaging/types";
 import { apiRequest } from "@/lib/api-client";
 
 export const MESSAGES_QUERY_KEY = ["messages"] as const;
@@ -264,6 +268,59 @@ export function useEditMessage(conversationId: string) {
                     quoted_message: {
                       ...item.quoted_message,
                       body_snippet: formattedSnippet,
+                    },
+                  };
+                }
+                return item;
+              }),
+            })),
+          };
+        },
+      );
+    },
+  });
+}
+
+export function useDeleteMessage(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (messageId: string) =>
+      apiRequest<DeleteMessageResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+        {
+          method: "DELETE",
+        },
+      ),
+    onSuccess: (deleted) => {
+      const key = getMessagesQueryKey(conversationId);
+      queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(
+        key,
+        (current) => {
+          if (!current) {
+            return current;
+          }
+          return {
+            ...current,
+            pages: current.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) => {
+                if (item.id === deleted.id) {
+                  return {
+                    ...item,
+                    body: deleted.body,
+                    is_deleted: true,
+                    deleted_at: deleted.deleted_at,
+                    edited_at: null,
+                  };
+                }
+                if (item.quoted_message && item.quoted_message.id === deleted.id) {
+                  return {
+                    ...item,
+                    quoted_message: {
+                      ...item.quoted_message,
+                      is_deleted: true,
+                      body_snippet: null,
                     },
                   };
                 }
