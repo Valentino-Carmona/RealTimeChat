@@ -125,6 +125,7 @@ class MessagingRepository:
                         MessageModel.id == quoted_message_id,
                         MessageModel.conversation_id == conversation_id,
                     )
+                    .with_for_update(read=True, of=MessageModel)
                 )
             ).one_or_none()
             if quoted_row is None or quoted_row.deleted_at is not None:
