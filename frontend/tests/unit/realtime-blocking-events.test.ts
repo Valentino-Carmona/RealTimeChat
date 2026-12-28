@@ -1,6 +1,10 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
-import { BLOCKS_QUERY_KEY, applyUserBlockedToCache } from "@/features/blocking/api";
+import {
+  BLOCKS_QUERY_KEY,
+  applyUserBlockedToCache,
+  applyUserUnblockedToCache,
+} from "@/features/blocking/api";
 import type { BlockedUsersListResponse } from "@/features/blocking/types";
 import { CONVERSATIONS_QUERY_KEY } from "@/features/conversations/api";
 import type {
@@ -201,5 +205,110 @@ describe("realtime user_blocked event and cache helpers", () => {
       "all",
     ]);
     expect(list?.items[0]?.is_blocked_by_me).toBe(true);
+  });
+});
+
+describe("realtime user_unblocked event and cache helpers", () => {
+  it("parses valid user_unblocked v1 event and rejects invalid payloads", () => {
+    const valid = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "user_unblocked",
+        event_id: "evt-u1",
+        occurred_at: "2026-12-27T12:15:00Z",
+        payload: { unblocked_user_id: "user-bob" },
+      }),
+    );
+    expect(valid).not.toBeNull();
+    expect(valid?.type).toBe("user_unblocked");
+
+    expect(
+      parseRealtimeServerEvent(
+        JSON.stringify({
+          v: 1,
+          type: "user_unblocked",
+          event_id: "evt-u2",
+          occurred_at: "2026-12-27T12:15:00Z",
+          payload: { unblocked_user_id: "" },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("removes unblocked_user_id from blocks cache and clears is_blocked_by_me without touching metadata", () => {
+    const queryClient = new QueryClient();
+    const bobConv = makeConversation({ is_blocked_by_me: true });
+    const carolConv = makeConversation({
+      id: "conv-carol",
+      partner: { id: "user-carol", display_name: "Carol", username: "carol" },
+      last_message_preview: "Hi Carol",
+      unread_count: 0,
+      is_blocked_by_me: true,
+    });
+
+    queryClient.setQueryData<BlockedUsersListResponse>(BLOCKS_QUERY_KEY, {
+      items: [
+        {
+          id: "user-bob",
+          display_name: "Bob",
+          username: "Bob_Two",
+          blocked_at: "2026-12-27T12:00:00Z",
+        },
+        {
+          id: "user-carol",
+          display_name: "Carol",
+          username: "carol",
+          blocked_at: "2026-12-27T11:00:00Z",
+        },
+      ],
+    });
+    queryClient.setQueryData<ConversationListResponse>([...CONVERSATIONS_QUERY_KEY, "all"], {
+      items: [bobConv, carolConv],
+      has_more: false,
+      next_cursor: null,
+    });
+    queryClient.setQueryData<ConversationSummaryResponse>(
+      [...CONVERSATIONS_QUERY_KEY, "detail", "conv-bob"],
+      bobConv,
+    );
+
+    const parsed = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "user_unblocked",
+        event_id: "evt-u3",
+        occurred_at: "2026-12-27T12:15:00Z",
+        payload: { unblocked_user_id: "user-bob" },
+      }),
+    );
+    expect(parsed).not.toBeNull();
+    applyRealtimeServerEvent(queryClient, parsed!);
+
+    // Repeated application is idempotent.
+    applyUserUnblockedToCache(queryClient, "user-bob");
+
+    const blocks = queryClient.getQueryData<BlockedUsersListResponse>(BLOCKS_QUERY_KEY);
+    expect(blocks?.items.map((u) => u.id)).toEqual(["user-carol"]);
+
+    const list = queryClient.getQueryData<ConversationListResponse>([
+      ...CONVERSATIONS_QUERY_KEY,
+      "all",
+    ]);
+    const updatedBob = list?.items.find((c) => c.id === "conv-bob");
+    expect(updatedBob?.is_blocked_by_me).toBe(false);
+    expect(updatedBob?.last_message_preview).toBe("Hello before block");
+    expect(updatedBob?.last_message_at).toBe("2026-12-27T11:00:00Z");
+    expect(updatedBob?.unread_count).toBe(2);
+    expect(updatedBob?.is_hidden).toBe(false);
+
+    const updatedCarol = list?.items.find((c) => c.id === "conv-carol");
+    expect(updatedCarol?.is_blocked_by_me).toBe(true);
+
+    const detailBob = queryClient.getQueryData<ConversationSummaryResponse>([
+      ...CONVERSATIONS_QUERY_KEY,
+      "detail",
+      "conv-bob",
+    ]);
+    expect(detailBob?.is_blocked_by_me).toBe(false);
   });
 });
