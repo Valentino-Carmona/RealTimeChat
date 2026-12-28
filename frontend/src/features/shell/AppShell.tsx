@@ -1,4 +1,4 @@
-import { ArrowLeft, Ban, EyeOff, Trash2, User, UserCheck, X } from "lucide-react";
+import { ArrowLeft, Ban, EyeOff, Search, Trash2, User, UserCheck, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Alert } from "@/components/ui/alert";
@@ -27,9 +27,11 @@ import {
   flattenMessagePages,
   useDeleteMessage,
   useEditMessage,
+  useMessageSearchQuery,
   useMessagesInfiniteQuery,
   useSendMessage,
 } from "@/features/messaging/api";
+import { ConversationSearchBar } from "@/features/messaging/components/ConversationSearchBar";
 import { DeleteMessageDialog } from "@/features/messaging/components/DeleteMessageDialog";
 import { MessageComposer } from "@/features/messaging/components/MessageComposer";
 import { MessageFeed } from "@/features/messaging/components/MessageFeed";
@@ -140,10 +142,15 @@ export function AppShell({
   const [isMessageMenuOpen, setIsMessageMenuOpen] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [jumpNotice, setJumpNotice] = useState<string | null>(null);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchRawQuery, setSearchRawQuery] = useState("");
+  const [searchDebouncedQuery, setSearchDebouncedQuery] = useState("");
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
   const highlightTimerRef = useRef<number | null>(null);
   const jumpNoticeTimerRef = useRef<number | null>(null);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const searchToggleRef = useRef<HTMLButtonElement | null>(null);
   const identityTriggerRef = useRef<HTMLButtonElement | null>(null);
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
   const directLinkUnhiddenRef = useRef<string | null>(null);
@@ -156,7 +163,8 @@ export function AppShell({
     isSidebarMenuOpen ||
     isMessageMenuOpen ||
     editingMessageId !== null ||
-    deleteDialogMessageId !== null;
+    deleteDialogMessageId !== null ||
+    isSearchOpen;
   const isControlledFilter = onFilterChange !== undefined;
   const effectiveFilter = isControlledFilter ? (activeFilter ?? "all") : internalFilter;
   const handleFilterChange = onFilterChange ?? setInternalFilter;
@@ -215,6 +223,9 @@ export function AppShell({
   const sendMessage = useSendMessage(activeConversationId ?? "");
   const editMessage = useEditMessage(activeConversationId ?? "");
   const deleteMessage = useDeleteMessage(activeConversationId ?? "");
+  const messageSearchQuery = useMessageSearchQuery(activeConversationId, searchDebouncedQuery, {
+    enabled: Boolean(user) && activeConversationId !== null && isSearchOpen,
+  });
 
   useEffect(() => {
     setEditingMessageId(null);
@@ -223,6 +234,10 @@ export function AppShell({
     setIsMessageMenuOpen(false);
     setHighlightedMessageId(null);
     setJumpNotice(null);
+    setIsSearchOpen(false);
+    setSearchRawQuery("");
+    setSearchDebouncedQuery("");
+    setActiveSearchIndex(0);
     if (highlightTimerRef.current !== null) {
       window.clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
@@ -297,11 +312,10 @@ export function AppShell({
     [activeConversationId],
   );
 
-  const handleJumpToMessage = useCallback(
-    async (targetMessageId: string) => {
+  const ensureMessageLoaded = useCallback(
+    async (targetMessageId: string): Promise<boolean> => {
       if (feedItems.some((item) => item.id === targetMessageId)) {
-        triggerMessageHighlight(targetMessageId);
-        return;
+        return true;
       }
 
       let hasMore = Boolean(messagesQuery.hasNextPage);
@@ -314,16 +328,96 @@ export function AppShell({
           page.items.some((item) => item.id === targetMessageId),
         );
         if (found) {
-          triggerMessageHighlight(targetMessageId);
-          return;
+          return true;
         }
         hasMore = Boolean(result.hasNextPage);
       }
 
-      showTemporaryJumpNotice("Original message unavailable");
+      return false;
     },
-    [feedItems, messagesQuery, showTemporaryJumpNotice, triggerMessageHighlight],
+    [feedItems, messagesQuery],
   );
+
+  const handleJumpToMessage = useCallback(
+    async (targetMessageId: string) => {
+      const found = await ensureMessageLoaded(targetMessageId);
+      if (found) {
+        triggerMessageHighlight(targetMessageId);
+      } else {
+        showTemporaryJumpNotice("Original message unavailable");
+      }
+    },
+    [ensureMessageLoaded, showTemporaryJumpNotice, triggerMessageHighlight],
+  );
+
+  const searchMatches = messageSearchQuery.data?.matches ?? [];
+  const searchTotalMatches = messageSearchQuery.data?.total_matches ?? 0;
+  const boundedSearchIndex =
+    searchMatches.length > 0 ? Math.min(activeSearchIndex, searchMatches.length - 1) : 0;
+  const activeSearchMessageId =
+    isSearchOpen && searchDebouncedQuery.length > 0 && searchMatches.length > 0
+      ? (searchMatches[boundedSearchIndex]?.id ?? null)
+      : null;
+
+  useEffect(() => {
+    setActiveSearchIndex(0);
+  }, [searchDebouncedQuery, activeConversationId]);
+
+  useEffect(() => {
+    if (!activeSearchMessageId) {
+      return;
+    }
+    void ensureMessageLoaded(activeSearchMessageId);
+  }, [activeSearchMessageId, ensureMessageLoaded]);
+
+  const handleToggleSearch = useCallback(() => {
+    setIsSearchOpen((prev) => {
+      if (prev) {
+        setSearchRawQuery("");
+        setSearchDebouncedQuery("");
+        setActiveSearchIndex(0);
+        return false;
+      }
+      return true;
+    });
+  }, []);
+
+  const handleCloseSearch = useCallback(() => {
+    setIsSearchOpen(false);
+    setSearchRawQuery("");
+    setSearchDebouncedQuery("");
+    setActiveSearchIndex(0);
+  }, []);
+
+  const handleSearchQueryChange = useCallback((nextRaw: string) => {
+    setSearchRawQuery(nextRaw);
+    if (nextRaw.trim().length === 0) {
+      setSearchDebouncedQuery("");
+      setActiveSearchIndex(0);
+    }
+  }, []);
+
+  const handleNextSearchMatch = useCallback(() => {
+    if (searchMatches.length <= 1) {
+      return;
+    }
+    const nextIndex = (boundedSearchIndex + 1) % searchMatches.length;
+    setActiveSearchIndex(nextIndex);
+  }, [boundedSearchIndex, searchMatches.length]);
+
+  const handlePreviousSearchMatch = useCallback(() => {
+    if (searchMatches.length <= 1) {
+      return;
+    }
+    const prevIndex = (boundedSearchIndex - 1 + searchMatches.length) % searchMatches.length;
+    setActiveSearchIndex(prevIndex);
+  }, [boundedSearchIndex, searchMatches.length]);
+
+  const searchErrorMessage = messageSearchQuery.isError
+    ? messageSearchQuery.error instanceof ApiError
+      ? messageSearchQuery.error.message
+      : "Search could not be completed. Please try again."
+    : null;
 
   const handleStartEditMessage = useCallback((messageId: string) => {
     setEditingMessageId(messageId);
@@ -931,6 +1025,43 @@ export function AppShell({
     </Button>
   );
 
+  const activeSearchToggleButton = activeConversation ? (
+    <Button
+      ref={searchToggleRef}
+      type="button"
+      variant="ghost"
+      size="icon"
+      aria-label="Search messages in conversation"
+      aria-expanded={isSearchOpen}
+      onClick={handleToggleSearch}
+      className="min-h-11 min-w-11 shrink-0 focus-visible:ring-offset-card"
+    >
+      <Search aria-hidden="true" className="h-5 w-5" />
+    </Button>
+  ) : null;
+
+  const activeSearchBar =
+    activeConversation && isSearchOpen ? (
+      <ConversationSearchBar
+        query={searchRawQuery}
+        onQueryChange={handleSearchQueryChange}
+        onDebouncedQueryChange={setSearchDebouncedQuery}
+        totalMatches={searchTotalMatches}
+        activeIndex={boundedSearchIndex}
+        hasCompletedSearch={
+          searchDebouncedQuery.length > 0 &&
+          messageSearchQuery.isFetched &&
+          !messageSearchQuery.isError
+        }
+        isLoading={messageSearchQuery.isFetching}
+        errorMessage={searchErrorMessage}
+        onPrevious={handlePreviousSearchMatch}
+        onNext={handleNextSearchMatch}
+        onClose={handleCloseSearch}
+        restoreFocusRef={searchToggleRef}
+      />
+    ) : null;
+
   const activeHeaderActionsMenu =
     activeConversation && activeHeaderMenuItems.length > 0 ? (
       <ConversationActionMenu
@@ -967,6 +1098,8 @@ export function AppShell({
         canReply={!activeConversation.isBlockedByMe}
         editingMessageId={editingMessageId}
         highlightedMessageId={highlightedMessageId}
+        searchHighlightQuery={isSearchOpen ? searchDebouncedQuery : undefined}
+        activeSearchMessageId={activeSearchMessageId}
         jumpNotice={jumpNotice}
         onReply={handleReplyToMessage}
         onJumpToMessage={(id) => {
@@ -1058,6 +1191,8 @@ export function AppShell({
                 activeConversation.type !== "group" ? handleOpenProfile : undefined
               }
               profilePopover={activeProfilePopover}
+              searchToggleButton={activeSearchToggleButton}
+              searchBar={activeSearchBar}
               actionsMenu={activeHeaderActionsMenu}
               errorNotice={actionErrorNotice}
               feed={activeFeedElement}
@@ -1089,6 +1224,8 @@ export function AppShell({
           onOpenProfile={activeConversation.type !== "group" ? handleOpenProfile : undefined}
           profilePopover={activeProfilePopover}
           backButton={mobileBackButton}
+          searchToggleButton={activeSearchToggleButton}
+          searchBar={activeSearchBar}
           actionsMenu={activeHeaderActionsMenu}
           errorNotice={actionErrorNotice}
           feed={activeFeedElement}

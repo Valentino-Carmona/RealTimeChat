@@ -2,6 +2,7 @@ import {
   type InfiniteData,
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import {
@@ -17,14 +18,44 @@ import type {
   DeleteMessageResponse,
   MessageItemResponse,
   MessagePageResponse,
+  MessageSearchResponse,
 } from "@/features/messaging/types";
 import { apiRequest } from "@/lib/api-client";
 
 export const MESSAGES_QUERY_KEY = ["messages"] as const;
+export const MESSAGE_SEARCH_QUERY_KEY = ["message-search"] as const;
 export const DEFAULT_MESSAGES_PAGE_SIZE = 50;
 
 export function getMessagesQueryKey(conversationId: string) {
   return [...MESSAGES_QUERY_KEY, conversationId] as const;
+}
+
+export function getMessageSearchQueryKey(conversationId: string, query: string) {
+  return [...MESSAGE_SEARCH_QUERY_KEY, conversationId, query] as const;
+}
+
+export function useMessageSearchQuery(
+  conversationId: string | null,
+  trimmedQuery: string,
+  options?: { enabled?: boolean },
+) {
+  const isEnabled =
+    (options?.enabled ?? true) && conversationId !== null && trimmedQuery.length > 0;
+
+  return useQuery<MessageSearchResponse, Error>({
+    queryKey: conversationId
+      ? getMessageSearchQueryKey(conversationId, trimmedQuery)
+      : [...MESSAGE_SEARCH_QUERY_KEY, "none", trimmedQuery],
+    enabled: isEnabled,
+    retry: false,
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ q: trimmedQuery });
+      return apiRequest<MessageSearchResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId!)}/messages/search?${params.toString()}`,
+        { signal },
+      );
+    },
+  });
 }
 
 export function useMessagesInfiniteQuery(

@@ -28,6 +28,8 @@ export interface MessageFeedProps {
   readonly canReply?: boolean;
   readonly editingMessageId?: string | null;
   readonly highlightedMessageId?: string | null;
+  readonly searchHighlightQuery?: string;
+  readonly activeSearchMessageId?: string | null;
   readonly jumpNotice?: string | null;
   readonly onReply?: (item: UserMessageFeedItem) => void;
   readonly onJumpToMessage?: (messageId: string) => void;
@@ -71,6 +73,8 @@ export function MessageFeed({
   canReply = true,
   editingMessageId = null,
   highlightedMessageId = null,
+  searchHighlightQuery,
+  activeSearchMessageId = null,
   jumpNotice = null,
   onReply,
   onJumpToMessage,
@@ -229,9 +233,10 @@ export function MessageFeed({
     lastItem,
   ]);
 
-  // Scroll highlighted message into view when jumping to a quoted original.
+  // Scroll highlighted or active search message into view when jumping.
+  const scrollTargetMessageId = highlightedMessageId ?? activeSearchMessageId;
   useEffect(() => {
-    if (!highlightedMessageId) {
+    if (!scrollTargetMessageId) {
       return;
     }
     const scroller = scrollRef.current;
@@ -239,7 +244,7 @@ export function MessageFeed({
       return;
     }
     const targetEl = scroller.querySelector(
-      `[data-testid="message-bubble-${highlightedMessageId}"]`,
+      `[data-testid="message-bubble-${scrollTargetMessageId}"]`,
     );
     if (targetEl && typeof targetEl.scrollIntoView === "function") {
       targetEl.scrollIntoView({
@@ -247,7 +252,7 @@ export function MessageFeed({
         block: "center",
       });
     }
-  }, [highlightedMessageId, items.length]);
+  }, [scrollTargetMessageId, items.length]);
 
   // Dismiss divider and scroll to bottom when parent signals an own send.
   useEffect(() => {
@@ -494,6 +499,8 @@ export function MessageFeed({
           canReply={canReply}
           isEditing={editingMessageId === item.id}
           isHighlighted={highlightedMessageId === item.id}
+          searchHighlightQuery={searchHighlightQuery}
+          isSearchActive={activeSearchMessageId === item.id}
           onReply={onReply}
           onJumpToMessage={onJumpToMessage}
           onStartEdit={onStartEdit}
