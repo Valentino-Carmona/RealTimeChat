@@ -946,6 +946,8 @@ test.describe("Direct message hide and clear E2E journeys (V-01..V-08)", () => {
     const headerTrigger = page.getByRole("button", { name: "Conversation options" });
     await headerTrigger.focus();
     await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "View profile" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("menuitem", { name: "Hide chat" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("menuitem", { name: "Clear chat" })).toBeFocused();
