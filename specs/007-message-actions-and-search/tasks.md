@@ -179,7 +179,7 @@
 ## Phase 8: Convergence
 **GitHub Issue**: [#116](https://github.com/Valentino-Carmona/RealTimeChat/issues/116)
 
-- [ ] T036 [CRITICAL] Enforce `visible_only_to_user_id` isolation on `QuotedMessagePayload` in `MessagingService.send_message` (`backend/app/modules/messaging/application/service.py` and `backend/app/modules/messaging/infrastructure/repository.py`) with a post-unblock live WebSocket integration test per Constitution III (partial)
+- [X] T036 [CRITICAL] Enforce `visible_only_to_user_id` isolation on `QuotedMessagePayload` in `MessagingService.send_message` (`backend/app/modules/messaging/application/service.py` and `backend/app/modules/messaging/infrastructure/repository.py`) with a post-unblock live WebSocket integration test per Constitution III (partial)
 - [ ] T037 Exclude participants whose DM clear cutoff (`cleared_at`, `cleared_before_seq`) hides the edited or deleted message from `recipient_ids` in `MessagingRepository._resolve_latest_for_viewers` (`backend/app/modules/messaging/infrastructure/repository.py`) with a cleared-DM live WebSocket integration test per FR-003, FR-009, INV-8 (partial)
 - [ ] T038 Reset `last_message_is_deleted: false` in `useSendMessage.onSuccess` conversation cache updates (`frontend/src/features/messaging/api.ts`) so newly sent messages after a deleted latest message immediately preserve the `"You: "` sidebar prefix per FR-013 (partial)
 - [ ] T039 Hydrate viewer-scoped `quoted_message` on the `MessageRecord` returned by `MessagingRepository.edit_message` (`backend/app/modules/messaging/infrastructure/repository.py`) when editing a message that quotes an earlier message per contracts/rest-api.md §1.1 (partial)

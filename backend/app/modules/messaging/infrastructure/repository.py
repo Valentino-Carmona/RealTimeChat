@@ -378,12 +378,19 @@ class MessagingRepository:
             )
         return items, has_more
 
-    async def get_message_created_at(self, message_id: UUID) -> datetime | None:
-        return (
+    async def get_message_visibility_meta(
+        self, message_id: UUID
+    ) -> tuple[datetime, UUID | None] | None:
+        row = (
             await self._session.execute(
-                select(MessageModel.created_at).where(MessageModel.id == message_id)
+                select(MessageModel.created_at, MessageModel.visible_only_to_user_id).where(
+                    MessageModel.id == message_id
+                )
             )
-        ).scalar_one_or_none()
+        ).one_or_none()
+        if row is None:
+            return None
+        return (row.created_at, row.visible_only_to_user_id)
 
     async def _resolve_latest_for_viewers(
         self,

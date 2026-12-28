@@ -1872,3 +1872,88 @@ async def test_search_messages_auth_non_participant_and_rate_limit(
     assert throttled.status_code == 429, throttled.text
     assert throttled.json()["error"]["code"] == "rate_limited"
     assert int(throttled.headers["retry-after"]) >= 1
+
+
+def test_quoted_reply_post_unblock_ws_hides_isolated_original_from_blocker(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = ws_env
+    alice = _sync_register(
+        tc,
+        display_name="Alice Unblock WS",
+        username="alice_ub_ws",
+        email="alice_ub_ws@example.com",
+    )
+    bob = _sync_register(
+        tc,
+        display_name="Bob Unblock WS",
+        username="bob_ub_ws",
+        email="bob_ub_ws@example.com",
+    )
+    dm_resp = tc.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": bob["user"]["id"]},
+        headers=_auth_headers(alice),
+    )
+    assert dm_resp.status_code in {200, 201}
+    conv_id = str(dm_resp.json()["conversation"]["id"])
+
+    # Alice blocks Bob, Bob sends an isolated message only visible to Bob.
+    blk = tc.put(
+        f"/api/v1/blocks/{bob['user']['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert blk.status_code == 200, blk.text
+
+    isolated_resp = tc.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Secret isolated message during block"},
+        headers=_auth_headers(bob),
+    )
+    assert isolated_resp.status_code == 201, isolated_resp.text
+    isolated = isolated_resp.json()
+
+    # Alice unblocks Bob so subsequent messages from Bob are broadcast to Alice too.
+    unblk = tc.delete(
+        f"/api/v1/blocks/{bob['user']['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert unblk.status_code == 200, unblk.text
+
+    t_a = _issue_ticket(tc, alice["access_token"])
+    t_b = _issue_ticket(tc, bob["access_token"])
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={t_a}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_a,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={t_b}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_b,
+    ):
+        assert ws_a.receive_json()["type"] == "connected"
+        assert ws_b.receive_json()["type"] == "connected"
+
+        reply_resp = tc.post(
+            f"/api/v1/conversations/{conv_id}/messages",
+            json={
+                "body": "Public follow-up quoting isolated",
+                "quoted_message_id": isolated["id"],
+            },
+            headers=_auth_headers(bob),
+        )
+        assert reply_resp.status_code == 201, reply_resp.text
+
+        # Bob (author of the isolated message) sees the quoted snippet.
+        bob_evt = ws_b.receive_json()
+        assert bob_evt["type"] == "message_created"
+        bob_quote = bob_evt["payload"]["message"]["quoted_message"]
+        assert bob_quote["is_visible_to_viewer"] is True
+        assert bob_quote["body_snippet"] == "Secret isolated message during block"
+
+        # Alice (former blocker) receives the new message, but NOT the isolated quote snippet.
+        alice_evt = ws_a.receive_json()
+        assert alice_evt["type"] == "message_created"
+        alice_quote = alice_evt["payload"]["message"]["quoted_message"]
+        assert alice_quote["is_visible_to_viewer"] is False
+        assert alice_quote["body_snippet"] is None
