@@ -22,6 +22,7 @@ from app.modules.accounts.domain.ports import EmailSender
 from app.modules.accounts.infrastructure.brevo_email import BrevoEmailSender
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 from app.modules.accounts.infrastructure.security import get_dummy_password_hash
+from app.modules.blocking.api.router import blocking_router
 from app.modules.conversations.api.router import conversations_router, search_router
 from app.modules.messaging.api.router import messaging_router
 from app.modules.messaging.api.test_router import test_messaging_router
@@ -249,6 +250,7 @@ def create_app(
         return JSONResponse(status_code=status.HTTP_200_OK, content={"status": "ok"})
 
     app.include_router(accounts_router)
+    app.include_router(blocking_router)
     app.include_router(conversations_router)
     app.include_router(search_router)
     app.include_router(messaging_router)
