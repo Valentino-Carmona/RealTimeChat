@@ -6,7 +6,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import USER_BLOCK_USER_RULE, USER_UNBLOCK_USER_RULE, RateLimiter
+from app.core.rate_limit import (
+    USER_BLOCK_USER_RULE,
+    USER_BLOCKS_LIST_USER_RULE,
+    USER_UNBLOCK_USER_RULE,
+    RateLimiter,
+)
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.blocking.domain.entities import (
     BlockActionResult,
@@ -149,6 +154,13 @@ class BlockingService:
         *,
         current_user_id: UUID,
     ) -> list[BlockedUserEntry]:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"list_blocks:user:{current_user_id}",
+                USER_BLOCKS_LIST_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
         return await self._repo.list_blocked_users(blocker_id=current_user_id)
 
     async def is_blocked(self, *, blocker_id: UUID, blocked_id: UUID) -> bool:
