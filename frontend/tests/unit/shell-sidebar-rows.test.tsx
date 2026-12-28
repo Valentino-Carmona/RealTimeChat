@@ -250,4 +250,38 @@ describe("ShellSidebar rich conversation rows", () => {
     expect(disconnect).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
   });
+
+  it("omits You: prefix when own latest DM message is deleted while keeping it on non-deleted own messages", () => {
+    const conversations: ConversationSummary[] = [
+      {
+        id: "dm-own-deleted",
+        title: "Deleted Thread",
+        partnerUsername: "del_user",
+        type: "dm",
+        lastMessagePreview: "This message was deleted",
+        lastMessageSenderId: "user-me",
+        lastMessageIsDeleted: true,
+        unreadCount: 0,
+      },
+      {
+        id: "dm-own-active",
+        title: "Active Thread",
+        partnerUsername: "act_user",
+        type: "dm",
+        lastMessagePreview: "Still here",
+        lastMessageSenderId: "user-me",
+        lastMessageIsDeleted: false,
+        unreadCount: 0,
+      },
+    ];
+
+    renderSidebar(conversations);
+
+    const deletedRow = screen.getByRole("button", { name: /Deleted Thread/i });
+    expect(deletedRow.textContent).toContain("This message was deleted");
+    expect(deletedRow.textContent).not.toContain("You: ");
+
+    const activeRow = screen.getByRole("button", { name: /Active Thread/i });
+    expect(activeRow.textContent).toContain("You: Still here");
+  });
 });
