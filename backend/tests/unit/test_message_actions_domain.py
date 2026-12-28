@@ -145,7 +145,7 @@ def test_domain_errors_status_codes_and_neutral_messages() -> None:
 
 
 def test_is_within_edit_delete_window_exact_boundary() -> None:
-    assert MESSAGE_EDIT_DELETE_WINDOW == timedelta(minutes=15)
+    assert timedelta(minutes=15) == MESSAGE_EDIT_DELETE_WINDOW
     created_at = datetime(2026, 12, 28, 14, 0, 0, tzinfo=UTC)
 
     assert is_within_edit_delete_window(created_at, created_at) is True
@@ -158,9 +158,7 @@ def test_is_within_edit_delete_window_exact_boundary() -> None:
         )
         is False
     )
-    assert (
-        is_within_edit_delete_window(created_at, created_at + timedelta(minutes=16)) is False
-    )
+    assert is_within_edit_delete_window(created_at, created_at + timedelta(minutes=16)) is False
 
     # Naive datetime treated as UTC
     naive_created = datetime(2026, 12, 28, 14, 0, 0)

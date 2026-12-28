@@ -656,6 +656,8 @@ async def test_conversation_summary_deleted_preview_read_only_and_discreet_can_m
     assert bob_list_after_block["items"][0]["can_modify_messages"] is False
     assert bob_list_after_block["items"][0]["is_blocked_by_me"] is False
 
-    bob_search_after_block = (await client.get("/api/v1/search?q=Alice", headers=bob_headers)).json()
+    bob_search_after_block = (
+        await client.get("/api/v1/search?q=Alice", headers=bob_headers)
+    ).json()
     assert bob_search_after_block["conversations"][0]["can_modify_messages"] is False
     assert bob_search_after_block["conversations"][0]["is_blocked_by_me"] is False
