@@ -624,7 +624,8 @@ class MessagingRepository:
                     MessageModel.seq,
                     MessageModel.created_at,
                     MessageModel.visible_only_to_user_id,
-                ).where(
+                )
+                .where(
                     MessageModel.conversation_id == conversation_id,
                     MessageModel.quoted_message_id == message_id,
                 )

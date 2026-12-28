@@ -23,9 +23,7 @@ def upgrade() -> None:
         "messages",
         ["conversation_id", "id"],
     )
-    op.execute(
-        "ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_quoted_message_id_fkey"
-    )
+    op.execute("ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_quoted_message_id_fkey")
     op.execute(
         """
         ALTER TABLE messages
@@ -54,12 +52,8 @@ def upgrade() -> None:
     )
 
     with op.get_context().autocommit_block():
-        op.execute(
-            "ALTER TABLE messages VALIDATE CONSTRAINT fk_messages_quoted_same_conversation"
-        )
-        op.execute(
-            "ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_not_edited_and_deleted"
-        )
+        op.execute("ALTER TABLE messages VALIDATE CONSTRAINT fk_messages_quoted_same_conversation")
+        op.execute("ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_not_edited_and_deleted")
         op.execute(
             "ALTER TABLE conversation_members VALIDATE CONSTRAINT "
             "ck_conversation_members_cleared_after_join"
@@ -80,9 +74,7 @@ def downgrade() -> None:
         "ALTER TABLE conversation_members DROP CONSTRAINT IF EXISTS "
         "ck_conversation_members_cleared_after_join"
     )
-    op.execute(
-        "ALTER TABLE messages DROP CONSTRAINT IF EXISTS ck_messages_not_edited_and_deleted"
-    )
+    op.execute("ALTER TABLE messages DROP CONSTRAINT IF EXISTS ck_messages_not_edited_and_deleted")
     op.execute(
         "ALTER TABLE messages DROP CONSTRAINT IF EXISTS fk_messages_quoted_same_conversation"
     )
@@ -98,6 +90,4 @@ def downgrade() -> None:
     )
     op.drop_constraint("uq_messages_conversation_id_id", "messages", type_="unique")
     with op.get_context().autocommit_block():
-        op.execute(
-            "ALTER TABLE messages VALIDATE CONSTRAINT messages_quoted_message_id_fkey"
-        )
+        op.execute("ALTER TABLE messages VALIDATE CONSTRAINT messages_quoted_message_id_fkey")
