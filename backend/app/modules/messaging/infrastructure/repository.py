@@ -397,6 +397,8 @@ class MessagingRepository:
         *,
         conversation_id: UUID,
         message_id: UUID,
+        message_created_at: datetime,
+        message_seq: int,
         isolated_to_sender: bool,
         sender_id: UUID,
     ) -> tuple[tuple[UUID, ...], frozenset[UUID]]:
@@ -415,6 +417,12 @@ class MessagingRepository:
             viewer_id: UUID = member.user_id
             if isolated_to_sender and viewer_id != sender_id:
                 continue
+            cleared_seq = member.cleared_before_seq if member.cleared_before_seq is not None else 0
+            if member.cleared_at is not None and (message_created_at, message_seq) <= (
+                member.cleared_at,
+                cleared_seq,
+            ):
+                continue
             recipient_ids.append(viewer_id)
             latest_stmt = (
                 select(MessageModel.id)
@@ -427,9 +435,6 @@ class MessagingRepository:
                 )
             )
             if member.cleared_at is not None:
-                cleared_seq = (
-                    member.cleared_before_seq if member.cleared_before_seq is not None else 0
-                )
                 latest_stmt = latest_stmt.where(
                     tuple_(MessageModel.created_at, MessageModel.seq)
                     > (member.cleared_at, cleared_seq)
@@ -599,6 +604,8 @@ class MessagingRepository:
         recipient_ids, latest_for_viewers = await self._resolve_latest_for_viewers(
             conversation_id=conversation_id,
             message_id=message_id,
+            message_created_at=row_created_at,
+            message_seq=row_seq,
             isolated_to_sender=isolated_to_sender,
             sender_id=viewer_id,
         )
@@ -668,6 +675,8 @@ class MessagingRepository:
         recipient_ids, latest_for_viewers = await self._resolve_latest_for_viewers(
             conversation_id=conversation_id,
             message_id=message_id,
+            message_created_at=row_created_at,
+            message_seq=row_seq,
             isolated_to_sender=isolated_to_sender,
             sender_id=viewer_id,
         )

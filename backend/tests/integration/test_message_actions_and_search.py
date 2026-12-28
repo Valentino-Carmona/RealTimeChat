@@ -1957,3 +1957,101 @@ def test_quoted_reply_post_unblock_ws_hides_isolated_original_from_blocker(
         alice_quote = alice_evt["payload"]["message"]["quoted_message"]
         assert alice_quote["is_visible_to_viewer"] is False
         assert alice_quote["body_snippet"] is None
+
+
+def test_edit_and_delete_ws_exclude_viewer_whose_clear_cutoff_hides_message(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = ws_env
+    alice = _sync_register(
+        tc,
+        display_name="Alice ClearWS",
+        username="alice_clr_ws",
+        email="alice_clr_ws@example.com",
+    )
+    bob = _sync_register(
+        tc,
+        display_name="Bob ClearWS",
+        username="bob_clr_ws",
+        email="bob_clr_ws@example.com",
+    )
+    dm_resp = tc.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": bob["user"]["id"]},
+        headers=_auth_headers(alice),
+    )
+    assert dm_resp.status_code in {200, 201}
+    conv_id = str(dm_resp.json()["conversation"]["id"])
+
+    msg1_resp = tc.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Before Bob clears"},
+        headers=_auth_headers(alice),
+    )
+    assert msg1_resp.status_code == 201
+    msg1 = msg1_resp.json()
+
+    clear_resp = tc.post(
+        f"/api/v1/conversations/{conv_id}/clear",
+        headers=_auth_headers(bob),
+    )
+    assert clear_resp.status_code == 200, clear_resp.text
+
+    msg2_resp = tc.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "After Bob clears"},
+        headers=_auth_headers(alice),
+    )
+    assert msg2_resp.status_code == 201
+    msg2 = msg2_resp.json()
+
+    t_a = _issue_ticket(tc, alice["access_token"])
+    t_b = _issue_ticket(tc, bob["access_token"])
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={t_a}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_a,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={t_b}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_b,
+    ):
+        assert ws_a.receive_json()["type"] == "connected"
+        assert ws_b.receive_json()["type"] == "connected"
+
+        # Alice edits msg1 (hidden from Bob by clear cutoff).
+        edit1 = tc.patch(
+            f"/api/v1/conversations/{conv_id}/messages/{msg1['id']}",
+            json={"body": "Before Bob clears (edited)"},
+            headers=_auth_headers(alice),
+        )
+        assert edit1.status_code == 200, edit1.text
+        alice_edit1 = ws_a.receive_json()
+        assert alice_edit1["type"] == "message_edited"
+        assert alice_edit1["payload"]["message"]["id"] == msg1["id"]
+
+        # Alice deletes msg1 (still hidden from Bob by clear cutoff).
+        del1 = tc.delete(
+            f"/api/v1/conversations/{conv_id}/messages/{msg1['id']}",
+            headers=_auth_headers(alice),
+        )
+        assert del1.status_code == 200, del1.text
+        alice_del1 = ws_a.receive_json()
+        assert alice_del1["type"] == "message_deleted"
+        assert alice_del1["payload"]["message_id"] == msg1["id"]
+
+        # Alice edits msg2 (visible to both Alice and Bob).
+        edit2 = tc.patch(
+            f"/api/v1/conversations/{conv_id}/messages/{msg2['id']}",
+            json={"body": "After Bob clears (edited)"},
+            headers=_auth_headers(alice),
+        )
+        assert edit2.status_code == 200, edit2.text
+        alice_edit2 = ws_a.receive_json()
+        assert alice_edit2["type"] == "message_edited"
+        assert alice_edit2["payload"]["message"]["id"] == msg2["id"]
+
+        # Bob's very first event MUST be the edit of msg2, never msg1's edit/delete.
+        bob_first = ws_b.receive_json()
+        assert bob_first["type"] == "message_edited"
+        assert bob_first["payload"]["message"]["id"] == msg2["id"]
