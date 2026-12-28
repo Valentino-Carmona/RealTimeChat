@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +12,7 @@ from app.modules.blocking.domain.entities import (
     BlockActionResult,
     BlockedUserEntry,
     BlockPairState,
+    UnblockActionResult,
 )
 from app.modules.blocking.infrastructure.models import UserBlockModel
 
@@ -79,6 +80,27 @@ class BlockingRepository:
                 blocked_at=blocked_at,
             ),
             changed=changed,
+        )
+
+    async def unblock_user(
+        self,
+        *,
+        blocker_id: UUID,
+        blocked_id: UUID,
+    ) -> UnblockActionResult:
+        """Idempotently remove a directional block record without mutating messages."""
+        stmt = (
+            delete(UserBlockModel)
+            .where(
+                UserBlockModel.blocker_user_id == blocker_id,
+                UserBlockModel.blocked_user_id == blocked_id,
+            )
+            .returning(UserBlockModel.blocked_user_id)
+        )
+        deleted_id = (await self._session.execute(stmt)).scalar_one_or_none()
+        return UnblockActionResult(
+            unblocked_user_id=blocked_id,
+            changed=deleted_id is not None,
         )
 
     async def is_blocked(self, *, blocker_id: UUID, blocked_id: UUID) -> bool:

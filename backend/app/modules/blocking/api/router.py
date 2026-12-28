@@ -13,7 +13,7 @@ from app.modules.accounts.api.dependencies import (
     get_realtime_broker,
 )
 from app.modules.accounts.domain.entities import UserAccount
-from app.modules.blocking.api.schemas import BlockUserResponse
+from app.modules.blocking.api.schemas import BlockUserResponse, UnblockUserResponse
 from app.modules.blocking.application.service import BlockingService
 from app.modules.realtime.domain.ports import RealtimeBroker
 
@@ -42,3 +42,27 @@ async def block_user(
         raw_target_user_id=user_id,
     )
     return BlockUserResponse.from_result(result)
+
+
+@blocking_router.delete(
+    "/{user_id}",
+    response_model=UnblockUserResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def unblock_user(
+    user_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> UnblockUserResponse:
+    service = BlockingService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.unblock_user(
+        current_user_id=current_user.id,
+        raw_target_user_id=user_id,
+    )
+    return UnblockUserResponse.from_result(result)

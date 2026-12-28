@@ -11,6 +11,10 @@ import {
 } from "@/features/conversations/api";
 import type { ConversationListResponse } from "@/features/conversations/types";
 import { useDraftStore } from "@/features/messaging/draft-store";
+import {
+  applyRealtimeServerEvent,
+  parseRealtimeServerEvent,
+} from "@/features/realtime/event-handlers";
 import { AppShell } from "@/features/shell/AppShell";
 import { ConversationDataProvider } from "@/features/shell/conversation-data";
 import { useAuthStore } from "@/lib/auth-store";
@@ -250,5 +254,132 @@ describe("AppShell blocking integration (US1)", () => {
     expect(screen.getByRole("textbox")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Blocked contact notice" })).toBeNull();
     expect(useDraftStore.getState().getDraft("conv-bob")).toBe("Still here");
+  });
+});
+
+describe("AppShell unblocking integration (US2)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedAuthenticatedUser();
+    useDraftStore.getState().clearAllDrafts();
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1280 });
+    apiRequestMock.mockImplementation((path: string, options?: { method?: string }) => {
+      if (path.includes("/messages")) {
+        return Promise.resolve({ items: [], has_more: false, next_cursor: null });
+      }
+      if (path.startsWith("/api/v1/conversations")) {
+        return Promise.resolve(makeInitialList(true));
+      }
+      if (path.startsWith("/api/v1/blocks/user-bob") && options?.method === "DELETE") {
+        return Promise.resolve({ unblocked_user_id: "user-bob" });
+      }
+      return Promise.resolve({});
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    useDraftStore.getState().clearAllDrafts();
+  });
+
+  it("unblocks directly from BlockedComposerNotice with zero confirmation modal", async () => {
+    renderShell(true);
+
+    const notice = screen.getByRole("region", { name: "Blocked contact notice" });
+    fireEvent.click(within(notice).getByRole("button", { name: "Unblock" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("textbox")).toBeTruthy();
+    });
+    expect(apiRequestMock).toHaveBeenCalledWith("/api/v1/blocks/user-bob", { method: "DELETE" });
+    expect(screen.queryByRole("region", { name: "Blocked contact notice" })).toBeNull();
+  });
+
+  it("unblocks directly from DM header menu with zero confirmation modal", async () => {
+    renderShell(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Conversation options" }));
+    expect(screen.queryByRole("menuitem", { name: "Block" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unblock" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("textbox")).toBeTruthy();
+    });
+    expect(apiRequestMock).toHaveBeenCalledWith("/api/v1/blocks/user-bob", { method: "DELETE" });
+    expect(screen.queryByRole("region", { name: "Blocked contact notice" })).toBeNull();
+  });
+
+  it("unblocks directly from PartnerProfilePopover and closes popover on success", async () => {
+    renderShell(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "View profile for Bob" }));
+    const popover = screen.getByRole("dialog", { name: "Bob profile" });
+    fireEvent.click(within(popover).getByRole("button", { name: "Unblock" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("textbox")).toBeTruthy();
+    });
+    expect(apiRequestMock).toHaveBeenCalledWith("/api/v1/blocks/user-bob", { method: "DELETE" });
+    expect(screen.queryByRole("dialog", { name: "Bob profile" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Blocked contact notice" })).toBeNull();
+  });
+
+  it("converges live when receiving user_unblocked WS event", async () => {
+    const { queryClient } = renderShell(true);
+    expect(screen.getByRole("region", { name: "Blocked contact notice" })).toBeTruthy();
+
+    const event = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "user_unblocked",
+        event_id: "evt-ws-unblk",
+        occurred_at: "2026-12-27T12:20:00Z",
+        payload: { unblocked_user_id: "user-bob" },
+      }),
+    );
+    expect(event).not.toBeNull();
+    act(() => {
+      applyRealtimeServerEvent(queryClient, event!);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("textbox")).toBeTruthy();
+    });
+    expect(screen.queryByRole("region", { name: "Blocked contact notice" })).toBeNull();
+  });
+
+  it("shows honest alert and keeps blocked notice on unblock failure", async () => {
+    apiRequestMock.mockImplementation((path: string, options?: { method?: string }) => {
+      if (path.includes("/messages")) {
+        return Promise.resolve({ items: [], has_more: false, next_cursor: null });
+      }
+      if (path.startsWith("/api/v1/blocks/user-bob") && options?.method === "DELETE") {
+        return Promise.reject(
+          new ApiError({
+            status: 429,
+            code: "rate_limited",
+            message: "Too many attempts. Please wait a moment and try again.",
+          }),
+        );
+      }
+      return Promise.resolve({});
+    });
+
+    renderShell(true);
+
+    const notice = screen.getByRole("region", { name: "Blocked contact notice" });
+    fireEvent.click(within(notice).getByRole("button", { name: "Unblock" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Too many attempts. Please wait a moment and try again.",
+      );
+    });
+
+    expect(screen.getByRole("region", { name: "Blocked contact notice" })).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });
