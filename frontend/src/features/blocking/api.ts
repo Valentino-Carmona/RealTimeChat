@@ -8,6 +8,7 @@ import type {
   BlockUserResponse,
   BlockedUserEntry,
   BlockedUsersListResponse,
+  UnblockUserResponse,
 } from "@/features/blocking/types";
 import { CONVERSATIONS_QUERY_KEY } from "@/features/conversations/api";
 import type {
@@ -29,18 +30,11 @@ function isInfiniteData(
   return "pages" in value && Array.isArray(value.pages);
 }
 
-export function applyUserBlockedToCache(
+function updateConversationBlockState(
   queryClient: QueryClient,
-  blockedUser: BlockedUserEntry,
-): void {
-  const existingBlocks = queryClient.getQueryData<BlockedUsersListResponse>(BLOCKS_QUERY_KEY);
-  if (existingBlocks) {
-    const deduped = existingBlocks.items.filter((item) => item.id !== blockedUser.id);
-    queryClient.setQueryData<BlockedUsersListResponse>(BLOCKS_QUERY_KEY, {
-      items: [blockedUser, ...deduped],
-    });
-  }
-
+  partnerId: string,
+  isBlockedByMe: boolean,
+): Set<string> {
   const queries = queryClient.getQueriesData<CachedConversationList>({
     queryKey: CONVERSATIONS_QUERY_KEY,
   });
@@ -53,11 +47,11 @@ export function applyUserBlockedToCache(
     }
     if (queryKey[1] === "detail") {
       const detail = data as unknown as ConversationSummaryResponse;
-      if (detail.partner?.id === blockedUser.id) {
+      if (detail.partner?.id === partnerId) {
         affectedConversationIds.add(detail.id);
         queryClient.setQueryData<ConversationSummaryResponse>(queryKey, {
           ...detail,
-          is_blocked_by_me: true,
+          is_blocked_by_me: isBlockedByMe,
         });
       }
       continue;
@@ -67,11 +61,11 @@ export function applyUserBlockedToCache(
       items: readonly ConversationSummaryResponse[],
     ): ConversationSummaryResponse[] =>
       items.map((item) => {
-        if (item.partner?.id === blockedUser.id) {
+        if (item.partner?.id === partnerId) {
           affectedConversationIds.add(item.id);
           return {
             ...item,
-            is_blocked_by_me: true,
+            is_blocked_by_me: isBlockedByMe,
           };
         }
         return item;
@@ -96,10 +90,41 @@ export function applyUserBlockedToCache(
     }
   }
 
+  return affectedConversationIds;
+}
+
+export function applyUserBlockedToCache(
+  queryClient: QueryClient,
+  blockedUser: BlockedUserEntry,
+): void {
+  const existingBlocks = queryClient.getQueryData<BlockedUsersListResponse>(BLOCKS_QUERY_KEY);
+  if (existingBlocks) {
+    const deduped = existingBlocks.items.filter((item) => item.id !== blockedUser.id);
+    queryClient.setQueryData<BlockedUsersListResponse>(BLOCKS_QUERY_KEY, {
+      items: [blockedUser, ...deduped],
+    });
+  }
+
+  const affectedConversationIds = updateConversationBlockState(queryClient, blockedUser.id, true);
+
   const draftStore = useDraftStore.getState();
   for (const conversationId of affectedConversationIds) {
     draftStore.clearDraft(conversationId);
   }
+}
+
+export function applyUserUnblockedToCache(
+  queryClient: QueryClient,
+  unblockedUserId: string,
+): void {
+  const existingBlocks = queryClient.getQueryData<BlockedUsersListResponse>(BLOCKS_QUERY_KEY);
+  if (existingBlocks) {
+    queryClient.setQueryData<BlockedUsersListResponse>(BLOCKS_QUERY_KEY, {
+      items: existingBlocks.items.filter((item) => item.id !== unblockedUserId),
+    });
+  }
+
+  updateConversationBlockState(queryClient, unblockedUserId, false);
 }
 
 export function useBlockUser() {
@@ -111,6 +136,19 @@ export function useBlockUser() {
       }),
     onSuccess: (data) => {
       applyUserBlockedToCache(queryClient, data.blocked_user);
+    },
+  });
+}
+
+export function useUnblockUser() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: string) =>
+      apiRequest<UnblockUserResponse>(`/api/v1/blocks/${encodeURIComponent(userId)}`, {
+        method: "DELETE",
+      }),
+    onSuccess: (data) => {
+      applyUserUnblockedToCache(queryClient, data.unblocked_user_id);
     },
   });
 }

@@ -1,5 +1,8 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
-import { applyUserBlockedToCache } from "@/features/blocking/api";
+import {
+  applyUserBlockedToCache,
+  applyUserUnblockedToCache,
+} from "@/features/blocking/api";
 import {
   CONVERSATIONS_QUERY_KEY,
   applyConversationClearedToCaches,
@@ -31,6 +34,7 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   "dm_unhidden",
   "dm_cleared",
   "user_blocked",
+  "user_unblocked",
   "message_edited",
   "message_deleted",
   "group_updated",
@@ -127,6 +131,8 @@ function hasValidPayload(type: string, payload: unknown): boolean {
         isNonEmptyString(blockedUser.blocked_at)
       );
     }
+    case "user_unblocked":
+      return isNonEmptyString(payload.unblocked_user_id);
     case "message_edited":
       return isNonEmptyString(payload.conversation_id) && isRecord(payload.message);
     case "message_deleted":
@@ -413,6 +419,9 @@ export function applyRealtimeServerEvent(
       return;
     case "user_blocked":
       applyUserBlockedToCache(queryClient, event.payload.blocked_user);
+      return;
+    case "user_unblocked":
+      applyUserUnblockedToCache(queryClient, event.payload.unblocked_user_id);
       return;
     case "connected":
     case "pong":
