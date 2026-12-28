@@ -450,6 +450,59 @@ class MessagingRepository:
                 latest_for_viewers.add(viewer_id)
         return tuple(recipient_ids), frozenset(latest_for_viewers)
 
+    async def _load_quoted_message_for_viewer(
+        self,
+        *,
+        quoted_message_id: UUID | None,
+        viewer_id: UUID,
+        visibility: ParticipantVisibility,
+    ) -> QuotedMessageRecord | None:
+        if quoted_message_id is None:
+            return None
+        quoted_row = (
+            await self._session.execute(
+                select(
+                    MessageModel.id,
+                    MessageModel.seq,
+                    MessageModel.sender_id,
+                    UserModel.display_name,
+                    MessageModel.body,
+                    MessageModel.created_at,
+                    MessageModel.deleted_at,
+                    MessageModel.visible_only_to_user_id,
+                )
+                .join(UserModel, UserModel.id == MessageModel.sender_id)
+                .where(MessageModel.id == quoted_message_id)
+            )
+        ).one_or_none()
+        if quoted_row is None:
+            return None
+        is_quoted_deleted = quoted_row.deleted_at is not None
+        is_visible = (
+            quoted_row.visible_only_to_user_id is None
+            or quoted_row.visible_only_to_user_id == viewer_id
+        )
+        if is_visible and visibility.cleared_at is not None:
+            cleared_seq = (
+                visibility.cleared_before_seq if visibility.cleared_before_seq is not None else 0
+            )
+            if (quoted_row.created_at, quoted_row.seq) <= (visibility.cleared_at, cleared_seq):
+                is_visible = False
+        quoted_snippet = (
+            None
+            if (is_quoted_deleted or not is_visible)
+            else format_message_preview(quoted_row.body)
+        )
+        return QuotedMessageRecord(
+            id=quoted_row.id,
+            seq=quoted_row.seq,
+            sender_id=quoted_row.sender_id,
+            sender_display_name=quoted_row.display_name,
+            body_snippet=quoted_snippet,
+            is_deleted=is_quoted_deleted,
+            is_visible_to_viewer=is_visible,
+        )
+
     async def _lock_and_validate_modification(
         self,
         *,
@@ -458,7 +511,7 @@ class MessagingRepository:
         viewer_id: UUID,
         visibility: ParticipantVisibility,
         server_now_utc: datetime,
-    ) -> tuple[UUID, int, UUID, str, datetime, datetime | None, str, bool]:
+    ) -> tuple[UUID, int, UUID, str, datetime, datetime | None, str, bool, UUID | None]:
         row = (
             await self._session.execute(
                 select(
@@ -471,6 +524,7 @@ class MessagingRepository:
                     MessageModel.edited_at,
                     MessageModel.deleted_at,
                     MessageModel.visible_only_to_user_id,
+                    MessageModel.quoted_message_id,
                     UserModel.display_name,
                 )
                 .join(UserModel, UserModel.id == MessageModel.sender_id)
@@ -533,6 +587,7 @@ class MessagingRepository:
             row.edited_at,
             row.display_name,
             isolated_to_sender,
+            row.quoted_message_id,
         )
 
     async def edit_message(
@@ -554,6 +609,7 @@ class MessagingRepository:
             row_edited_at,
             row_display_name,
             isolated_to_sender,
+            row_quoted_message_id,
         ) = await self._lock_and_validate_modification(
             conversation_id=conversation_id,
             message_id=message_id,
@@ -563,6 +619,11 @@ class MessagingRepository:
         )
 
         normalized_body = validate_message_body(raw_body)
+        quoted_record = await self._load_quoted_message_for_viewer(
+            quoted_message_id=row_quoted_message_id,
+            viewer_id=viewer_id,
+            visibility=visibility,
+        )
 
         if normalized_body == row_body:
             record = MessageRecord(
@@ -575,6 +636,7 @@ class MessagingRepository:
                 created_at=row_created_at,
                 edited_at=row_edited_at,
                 deleted_at=None,
+                quoted_message=quoted_record,
             )
             return (
                 EditMessageOutcome(
@@ -620,6 +682,7 @@ class MessagingRepository:
             created_at=row_created_at,
             edited_at=effective_edited_at,
             deleted_at=None,
+            quoted_message=quoted_record,
         )
         return (
             EditMessageOutcome(
@@ -650,6 +713,7 @@ class MessagingRepository:
             _row_edited_at,
             _row_display_name,
             isolated_to_sender,
+            _row_quoted_message_id,
         ) = await self._lock_and_validate_modification(
             conversation_id=conversation_id,
             message_id=message_id,

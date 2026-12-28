@@ -2055,3 +2055,83 @@ def test_edit_and_delete_ws_exclude_viewer_whose_clear_cutoff_hides_message(
         bob_first = ws_b.receive_json()
         assert bob_first["type"] == "message_edited"
         assert bob_first["payload"]["message"]["id"] == msg2["id"]
+
+
+async def test_edit_message_reply_hydrates_viewer_scoped_quoted_message(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice EditQuote",
+        username="alice_ed_q",
+        email="alice_ed_q@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob EditQuote",
+        username="bob_ed_q",
+        email="bob_ed_q@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+    orig = await _send_message(client, alice, conv_id, "Original to quote")
+
+    reply_resp = await client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Initial reply body", "quoted_message_id": orig["id"]},
+        headers=_auth_headers(bob),
+    )
+    assert reply_resp.status_code == 201, reply_resp.text
+    reply = reply_resp.json()
+
+    # Changed edit hydrates quoted_message.
+    edit_resp = await client.patch(
+        f"/api/v1/conversations/{conv_id}/messages/{reply['id']}",
+        json={"body": "Edited reply body"},
+        headers=_auth_headers(bob),
+    )
+    assert edit_resp.status_code == 200, edit_resp.text
+    edited = edit_resp.json()
+    assert edited["quoted_message"] == {
+        "id": orig["id"],
+        "seq": orig["seq"],
+        "sender_id": alice["user"]["id"],
+        "sender_display_name": "Alice EditQuote",
+        "body_snippet": "Original to quote",
+        "is_deleted": False,
+        "is_visible_to_viewer": True,
+    }
+
+    # No-op edit also hydrates quoted_message.
+    noop_resp = await client.patch(
+        f"/api/v1/conversations/{conv_id}/messages/{reply['id']}",
+        json={"body": "  Edited reply body  "},
+        headers=_auth_headers(bob),
+    )
+    assert noop_resp.status_code == 200, noop_resp.text
+    assert noop_resp.json()["quoted_message"] == edited["quoted_message"]
+
+    # After the original is deleted, editing the reply reflects is_deleted=True, body_snippet=None.
+    del_resp = await client.delete(
+        f"/api/v1/conversations/{conv_id}/messages/{orig['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert del_resp.status_code == 200, del_resp.text
+
+    edit_after_del = await client.patch(
+        f"/api/v1/conversations/{conv_id}/messages/{reply['id']}",
+        json={"body": "Edited reply after original deleted"},
+        headers=_auth_headers(bob),
+    )
+    assert edit_after_del.status_code == 200, edit_after_del.text
+    assert edit_after_del.json()["quoted_message"] == {
+        "id": orig["id"],
+        "seq": orig["seq"],
+        "sender_id": alice["user"]["id"],
+        "sender_display_name": "Alice EditQuote",
+        "body_snippet": None,
+        "is_deleted": True,
+        "is_visible_to_viewer": True,
+    }
