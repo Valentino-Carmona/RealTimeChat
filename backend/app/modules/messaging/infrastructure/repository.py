@@ -1,20 +1,64 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import Select, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.accounts.infrastructure.models import UserModel
-from app.modules.conversations.infrastructure.models import ConversationModel
-from app.modules.messaging.domain.entities import MessageRecord
+from app.modules.blocking.domain.errors import ConversationBlockedError
+from app.modules.blocking.domain.ports import BlockingQueryPort
+from app.modules.conversations.domain.entities import ParticipantVisibility
+from app.modules.conversations.infrastructure.models import (
+    ConversationMemberModel,
+    ConversationModel,
+)
+from app.modules.messaging.domain.entities import MessageRecord, SendMessageOutcome
 from app.modules.messaging.infrastructure.models import MessageModel
 
 
+def apply_message_visibility_cutoff[*Ts](
+    stmt: Select[*Ts],
+    visibility: ParticipantVisibility | None,
+    *,
+    viewer_id: UUID,
+) -> Select[*Ts]:
+    """Apply the authoritative per-user visibility and DM clear cutoff to any message query.
+
+    Shared seam for feed pagination and Sprint 5 (US-34) in-conversation search.
+    """
+    stmt = stmt.where(
+        or_(
+            MessageModel.visible_only_to_user_id.is_(None),
+            MessageModel.visible_only_to_user_id == viewer_id,
+        )
+    )
+    if visibility is None or visibility.cleared_at is None:
+        return stmt
+    cleared_before_seq = (
+        visibility.cleared_before_seq if visibility.cleared_before_seq is not None else 0
+    )
+    return stmt.where(
+        tuple_(MessageModel.created_at, MessageModel.seq)
+        > (visibility.cleared_at, cleared_before_seq)
+    )
+
+
 class MessagingRepository:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        blocking_queries: BlockingQueryPort | None = None,
+    ) -> None:
         self._session = session
+        if blocking_queries is None:
+            from app.modules.blocking.infrastructure.repository import BlockingRepository
+
+            self._blocking_queries: BlockingQueryPort = BlockingRepository(session)
+        else:
+            self._blocking_queries = blocking_queries
 
     async def create_message_and_touch_conversation(
         self,
@@ -24,36 +68,126 @@ class MessagingRepository:
         sender_display_name: str,
         body: str,
         created_at: datetime,
-    ) -> MessageRecord:
+    ) -> SendMessageOutcome:
         # Lock the conversation row before inserting so IDENTITY seq and commit order align.
-        await self._session.execute(
-            select(ConversationModel.id)
-            .where(ConversationModel.id == conversation_id)
-            .with_for_update()
-        )
+        conv_row = (
+            await self._session.execute(
+                select(
+                    ConversationModel.id,
+                    ConversationModel.dm_user_low_id,
+                    ConversationModel.dm_user_high_id,
+                )
+                .where(ConversationModel.id == conversation_id)
+                .with_for_update()
+            )
+        ).one()
 
-        model = MessageModel(
-            conversation_id=conversation_id,
-            sender_id=sender_id,
-            body=body,
-            created_at=created_at,
-        )
-        self._session.add(model)
-        await self._session.flush()
+        partner_id: UUID | None = None
+        if conv_row.dm_user_low_id is not None and conv_row.dm_user_high_id is not None:
+            partner_id = (
+                conv_row.dm_user_high_id
+                if conv_row.dm_user_low_id == sender_id
+                else conv_row.dm_user_low_id
+            )
 
-        await self._session.execute(
-            update(ConversationModel)
-            .where(ConversationModel.id == conversation_id)
-            .values(
-                last_message_at=func.greatest(
-                    func.coalesce(ConversationModel.last_message_at, created_at),
-                    ConversationModel.created_at,
-                    created_at,
+        isolated_to_sender = False
+        if partner_id is not None:
+            block_state = await self._blocking_queries.get_block_state_between(
+                viewer_id=sender_id,
+                partner_id=partner_id,
+            )
+            if block_state.viewer_blocks_partner:
+                raise ConversationBlockedError()
+            if block_state.partner_blocks_viewer:
+                isolated_to_sender = True
+
+        if isolated_to_sender:
+            sender_cleared_at = (
+                await self._session.execute(
+                    select(ConversationMemberModel.cleared_at).where(
+                        ConversationMemberModel.conversation_id == conversation_id,
+                        ConversationMemberModel.user_id == sender_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            candidates = [created_at, datetime.now(UTC)]
+            if sender_cleared_at is not None:
+                candidates.append(sender_cleared_at)
+            effective_created_at = max(candidates)
+
+            model = MessageModel(
+                conversation_id=conversation_id,
+                sender_id=sender_id,
+                body=body,
+                created_at=effective_created_at,
+                visible_only_to_user_id=sender_id,
+            )
+            self._session.add(model)
+            await self._session.flush()
+
+            await self._session.execute(
+                update(ConversationMemberModel)
+                .where(
+                    ConversationMemberModel.conversation_id == conversation_id,
+                    ConversationMemberModel.user_id == sender_id,
+                )
+                .values(
+                    is_hidden=False,
+                    last_isolated_message_at=func.greatest(
+                        func.coalesce(
+                            ConversationMemberModel.last_isolated_message_at,
+                            effective_created_at,
+                        ),
+                        ConversationMemberModel.joined_at,
+                        effective_created_at,
+                    ),
                 )
             )
-        )
+        else:
+            max_cleared_at = (
+                await self._session.execute(
+                    select(func.max(ConversationMemberModel.cleared_at)).where(
+                        ConversationMemberModel.conversation_id == conversation_id
+                    )
+                )
+            ).scalar_one_or_none()
+            candidates = [created_at, datetime.now(UTC)]
+            if max_cleared_at is not None:
+                candidates.append(max_cleared_at)
+            effective_created_at = max(candidates)
 
-        return MessageRecord(
+            model = MessageModel(
+                conversation_id=conversation_id,
+                sender_id=sender_id,
+                body=body,
+                created_at=effective_created_at,
+            )
+            self._session.add(model)
+            await self._session.flush()
+
+            await self._session.execute(
+                update(ConversationModel)
+                .where(ConversationModel.id == conversation_id)
+                .values(
+                    last_message_at=func.greatest(
+                        func.coalesce(ConversationModel.last_message_at, effective_created_at),
+                        ConversationModel.created_at,
+                        effective_created_at,
+                    )
+                )
+            )
+
+            # Automatically un-hide the DM for any participant who hid it (FR-016).
+            await self._session.execute(
+                update(ConversationMemberModel)
+                .where(
+                    ConversationMemberModel.conversation_id == conversation_id,
+                    ConversationMemberModel.is_hidden.is_(True),
+                )
+                .values(is_hidden=False)
+            )
+
+        record = MessageRecord(
             id=model.id,
             seq=model.seq,
             conversation_id=model.conversation_id,
@@ -62,6 +196,7 @@ class MessagingRepository:
             body=model.body,
             created_at=model.created_at,
         )
+        return SendMessageOutcome(record=record, isolated_to_sender=isolated_to_sender)
 
     async def list_messages_page(
         self,
@@ -69,6 +204,8 @@ class MessagingRepository:
         conversation_id: UUID,
         limit: int,
         before: tuple[datetime, int] | None,
+        visibility: ParticipantVisibility | None = None,
+        viewer_id: UUID,
     ) -> tuple[list[MessageRecord], bool]:
         stmt = (
             select(
@@ -83,6 +220,7 @@ class MessagingRepository:
             .join(UserModel, UserModel.id == MessageModel.sender_id)
             .where(MessageModel.conversation_id == conversation_id)
         )
+        stmt = apply_message_visibility_cutoff(stmt, visibility, viewer_id=viewer_id)
         if before is not None:
             before_created_at, before_seq = before
             stmt = stmt.where(

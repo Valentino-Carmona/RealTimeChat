@@ -110,12 +110,23 @@ describe("SettingsPage", () => {
       display_name: "Alex  Rivera",
       updated_at: "2026-12-23T12:05:00Z",
     };
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(updatedUser), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/blocks")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(updatedUser), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     useAuthStore.getState().setSession(SAMPLE_SESSION);
@@ -130,8 +141,9 @@ describe("SettingsPage", () => {
       expect(screen.getByRole("status")).toHaveTextContent(/saved|updated/i);
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const patchCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/v1/users/me"));
+    expect(patchCalls).toHaveLength(1);
+    const [url, init] = patchCalls[0] as [string, RequestInit];
     expect(url).toContain("/api/v1/users/me");
     expect(init.method).toBe("PATCH");
     const headers = new Headers(init.headers);
@@ -155,7 +167,17 @@ describe("SettingsPage", () => {
 
   it("rejects empty, whitespace-only, and over-50-char display names inline without calling API or mutating persisted user", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      if (String(input).endsWith("/api/v1/blocks")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${String(input)}`));
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     useAuthStore.getState().setSession(SAMPLE_SESSION);
@@ -178,7 +200,8 @@ describe("SettingsPage", () => {
 
     expect(displayNameInput).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByText("Display name must be between 1 and 50 characters.")).toBeInTheDocument();
-    expect(fetchMock).not.toHaveBeenCalled();
+    const profileCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/api/v1/users/me"));
+    expect(profileCalls).toHaveLength(0);
 
     expect(useAuthStore.getState().user?.display_name).toBe("Alex R.");
     expect(queryClient.getQueryData<UserProfile>(CURRENT_USER_QUERY_KEY)?.display_name).toBe(
@@ -189,22 +212,32 @@ describe("SettingsPage", () => {
 
   it("surfaces server-side validation errors inline without changing the persisted display name", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          error: {
-            code: "validation_error",
-            message: "Please correct the highlighted fields.",
-            field_errors: {
-              display_name: [
-                "Display name cannot contain line breaks, control characters, or invisible characters.",
-              ],
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      if (String(input).endsWith("/api/v1/blocks")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "validation_error",
+              message: "Please correct the highlighted fields.",
+              field_errors: {
+                display_name: [
+                  "Display name cannot contain line breaks, control characters, or invisible characters.",
+                ],
+              },
             },
-          },
-        }),
-        { status: 422, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+          }),
+          { status: 422, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     useAuthStore.getState().setSession(SAMPLE_SESSION);
@@ -230,7 +263,17 @@ describe("SettingsPage", () => {
 
   it("supports sign out from SettingsPage and wipes auth state", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      if (String(input).endsWith("/api/v1/blocks")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     useAuthStore.getState().setSession(SAMPLE_SESSION);

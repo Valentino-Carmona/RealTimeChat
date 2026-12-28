@@ -41,6 +41,8 @@ class ConversationSummary:
     unread_count: int = 0
     first_unread_seq: int | None = None
     last_read_seq: int | None = None
+    is_hidden: bool = False
+    is_blocked_by_me: bool = False
 
     @property
     def resolved_title(self) -> str:
@@ -80,6 +82,30 @@ class ReadStateResult:
 class OpenDmResult:
     conversation: ConversationSummary
     created: bool
+    unhidden: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ParticipantVisibility:
+    conversation_id: UUID
+    cleared_at: datetime | None
+    cleared_before_seq: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class HideConversationResult:
+    conversation_id: UUID
+    is_hidden: bool
+    changed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ClearConversationResult:
+    conversation_id: UUID
+    cleared_at: datetime
+    cleared_before_seq: int
+    last_read_seq: int | None
+    unread_count: int
 
 
 def canonical_dm_pair(user_a_id: UUID, user_b_id: UUID) -> tuple[UUID, UUID]:

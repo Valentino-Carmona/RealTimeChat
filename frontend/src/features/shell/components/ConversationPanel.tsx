@@ -9,7 +9,13 @@ const MEDIA_REJECTED_MESSAGE = "Only text messages are supported.";
 export interface ConversationPanelProps {
   conversation: ConversationSummary;
   titleHeadingRef?: Ref<HTMLHeadingElement>;
+  identityTriggerRef?: Ref<HTMLButtonElement>;
+  isProfilePopoverOpen?: boolean;
+  onOpenProfile?: () => void;
+  profilePopover?: ReactNode;
   backButton?: ReactNode;
+  actionsMenu?: ReactNode;
+  errorNotice?: ReactNode;
   feed?: ReactNode;
   composer?: ReactNode;
   showMediaRejectedNotice?: boolean;
@@ -40,7 +46,13 @@ function hasDisallowedTransferMedia(dataTransfer: DataTransfer | null): boolean 
 export function ConversationPanel({
   conversation,
   titleHeadingRef,
+  identityTriggerRef,
+  isProfilePopoverOpen = false,
+  onOpenProfile,
+  profilePopover,
   backButton,
+  actionsMenu,
+  errorNotice,
   feed,
   composer,
   showMediaRejectedNotice,
@@ -110,7 +122,7 @@ export function ConversationPanel({
       onPaste={handlePaste}
       className="flex h-full min-w-0 flex-1 flex-col bg-background text-foreground"
     >
-      <header className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2 md:px-4 md:py-3">
+      <header className="relative flex shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2 md:px-4 md:py-3">
         {backButton}
         <div className="flex min-w-0 flex-1 flex-col">
           <h1
@@ -118,7 +130,21 @@ export function ConversationPanel({
             tabIndex={-1}
             className="min-w-0 flex-1 truncate whitespace-pre rounded-sm text-lg font-semibold leading-tight tracking-tight text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
           >
-            {conversation.title}
+            {onOpenProfile ? (
+              <button
+                ref={identityTriggerRef}
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={isProfilePopoverOpen}
+                aria-label={`View profile for ${conversation.title}`}
+                onClick={onOpenProfile}
+                className="inline-flex min-h-11 max-w-full items-center truncate whitespace-pre rounded-sm text-left text-lg font-semibold leading-tight tracking-tight text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+              >
+                {conversation.title}
+              </button>
+            ) : (
+              conversation.title
+            )}
           </h1>
           {conversation.partnerUsername && (
             <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
@@ -126,7 +152,11 @@ export function ConversationPanel({
             </span>
           )}
         </div>
+        {actionsMenu}
+        {profilePopover}
       </header>
+
+      {errorNotice}
 
       {isNoticeVisible && (
         <div className="shrink-0 px-3 pt-2 md:px-4 md:pt-3">

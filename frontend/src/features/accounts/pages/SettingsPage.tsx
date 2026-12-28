@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { useLogout, useUpdateDisplayName } from "@/features/accounts/api";
 import { InlineFieldError } from "@/features/accounts/components/InlineFieldError";
 import { validateDisplayName } from "@/features/accounts/validation";
+import { BlockedUsersSection } from "@/features/blocking/components/BlockedUsersSection";
 import { ApiError } from "@/lib/api-client";
 import { useAuthStore } from "@/lib/auth-store";
 
@@ -243,6 +244,8 @@ export function SettingsPage() {
             </form>
           </CardContent>
         </Card>
+
+        <BlockedUsersSection />
       </main>
     </div>
   );

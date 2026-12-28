@@ -247,11 +247,16 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
     await pageB2.setViewportSize({ width: 1280, height: 720 });
 
     await signInViaUi(pageA, alice.user.username, password);
+    const b1WsReady = pageB1.waitForEvent("websocket");
     await signInViaUi(pageB1, bob.user.username, password);
+    await b1WsReady;
+    const b2WsReady = pageB2.waitForEvent("websocket");
     await pageB2.goto("/");
+    await b2WsReady;
 
     // Wait for sidebar rows on B1/B2: olderDm is visible, 0-message newDm is absent.
     await expect(pageB1.locator(`button[data-conversation-id="${olderDm.conversation.id}"]`)).toBeVisible();
+    await expect(pageB2.locator(`button[data-conversation-id="${olderDm.conversation.id}"]`)).toBeVisible();
     await expect(pageB1.locator(`button[data-conversation-id="${newDm.conversation.id}"]`)).toHaveCount(0);
     await expect(pageB2.locator(`button[data-conversation-id="${newDm.conversation.id}"]`)).toHaveCount(0);
 
@@ -496,7 +501,7 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
     await expect(badge).toHaveText("99+");
 
     // Initial page renders at most 50 rows; Load more conversations loads the remaining 2.
-    const navButtons = page.locator('nav[aria-label="Conversation list"] button');
+    const navButtons = page.locator('nav[aria-label="Conversation list"] button[data-conversation-id]');
     await expect(navButtons).toHaveCount(50);
 
     const loadMoreBtn = page.getByRole("button", { name: "Load more conversations" });

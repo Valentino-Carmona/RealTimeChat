@@ -13,6 +13,11 @@ EventType = Literal[
     "pong",
     "message_created",
     "read_state_updated",
+    "dm_hidden",
+    "dm_unhidden",
+    "dm_cleared",
+    "user_blocked",
+    "user_unblocked",
     "message_edited",
     "message_deleted",
     "group_updated",
@@ -112,6 +117,7 @@ class ConversationSnapshotPayload:
     unread_count: int
     first_unread_seq: int | None
     last_read_seq: int | None
+    is_blocked_by_me: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -131,6 +137,7 @@ class ConversationSnapshotPayload:
             "unread_count": self.unread_count,
             "first_unread_seq": self.first_unread_seq,
             "last_read_seq": self.last_read_seq,
+            "is_blocked_by_me": self.is_blocked_by_me,
         }
 
 
@@ -186,6 +193,72 @@ class ReadStateUpdatedPayload:
                 None if self.last_read_at is None else format_utc_timestamp(self.last_read_at)
             ),
         }
+
+
+@dataclass(frozen=True, slots=True)
+class DmHiddenPayload:
+    conversation_id: UUID
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"conversation_id": str(self.conversation_id)}
+
+
+@dataclass(frozen=True, slots=True)
+class DmUnhiddenPayload:
+    conversation: ConversationSnapshotPayload
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"conversation": self.conversation.to_dict()}
+
+
+@dataclass(frozen=True, slots=True)
+class DmClearedPayload:
+    conversation_id: UUID
+    cleared_at: datetime
+    cleared_before_seq: int
+    last_read_seq: int | None
+    unread_count: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation_id": str(self.conversation_id),
+            "cleared_at": format_utc_timestamp(self.cleared_at),
+            "cleared_before_seq": self.cleared_before_seq,
+            "last_read_seq": self.last_read_seq,
+            "unread_count": self.unread_count,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class BlockedUserPayload:
+    id: UUID
+    display_name: str
+    username: str
+    blocked_at: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "display_name": self.display_name,
+            "username": self.username,
+            "blocked_at": format_utc_timestamp(self.blocked_at),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class UserBlockedPayload:
+    blocked_user: BlockedUserPayload
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"blocked_user": self.blocked_user.to_dict()}
+
+
+@dataclass(frozen=True, slots=True)
+class UserUnblockedPayload:
+    unblocked_user_id: UUID
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"unblocked_user_id": str(self.unblocked_user_id)}
 
 
 @dataclass(frozen=True, slots=True)

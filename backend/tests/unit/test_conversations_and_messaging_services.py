@@ -18,7 +18,7 @@ from app.modules.conversations.domain.errors import ConversationUnavailableError
 from app.modules.conversations.infrastructure.repository import ConversationsRepository
 from app.modules.messaging.application.cursor import encode_message_cursor
 from app.modules.messaging.application.service import MessagingService
-from app.modules.messaging.domain.entities import MessageRecord
+from app.modules.messaging.domain.entities import MessageRecord, SendMessageOutcome
 from app.modules.messaging.domain.errors import MessageValidationError
 from app.modules.messaging.infrastructure.repository import MessagingRepository
 
@@ -43,7 +43,7 @@ async def test_conversations_service_uses_injected_repositories() -> None:
     session = AsyncMock(spec=AsyncSession)
     repo = AsyncMock(spec=ConversationsRepository)
     repo.list_visible_dms.return_value = expected_page
-    repo.get_or_create_dm.return_value = (conv_id, True)
+    repo.get_or_create_dm.return_value = (conv_id, True, False)
     repo.get_conversation_for_member.return_value = expected
     repo.is_member.return_value = True
 
@@ -118,7 +118,10 @@ async def test_messaging_service_uses_injected_dependencies_and_validates_body()
     session = AsyncMock(spec=AsyncSession)
     repo = AsyncMock(spec=MessagingRepository)
     repo.list_messages_page.return_value = ([record], True)
-    repo.create_message_and_touch_conversation.return_value = record
+    repo.create_message_and_touch_conversation.return_value = SendMessageOutcome(
+        record=record,
+        isolated_to_sender=False,
+    )
 
     conv_service = AsyncMock(spec=ConversationsService)
     conv_service.require_participant.return_value = conv_id
@@ -197,7 +200,10 @@ async def test_post_commit_realtime_publish_failure_does_not_fail_http_operation
 
     msg_session = AsyncMock(spec=AsyncSession)
     msg_repo = AsyncMock(spec=MessagingRepository)
-    msg_repo.create_message_and_touch_conversation.return_value = record
+    msg_repo.create_message_and_touch_conversation.return_value = SendMessageOutcome(
+        record=record,
+        isolated_to_sender=False,
+    )
     conv_service = AsyncMock(spec=ConversationsService)
     conv_service.require_participant.return_value = conv_id
     conv_service.get_participant_summaries_for_message.return_value = [(bob_id, summary)]

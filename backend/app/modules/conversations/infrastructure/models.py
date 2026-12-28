@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -83,6 +84,12 @@ class ConversationMemberModel(Base):
     __tablename__ = "conversation_members"
     __table_args__ = (
         Index("idx_conversation_members_user_id", "user_id", "conversation_id"),
+        Index(
+            "idx_conversation_members_user_visible",
+            "user_id",
+            "conversation_id",
+            postgresql_where=text("is_hidden = FALSE"),
+        ),
         CheckConstraint(
             "opened_at IS NULL OR opened_at >= joined_at",
             name="ck_conversation_members_opened_after_join",
@@ -98,6 +105,19 @@ class ConversationMemberModel(Base):
         CheckConstraint(
             "last_read_at IS NULL OR last_read_at >= joined_at",
             name="ck_conversation_members_last_read_after_join",
+        ),
+        CheckConstraint(
+            "cleared_before_seq IS NULL OR cleared_before_seq >= 0",
+            name="ck_conversation_members_cleared_before_seq_nonneg",
+        ),
+        CheckConstraint(
+            "(cleared_at IS NULL AND cleared_before_seq IS NULL) "
+            "OR (cleared_at IS NOT NULL AND cleared_before_seq IS NOT NULL)",
+            name="ck_conversation_members_cleared_pair",
+        ),
+        CheckConstraint(
+            "last_isolated_message_at IS NULL OR last_isolated_message_at >= joined_at",
+            name="ck_conversation_members_isolated_after_join",
         ),
     )
 
@@ -125,6 +145,23 @@ class ConversationMemberModel(Base):
         nullable=True,
     )
     last_read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    is_hidden: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
+    )
+    cleared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    cleared_before_seq: Mapped[int | None] = mapped_column(
+        BigInteger,
+        nullable=True,
+    )
+    last_isolated_message_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )

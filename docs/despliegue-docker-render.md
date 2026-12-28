@@ -109,7 +109,7 @@ Para detener y eliminar el entorno temporal junto con su volumen:
 docker compose -f docker-compose.prod.yml down -v
 ```
 
-`docker-compose.prod.yml` usa `APP_ENV=development` y credenciales dummy locales para cumplir la validación de `backend/app/core/config.py`, que exige `https://` cuando `APP_ENV` es `staging` o `production`.
+`docker-compose.prod.yml` exige las variables `POSTGRES_PASSWORD`, `JWT_SECRET_KEY` y `BREVO_API_KEY` sin valores por defecto inseguros y utiliza `APP_ENV=${APP_ENV:-production}`. Para pruebas locales con HTTP plano (`http://localhost:8080`), definir `APP_ENV=development` y las credenciales temporales mediante variables de entorno o un archivo `.env` local no versionado antes de ejecutar `docker compose`.
 
 ## Escalado a futuro
 

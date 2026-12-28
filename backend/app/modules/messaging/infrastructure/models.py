@@ -33,6 +33,10 @@ class MessageModel(Base):
             "btrim(body) <> ''",
             name="ck_messages_body_not_blank",
         ),
+        CheckConstraint(
+            "visible_only_to_user_id IS NULL OR visible_only_to_user_id = sender_id",
+            name="ck_messages_visible_only_to_sender",
+        ),
         Index(
             "idx_messages_conversation_created_seq",
             "conversation_id",
@@ -46,6 +50,11 @@ class MessageModel(Base):
             "sender_id",
         ),
         Index("idx_messages_sender_id", "sender_id"),
+        Index(
+            "idx_messages_visible_only_to_user_id",
+            "visible_only_to_user_id",
+            postgresql_where=text("visible_only_to_user_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -73,4 +82,9 @@ class MessageModel(Base):
         DateTime(timezone=True),
         nullable=False,
         server_default=text("now()"),
+    )
+    visible_only_to_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
     )

@@ -90,7 +90,7 @@ async def app(
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE TABLE messages, conversation_members, conversations, "
+                "TRUNCATE TABLE user_blocks, messages, conversation_members, conversations, "
                 "password_reset_tokens, device_sessions, users "
                 "RESTART IDENTITY CASCADE"
             )
@@ -101,7 +101,7 @@ async def app(
         async with engine.begin() as conn:
             await conn.execute(
                 text(
-                    "TRUNCATE TABLE messages, conversation_members, conversations, "
+                    "TRUNCATE TABLE user_blocks, messages, conversation_members, conversations, "
                     "password_reset_tokens, device_sessions, users "
                     "RESTART IDENTITY CASCADE"
                 )
