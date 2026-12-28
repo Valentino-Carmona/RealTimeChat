@@ -23,6 +23,8 @@ from app.modules.messaging.domain.entities import (
     DeleteMessageOutcome,
     EditMessageOutcome,
     MessageRecord,
+    MessageSearchMatch,
+    MessageSearchResult,
     QuotedMessageRecord,
     SendMessageOutcome,
 )
@@ -34,6 +36,7 @@ from app.modules.messaging.domain.errors import (
     MessageWindowExpiredError,
 )
 from app.modules.messaging.domain.validators import (
+    escape_like_literal,
     is_within_edit_delete_window,
     validate_message_body,
 )
@@ -673,4 +676,56 @@ class MessagingRepository:
                 latest_for_viewer_ids=latest_for_viewers,
             ),
             recipient_ids,
+        )
+
+    async def search_messages(
+        self,
+        *,
+        conversation_id: UUID,
+        viewer_id: UUID,
+        visibility: ParticipantVisibility,
+        query: str,
+        max_matches: int = 500,
+    ) -> MessageSearchResult:
+        escaped_pattern = f"%{escape_like_literal(query)}%"
+        base_stmt = (
+            select(
+                MessageModel.id,
+                MessageModel.seq,
+                MessageModel.created_at,
+            )
+            .where(
+                MessageModel.conversation_id == conversation_id,
+                MessageModel.deleted_at.is_(None),
+                func.lower(MessageModel.body).like(func.lower(escaped_pattern), escape="\\"),
+            )
+        )
+        base_stmt = apply_message_visibility_cutoff(base_stmt, visibility, viewer_id=viewer_id)
+
+        rows = (
+            await self._session.execute(
+                base_stmt.order_by(MessageModel.created_at.desc(), MessageModel.seq.desc()).limit(
+                    max_matches + 1
+                )
+            )
+        ).all()
+
+        truncated = len(rows) > max_matches
+        if truncated:
+            count_stmt = select(func.count()).select_from(base_stmt.subquery())
+            total_matches = int((await self._session.execute(count_stmt)).scalar_one())
+            match_rows = rows[:max_matches]
+        else:
+            total_matches = len(rows)
+            match_rows = rows
+
+        matches = [
+            MessageSearchMatch(id=row.id, seq=row.seq, created_at=row.created_at)
+            for row in match_rows
+        ]
+        return MessageSearchResult(
+            query=query,
+            total_matches=total_matches,
+            matches=matches,
+            truncated=truncated,
         )

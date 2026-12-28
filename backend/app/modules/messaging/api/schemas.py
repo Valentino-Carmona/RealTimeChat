@@ -10,6 +10,8 @@ from app.modules.messaging.domain.entities import (
     DeleteMessageOutcome,
     MessagePage,
     MessageRecord,
+    MessageSearchMatch,
+    MessageSearchResult,
     QuotedMessageRecord,
 )
 
@@ -116,4 +118,34 @@ class MessagePageResponse(BaseModel):
             items=[MessageItemResponse.from_entity(item) for item in page.items],
             has_more=page.has_more,
             next_cursor=page.next_cursor,
+        )
+
+
+class MessageSearchMatchResponse(BaseModel):
+    id: UUID
+    seq: int
+    created_at: datetime
+
+    @classmethod
+    def from_entity(cls, entity: MessageSearchMatch) -> MessageSearchMatchResponse:
+        return cls(
+            id=entity.id,
+            seq=entity.seq,
+            created_at=entity.created_at,
+        )
+
+
+class MessageSearchResponse(BaseModel):
+    query: str
+    total_matches: int
+    matches: list[MessageSearchMatchResponse]
+    truncated: bool
+
+    @classmethod
+    def from_result(cls, result: MessageSearchResult) -> MessageSearchResponse:
+        return cls(
+            query=result.query,
+            total_matches=result.total_matches,
+            matches=[MessageSearchMatchResponse.from_entity(m) for m in result.matches],
+            truncated=result.truncated,
         )

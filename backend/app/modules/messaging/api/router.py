@@ -17,6 +17,7 @@ from app.modules.messaging.api.schemas import (
     EditMessageRequest,
     MessageItemResponse,
     MessagePageResponse,
+    MessageSearchResponse,
     SendMessageRequest,
 )
 from app.modules.messaging.application.service import MessagingService
@@ -74,6 +75,31 @@ async def send_message(
         quoted_message_id=payload.quoted_message_id,
     )
     return MessageItemResponse.from_entity(record)
+
+
+@messaging_router.get(
+    "/{conversation_id}/messages/search",
+    response_model=MessageSearchResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def search_messages(
+    conversation_id: str,
+    request: Request,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    q: Annotated[str, Query()] = "",
+) -> MessageSearchResponse:
+    rate_limiter: RateLimiter = request.app.state.rate_limiter
+    service = MessagingService(
+        session=session,
+        rate_limiter=rate_limiter,
+    )
+    result = await service.search_messages(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+        raw_query=q,
+    )
+    return MessageSearchResponse.from_result(result)
 
 
 @messaging_router.patch(
