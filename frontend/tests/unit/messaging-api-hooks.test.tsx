@@ -2,6 +2,11 @@ import { QueryClient, QueryClientProvider, type InfiniteData } from "@tanstack/r
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CONVERSATIONS_QUERY_KEY } from "@/features/conversations/api";
+import type {
+  ConversationListResponse,
+  ConversationSummaryResponse,
+} from "@/features/conversations/types";
 import {
   flattenMessagePages,
   getMessageSearchQueryKey,
@@ -312,5 +317,76 @@ describe("messaging api hooks", () => {
       getMessagesQueryKey("c1"),
     );
     expect(cached?.pages[0]?.items.some((item) => item.id === "m-new")).toBe(true);
+  });
+
+  it("useSendMessage resets last_message_is_deleted to false in conversation list and detail caches", async () => {
+    const sent = makeMessage({
+      id: "m-after-delete",
+      seq: 3,
+      body: "Fresh follow-up message",
+      sender_id: "u1",
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(sent), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const deletedSummary: ConversationSummaryResponse = {
+      id: "c1",
+      type: "dm",
+      partner: {
+        id: "u2",
+        display_name: "Bob",
+        username: "bob",
+      },
+      created_at: "2026-12-28T13:00:00Z",
+      last_message_at: "2026-12-28T14:00:00Z",
+      effective_activity_at: "2026-12-28T14:00:00Z",
+      last_message_preview: "This message was deleted",
+      last_message_sender_id: "u1",
+      unread_count: 0,
+      first_unread_seq: null,
+      last_read_seq: 2,
+      is_hidden: false,
+      is_blocked_by_me: false,
+      last_message_is_deleted: true,
+      can_modify_messages: true,
+    };
+
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<ConversationListResponse>([...CONVERSATIONS_QUERY_KEY, "all"], {
+      items: [deletedSummary],
+      has_more: false,
+      next_cursor: null,
+    });
+    queryClient.setQueryData<ConversationSummaryResponse>(
+      [...CONVERSATIONS_QUERY_KEY, "detail", "c1"],
+      deletedSummary,
+    );
+
+    const { result } = renderHook(() => useSendMessage("c1"), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync("Fresh follow-up message");
+    });
+
+    const updatedList = queryClient.getQueryData<ConversationListResponse>([
+      ...CONVERSATIONS_QUERY_KEY,
+      "all",
+    ]);
+    expect(updatedList?.items[0]?.last_message_is_deleted).toBe(false);
+    expect(updatedList?.items[0]?.last_message_preview).toBe("Fresh follow-up message");
+
+    const updatedDetail = queryClient.getQueryData<ConversationSummaryResponse>([
+      ...CONVERSATIONS_QUERY_KEY,
+      "detail",
+      "c1",
+    ]);
+    expect(updatedDetail?.last_message_is_deleted).toBe(false);
+    expect(updatedDetail?.last_message_preview).toBe("Fresh follow-up message");
   });
 });

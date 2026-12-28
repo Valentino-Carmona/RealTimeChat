@@ -199,6 +199,7 @@ export function useSendMessage(conversationId: string) {
               effective_activity_at: createdMessage.created_at,
               last_message_preview: formattedPreview,
               last_message_sender_id: createdMessage.sender_id,
+              last_message_is_deleted: false,
             });
           }
           continue;
@@ -211,6 +212,7 @@ export function useSendMessage(conversationId: string) {
                 effective_activity_at: createdMessage.created_at,
                 last_message_preview: formattedPreview,
                 last_message_sender_id: createdMessage.sender_id,
+                last_message_is_deleted: false,
               }
             : item;
 
