@@ -6,11 +6,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import USER_BLOCK_USER_RULE, RateLimiter
+from app.core.rate_limit import USER_BLOCK_USER_RULE, USER_UNBLOCK_USER_RULE, RateLimiter
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.blocking.domain.entities import (
     BlockActionResult,
     BlockPairState,
+    UnblockActionResult,
 )
 from app.modules.blocking.domain.errors import (
     SelfBlockNotAllowedError,
@@ -20,6 +21,7 @@ from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.realtime.domain.events import (
     BlockedUserPayload,
     UserBlockedPayload,
+    UserUnblockedPayload,
     build_event_envelope,
 )
 from app.modules.realtime.domain.ports import RealtimeBroker
@@ -97,6 +99,45 @@ class BlockingService:
                     extra={
                         "event": "realtime_publish_failed",
                         "event_type": "user_blocked",
+                    },
+                )
+
+        return result
+
+    async def unblock_user(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_target_user_id: str,
+    ) -> UnblockActionResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"unblock_user:user:{current_user_id}",
+                USER_UNBLOCK_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        target_user_id = _parse_user_id(raw_target_user_id)
+        result = await self._repo.unblock_user(
+            blocker_id=current_user_id,
+            blocked_id=target_user_id,
+        )
+        await self._session.commit()
+
+        if result.changed and self._realtime_broker is not None:
+            try:
+                event = build_event_envelope(
+                    "user_unblocked",
+                    UserUnblockedPayload(unblocked_user_id=result.unblocked_user_id),
+                )
+                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for user_unblocked",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "user_unblocked",
                     },
                 )
 

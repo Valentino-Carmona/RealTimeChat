@@ -5,7 +5,11 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from app.modules.blocking.domain.entities import BlockActionResult, BlockedUserEntry
+from app.modules.blocking.domain.entities import (
+    BlockActionResult,
+    BlockedUserEntry,
+    UnblockActionResult,
+)
 
 
 class BlockedUserEntryResponse(BaseModel):
@@ -32,3 +36,11 @@ class BlockUserResponse(BaseModel):
         return cls(
             blocked_user=BlockedUserEntryResponse.from_entity(result.blocked_user),
         )
+
+
+class UnblockUserResponse(BaseModel):
+    unblocked_user_id: UUID
+
+    @classmethod
+    def from_result(cls, result: UnblockActionResult) -> UnblockUserResponse:
+        return cls(unblocked_user_id=result.unblocked_user_id)

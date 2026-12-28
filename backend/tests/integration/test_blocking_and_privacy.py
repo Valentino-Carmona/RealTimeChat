@@ -795,8 +795,8 @@ async def test_unblock_user_removes_block_idempotent_and_auth_guards(
     assert repeat.json() == {"unblocked_user_id": bob_id}
 
     # Rate limit enforcement (USER_UNBLOCK_USER_RULE = 20/60s)
-    rate_limiter._buckets.clear()  # noqa: SLF001
-    for _ in range(USER_UNBLOCK_USER_RULE.limit):
+    rate_limiter.reset_all()
+    for _ in range(USER_UNBLOCK_USER_RULE.max_attempts):
         r = await client.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)
         assert r.status_code == 200
     throttled = await client.delete(f"/api/v1/blocks/{bob_id}", headers=alice_h)
