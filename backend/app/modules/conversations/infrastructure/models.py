@@ -115,6 +115,10 @@ class ConversationMemberModel(Base):
             "OR (cleared_at IS NOT NULL AND cleared_before_seq IS NOT NULL)",
             name="ck_conversation_members_cleared_pair",
         ),
+        CheckConstraint(
+            "last_isolated_message_at IS NULL OR last_isolated_message_at >= joined_at",
+            name="ck_conversation_members_isolated_after_join",
+        ),
     )
 
     conversation_id: Mapped[UUID] = mapped_column(
@@ -155,5 +159,9 @@ class ConversationMemberModel(Base):
     )
     cleared_before_seq: Mapped[int | None] = mapped_column(
         BigInteger,
+        nullable=True,
+    )
+    last_isolated_message_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
         nullable=True,
     )

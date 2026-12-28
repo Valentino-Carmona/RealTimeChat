@@ -12,6 +12,7 @@ from alembic import context
 from app.core.config import get_settings
 from app.core.database import Base
 from app.modules.accounts.infrastructure import models as _accounts_models  # noqa: F401
+from app.modules.blocking.infrastructure import models as _blocking_models  # noqa: F401
 from app.modules.conversations.infrastructure import models as _conversations_models  # noqa: F401
 from app.modules.messaging.infrastructure import models as _messaging_models  # noqa: F401
 
