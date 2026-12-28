@@ -688,17 +688,14 @@ class MessagingRepository:
         max_matches: int = 500,
     ) -> MessageSearchResult:
         escaped_pattern = f"%{escape_like_literal(query)}%"
-        base_stmt = (
-            select(
-                MessageModel.id,
-                MessageModel.seq,
-                MessageModel.created_at,
-            )
-            .where(
-                MessageModel.conversation_id == conversation_id,
-                MessageModel.deleted_at.is_(None),
-                func.lower(MessageModel.body).like(func.lower(escaped_pattern), escape="\\"),
-            )
+        base_stmt = select(
+            MessageModel.id,
+            MessageModel.seq,
+            MessageModel.created_at,
+        ).where(
+            MessageModel.conversation_id == conversation_id,
+            MessageModel.deleted_at.is_(None),
+            func.lower(MessageModel.body).like(func.lower(escaped_pattern), escape="\\"),
         )
         base_stmt = apply_message_visibility_cutoff(base_stmt, visibility, viewer_id=viewer_id)
 

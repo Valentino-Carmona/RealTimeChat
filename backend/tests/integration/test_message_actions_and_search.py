@@ -1872,4 +1872,3 @@ async def test_search_messages_auth_non_participant_and_rate_limit(
     assert throttled.status_code == 429, throttled.text
     assert throttled.json()["error"]["code"] == "rate_limited"
     assert int(throttled.headers["retry-after"]) >= 1
-

@@ -148,6 +148,7 @@ export function AppShell({
   const [activeSearchIndex, setActiveSearchIndex] = useState(0);
   const highlightTimerRef = useRef<number | null>(null);
   const jumpNoticeTimerRef = useRef<number | null>(null);
+  const loadingSearchMessageIdRef = useRef<string | null>(null);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const searchToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -246,6 +247,7 @@ export function AppShell({
       window.clearTimeout(jumpNoticeTimerRef.current);
       jumpNoticeTimerRef.current = null;
     }
+    loadingSearchMessageIdRef.current = null;
   }, [activeConversationId]);
 
   useEffect(() => {
@@ -365,10 +367,23 @@ export function AppShell({
 
   useEffect(() => {
     if (!activeSearchMessageId) {
+      loadingSearchMessageIdRef.current = null;
       return;
     }
-    void ensureMessageLoaded(activeSearchMessageId);
-  }, [activeSearchMessageId, ensureMessageLoaded]);
+    if (feedItems.some((item) => item.id === activeSearchMessageId)) {
+      loadingSearchMessageIdRef.current = null;
+      return;
+    }
+    if (loadingSearchMessageIdRef.current === activeSearchMessageId) {
+      return;
+    }
+    loadingSearchMessageIdRef.current = activeSearchMessageId;
+    void ensureMessageLoaded(activeSearchMessageId).finally(() => {
+      if (loadingSearchMessageIdRef.current === activeSearchMessageId) {
+        loadingSearchMessageIdRef.current = null;
+      }
+    });
+  }, [activeSearchMessageId, ensureMessageLoaded, feedItems]);
 
   const handleToggleSearch = useCallback(() => {
     setIsSearchOpen((prev) => {
