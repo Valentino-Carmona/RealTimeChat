@@ -13,6 +13,8 @@ export interface ConversationSummary {
   readonly firstUnreadSeq?: number | null;
   readonly lastReadSeq?: number | null;
   readonly isBlockedByMe?: boolean;
+  readonly lastMessageIsDeleted?: boolean;
+  readonly canModifyMessages?: boolean;
 }
 
 export interface ConversationDataProviderProps {

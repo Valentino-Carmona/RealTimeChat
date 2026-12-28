@@ -42,6 +42,8 @@ export function toConversationSummary(dto: ConversationSummaryResponse): Convers
     firstUnreadSeq: dto.first_unread_seq ?? null,
     lastReadSeq: dto.last_read_seq ?? null,
     isBlockedByMe: dto.is_blocked_by_me ?? false,
+    lastMessageIsDeleted: dto.last_message_is_deleted ?? false,
+    canModifyMessages: dto.can_modify_messages ?? true,
   };
 }
 

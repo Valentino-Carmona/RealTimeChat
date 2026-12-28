@@ -43,6 +43,8 @@ class ConversationSummary:
     last_read_seq: int | None = None
     is_hidden: bool = False
     is_blocked_by_me: bool = False
+    last_message_is_deleted: bool = False
+    can_modify_messages: bool = True
 
     @property
     def resolved_title(self) -> str:
@@ -90,6 +92,7 @@ class ParticipantVisibility:
     conversation_id: UUID
     cleared_at: datetime | None
     cleared_before_seq: int | None
+    is_read_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)

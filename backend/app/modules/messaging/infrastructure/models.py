@@ -26,12 +26,22 @@ class MessageModel(Base):
     __table_args__ = (
         UniqueConstraint("seq", name="uq_messages_seq"),
         CheckConstraint(
-            "char_length(body) BETWEEN 1 AND 2000",
-            name="ck_messages_body_len",
+            "(deleted_at IS NOT NULL AND body = '') "
+            "OR (deleted_at IS NULL AND char_length(body) BETWEEN 1 AND 2000 "
+            "AND btrim(body) <> '')",
+            name="ck_messages_body_active_or_deleted",
         ),
         CheckConstraint(
-            "btrim(body) <> ''",
-            name="ck_messages_body_not_blank",
+            "edited_at IS NULL OR edited_at >= created_at",
+            name="ck_messages_edited_after_created",
+        ),
+        CheckConstraint(
+            "deleted_at IS NULL OR deleted_at >= created_at",
+            name="ck_messages_deleted_after_created",
+        ),
+        CheckConstraint(
+            "quoted_message_id IS NULL OR quoted_message_id <> id",
+            name="ck_messages_no_self_quote",
         ),
         CheckConstraint(
             "visible_only_to_user_id IS NULL OR visible_only_to_user_id = sender_id",
@@ -54,6 +64,11 @@ class MessageModel(Base):
             "idx_messages_visible_only_to_user_id",
             "visible_only_to_user_id",
             postgresql_where=text("visible_only_to_user_id IS NOT NULL"),
+        ),
+        Index(
+            "idx_messages_quoted_message_id",
+            "quoted_message_id",
+            postgresql_where=text("quoted_message_id IS NOT NULL"),
         ),
     )
 
@@ -86,5 +101,18 @@ class MessageModel(Base):
     visible_only_to_user_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    edited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    quoted_message_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("messages.id", ondelete="SET NULL"),
         nullable=True,
     )

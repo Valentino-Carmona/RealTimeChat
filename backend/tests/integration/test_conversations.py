@@ -543,3 +543,121 @@ async def test_open_dm_enforces_per_user_rate_limit(
     assert blocked.status_code == 429
     assert blocked.json()["error"]["code"] == "rate_limited"
     assert int(blocked.headers["retry-after"]) >= 1
+
+
+async def test_conversation_summary_deleted_preview_read_only_and_discreet_can_modify(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice Mod",
+        username="alice_mod",
+        email="alice_mod@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob Mod",
+        username="bob_mod",
+        email="bob_mod@example.com",
+    )
+    alice_headers = _auth_headers(alice)
+    bob_headers = _auth_headers(bob)
+
+    open_resp = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": bob["user"]["id"]},
+        headers=alice_headers,
+    )
+    assert open_resp.status_code == 201
+    conv_id = open_resp.json()["conversation"]["id"]
+    conv_uuid = UUID(conv_id)
+    alice_id = UUID(alice["user"]["id"])
+
+    # Default unblocked active DM allows modification and has last_message_is_deleted == False
+    initial = open_resp.json()["conversation"]
+    assert initial["last_message_is_deleted"] is False
+    assert initial["can_modify_messages"] is True
+
+    # ParticipantVisibility exposes is_read_only seam (False for DMs)
+    from app.modules.conversations.infrastructure.repository import ConversationsRepository
+
+    conv_repo = ConversationsRepository(db_session)
+    visibility = await conv_repo.get_participant_visibility(
+        conversation_id=conv_uuid,
+        user_id=alice_id,
+    )
+    assert visibility is not None
+    assert visibility.is_read_only is False
+
+    # Send a message then simulate terminal deleted state in DB
+    send_resp = await client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Soon deleted"},
+        headers=alice_headers,
+    )
+    assert send_resp.status_code == 201
+    msg_id = UUID(send_resp.json()["id"])
+
+    await db_session.execute(
+        text(
+            "UPDATE messages SET body = '', deleted_at = GREATEST(clock_timestamp(), created_at) "
+            "WHERE id = :mid AND conversation_id = :cid"
+        ),
+        {"mid": msg_id, "cid": conv_uuid},
+    )
+    await db_session.commit()
+
+    # List, detail, and combined search reflect neutral deleted preview and flag
+    list_alice = await client.get("/api/v1/conversations", headers=alice_headers)
+    assert list_alice.status_code == 200
+    alice_item = list_alice.json()["items"][0]
+    assert alice_item["last_message_preview"] == "This message was deleted"
+    assert alice_item["last_message_is_deleted"] is True
+    assert alice_item["can_modify_messages"] is True
+
+    detail_bob = await client.get(f"/api/v1/conversations/{conv_id}", headers=bob_headers)
+    assert detail_bob.status_code == 200
+    bob_item = detail_bob.json()
+    assert bob_item["last_message_preview"] == "This message was deleted"
+    assert bob_item["last_message_is_deleted"] is True
+    assert bob_item["can_modify_messages"] is True
+
+    search_alice = await client.get("/api/v1/search?q=Bob", headers=alice_headers)
+    assert search_alice.status_code == 200
+    search_item = search_alice.json()["conversations"][0]
+    assert search_item["last_message_preview"] == "This message was deleted"
+    assert search_item["last_message_is_deleted"] is True
+
+    # Blocking sets can_modify_messages == False for BOTH blocker and blocked user
+    # while is_blocked_by_me remains False for the blocked user (0% block disclosure)
+    block_resp = await client.put(
+        f"/api/v1/blocks/{bob['user']['id']}",
+        headers=alice_headers,
+    )
+    assert block_resp.status_code == 200
+
+    alice_after_block = (
+        await client.get(f"/api/v1/conversations/{conv_id}", headers=alice_headers)
+    ).json()
+    assert alice_after_block["is_blocked_by_me"] is True
+    assert alice_after_block["can_modify_messages"] is False
+
+    bob_after_block = (
+        await client.get(f"/api/v1/conversations/{conv_id}", headers=bob_headers)
+    ).json()
+    assert bob_after_block["is_blocked_by_me"] is False
+    assert bob_after_block["can_modify_messages"] is False
+
+    bob_list_after_block = (await client.get("/api/v1/conversations", headers=bob_headers)).json()
+    assert bob_list_after_block["items"][0]["can_modify_messages"] is False
+    assert bob_list_after_block["items"][0]["is_blocked_by_me"] is False
+
+    bob_search_after_block = (
+        await client.get("/api/v1/search?q=Alice", headers=bob_headers)
+    ).json()
+    assert bob_search_after_block["conversations"][0]["can_modify_messages"] is False
+    assert bob_search_after_block["conversations"][0]["is_blocked_by_me"] is False

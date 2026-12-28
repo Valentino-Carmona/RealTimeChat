@@ -227,6 +227,8 @@ function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversatio
     last_read_seq: conv.last_read_seq,
     is_hidden: false,
     is_blocked_by_me: conv.is_blocked_by_me ?? false,
+    last_message_is_deleted: conv.last_message_is_deleted ?? false,
+    can_modify_messages: conv.can_modify_messages ?? true,
   };
 }
 

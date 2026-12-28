@@ -55,6 +55,21 @@ def _is_blocked_by_me_sql(viewer_expr: str) -> str:
                 )"""
 
 
+def _can_modify_messages_sql(viewer_expr: str) -> str:
+    return f"""NOT EXISTS (
+                    SELECT 1
+                    FROM user_blocks ub
+                    WHERE (ub.blocker_user_id = {viewer_expr} AND ub.blocked_user_id = u.id)
+                       OR (ub.blocker_user_id = u.id AND ub.blocked_user_id = {viewer_expr})
+                )"""
+
+
+def _resolve_last_message_preview(body: str | None, is_deleted: bool) -> str | None:
+    if is_deleted:
+        return "This message was deleted"
+    return format_message_preview(body)
+
+
 def _visible_message_sql(viewer_expr: str) -> str:
     return f"(m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = {viewer_expr})"
 
@@ -191,11 +206,13 @@ class ConversationsRepository:
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
                 {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
+                {_can_modify_messages_sql(":user_id")} AS can_modify_messages,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
                 latest.body AS last_message_body,
                 latest.sender_id AS last_message_sender_id,
+                COALESCE(latest.is_deleted, FALSE) AS last_message_is_deleted,
                 COALESCE(unread.unread_count, 0) AS unread_count,
                 unread.first_unread_seq AS first_unread_seq
             FROM conversations c
@@ -208,7 +225,7 @@ class ConversationsRepository:
                   ELSE c.dm_user_low_id
               END
             LEFT JOIN LATERAL (
-                SELECT m.body, m.sender_id
+                SELECT m.body, m.sender_id, (m.deleted_at IS NOT NULL) AS is_deleted
                 FROM messages m
                 WHERE m.conversation_id = c.id
                   AND {_visible_message_sql(":user_id")}
@@ -262,13 +279,18 @@ class ConversationsRepository:
                 created_at=row.created_at,
                 last_message_at=row.last_message_at,
                 effective_activity_at=row.effective_activity_at,
-                last_message_preview=format_message_preview(row.last_message_body),
+                last_message_preview=_resolve_last_message_preview(
+                    row.last_message_body,
+                    bool(row.last_message_is_deleted),
+                ),
                 last_message_sender_id=row.last_message_sender_id,
                 unread_count=int(row.unread_count),
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
                 is_hidden=bool(row.is_hidden),
                 is_blocked_by_me=bool(row.is_blocked_by_me),
+                last_message_is_deleted=bool(row.last_message_is_deleted),
+                can_modify_messages=bool(row.can_modify_messages),
             )
             for row in page_rows
         ]
@@ -296,11 +318,13 @@ class ConversationsRepository:
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
                 {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
+                {_can_modify_messages_sql(":user_id")} AS can_modify_messages,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
                 latest.body AS last_message_body,
                 latest.sender_id AS last_message_sender_id,
+                COALESCE(latest.is_deleted, FALSE) AS last_message_is_deleted,
                 COALESCE(unread.unread_count, 0) AS unread_count,
                 unread.first_unread_seq AS first_unread_seq
             FROM conversations c
@@ -313,7 +337,7 @@ class ConversationsRepository:
                   ELSE c.dm_user_low_id
               END
             LEFT JOIN LATERAL (
-                SELECT m.body, m.sender_id
+                SELECT m.body, m.sender_id, (m.deleted_at IS NOT NULL) AS is_deleted
                 FROM messages m
                 WHERE m.conversation_id = c.id
                   AND {_visible_message_sql(":user_id")}
@@ -361,13 +385,18 @@ class ConversationsRepository:
             created_at=row.created_at,
             last_message_at=row.last_message_at,
             effective_activity_at=row.effective_activity_at,
-            last_message_preview=format_message_preview(row.last_message_body),
+            last_message_preview=_resolve_last_message_preview(
+                row.last_message_body,
+                bool(row.last_message_is_deleted),
+            ),
             last_message_sender_id=row.last_message_sender_id,
             unread_count=int(row.unread_count),
             first_unread_seq=row.first_unread_seq,
             last_read_seq=row.last_read_seq,
             is_hidden=bool(row.is_hidden),
             is_blocked_by_me=bool(row.is_blocked_by_me),
+            last_message_is_deleted=bool(row.last_message_is_deleted),
+            can_modify_messages=bool(row.can_modify_messages),
         )
 
     async def get_participant_visibility(
@@ -425,6 +454,7 @@ class ConversationsRepository:
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
                 {_is_blocked_by_me_sql("cm.user_id")} AS is_blocked_by_me,
+                {_can_modify_messages_sql("cm.user_id")} AS can_modify_messages,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -481,6 +511,8 @@ class ConversationsRepository:
                 last_read_seq=row.last_read_seq,
                 is_hidden=bool(row.is_hidden),
                 is_blocked_by_me=bool(row.is_blocked_by_me),
+                last_message_is_deleted=False,
+                can_modify_messages=bool(row.can_modify_messages),
             )
             results.append((row.viewer_id, summary))
         return results
@@ -778,11 +810,13 @@ class ConversationsRepository:
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
                 {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
+                {_can_modify_messages_sql(":user_id")} AS can_modify_messages,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
                 latest.body AS last_message_body,
                 latest.sender_id AS last_message_sender_id,
+                COALESCE(latest.is_deleted, FALSE) AS last_message_is_deleted,
                 COALESCE(unread.unread_count, 0) AS unread_count,
                 unread.first_unread_seq AS first_unread_seq
             FROM conversations c
@@ -795,7 +829,7 @@ class ConversationsRepository:
                   ELSE c.dm_user_low_id
               END
             LEFT JOIN LATERAL (
-                SELECT m.body, m.sender_id
+                SELECT m.body, m.sender_id, (m.deleted_at IS NOT NULL) AS is_deleted
                 FROM messages m
                 WHERE m.conversation_id = c.id
                   AND {_visible_message_sql(":user_id")}
@@ -846,13 +880,18 @@ class ConversationsRepository:
                 created_at=row.created_at,
                 last_message_at=row.last_message_at,
                 effective_activity_at=row.effective_activity_at,
-                last_message_preview=format_message_preview(row.last_message_body),
+                last_message_preview=_resolve_last_message_preview(
+                    row.last_message_body,
+                    bool(row.last_message_is_deleted),
+                ),
                 last_message_sender_id=row.last_message_sender_id,
                 unread_count=int(row.unread_count),
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
                 is_hidden=bool(row.is_hidden),
                 is_blocked_by_me=bool(row.is_blocked_by_me),
+                last_message_is_deleted=bool(row.last_message_is_deleted),
+                can_modify_messages=bool(row.can_modify_messages),
             )
             for row in conv_rows
         ]
