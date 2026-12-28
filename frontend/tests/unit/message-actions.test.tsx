@@ -183,6 +183,7 @@ describe("InlineMessageEditor (US-31)", () => {
     });
 
     // Escape cancels cleanly without bubbling to parent.
+    onParentEscape.mockClear();
     fireEvent.keyDown(textbox, { key: "Escape" });
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onParentEscape).not.toHaveBeenCalled();

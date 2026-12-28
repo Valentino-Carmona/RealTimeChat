@@ -24,6 +24,13 @@ export interface MessageFeedProps {
   readonly initialUnreadCount?: number;
   readonly ownSendSignal?: number;
   readonly onMarkRead?: (lastReadSeq: number) => void;
+  readonly canModifyMessages?: boolean;
+  readonly editingMessageId?: string | null;
+  readonly onStartEdit?: (messageId: string) => void;
+  readonly onSaveEdit?: (messageId: string, body: string) => Promise<void>;
+  readonly onCancelEdit?: () => void;
+  readonly onMediaRejected?: () => void;
+  readonly onActionMenuOpenChange?: (open: boolean) => void;
 }
 
 function prefersReducedMotion(): boolean {
@@ -54,6 +61,13 @@ export function MessageFeed({
   initialUnreadCount = 0,
   ownSendSignal = 0,
   onMarkRead,
+  canModifyMessages = true,
+  editingMessageId = null,
+  onStartEdit,
+  onSaveEdit,
+  onCancelEdit,
+  onMediaRejected,
+  onActionMenuOpenChange,
 }: MessageFeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const didInitialScrollRef = useRef(false);
@@ -443,6 +457,13 @@ export function MessageFeed({
           item={item}
           isOwn={isOwn}
           showSenderName={conversationType === "group" && !isOwn}
+          canModifyMessages={canModifyMessages}
+          isEditing={editingMessageId === item.id}
+          onStartEdit={onStartEdit}
+          onSaveEdit={onSaveEdit}
+          onCancelEdit={onCancelEdit}
+          onMediaRejected={onMediaRejected}
+          onActionMenuOpenChange={onActionMenuOpenChange}
         />,
       );
     }

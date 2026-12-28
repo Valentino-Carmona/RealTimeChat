@@ -25,6 +25,7 @@ import {
 import type { DirectoryUserEntry, SidebarFilter } from "@/features/conversations/types";
 import {
   flattenMessagePages,
+  useEditMessage,
   useMessagesInfiniteQuery,
   useSendMessage,
 } from "@/features/messaging/api";
@@ -130,6 +131,8 @@ export function AppShell({
   const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isSidebarMenuOpen, setIsSidebarMenuOpen] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [isMessageMenuOpen, setIsMessageMenuOpen] = useState(false);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const identityTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -140,7 +143,9 @@ export function AppShell({
     blockDialogTarget !== null ||
     isProfilePopoverOpen ||
     isActionMenuOpen ||
-    isSidebarMenuOpen;
+    isSidebarMenuOpen ||
+    isMessageMenuOpen ||
+    editingMessageId !== null;
   const isControlledFilter = onFilterChange !== undefined;
   const effectiveFilter = isControlledFilter ? (activeFilter ?? "all") : internalFilter;
   const handleFilterChange = onFilterChange ?? setInternalFilter;
@@ -197,6 +202,12 @@ export function AppShell({
     enabled: Boolean(user) && activeConversationId !== null,
   });
   const sendMessage = useSendMessage(activeConversationId ?? "");
+  const editMessage = useEditMessage(activeConversationId ?? "");
+
+  useEffect(() => {
+    setEditingMessageId(null);
+    setIsMessageMenuOpen(false);
+  }, [activeConversationId]);
 
   const feedItems = flattenMessagePages(messagesQuery.data).map(toUserMessageFeedItem);
 
@@ -209,6 +220,25 @@ export function AppShell({
       setOwnSendSignal((prev) => prev + 1);
     },
     [activeConversationId, sendMessage],
+  );
+
+  const handleStartEditMessage = useCallback((messageId: string) => {
+    setEditingMessageId(messageId);
+  }, []);
+
+  const handleCancelEditMessage = useCallback(() => {
+    setEditingMessageId(null);
+  }, []);
+
+  const handleSaveEditMessage = useCallback(
+    async (messageId: string, body: string) => {
+      if (!activeConversationId) {
+        return;
+      }
+      await editMessage.mutateAsync({ messageId, body });
+      setEditingMessageId(null);
+    },
+    [activeConversationId, editMessage],
   );
 
   const handleMarkRead = useCallback(
@@ -797,6 +827,13 @@ export function AppShell({
         initialUnreadCount={activeConversation.unreadCount ?? 0}
         ownSendSignal={ownSendSignal}
         onMarkRead={handleMarkRead}
+        canModifyMessages={activeConversation.canModifyMessages ?? true}
+        editingMessageId={editingMessageId}
+        onStartEdit={handleStartEditMessage}
+        onSaveEdit={handleSaveEditMessage}
+        onCancelEdit={handleCancelEditMessage}
+        onMediaRejected={handleMediaRejected}
+        onActionMenuOpenChange={setIsMessageMenuOpen}
       />
     )
   ) : null;
