@@ -1,4 +1,10 @@
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
+import {
+  CONVERSATIONS_QUERY_KEY,
+  toConversationSummary,
+} from "@/features/conversations/api";
+import type { ConversationListResponse } from "@/features/conversations/types";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import {
   capPastedText,
@@ -7,9 +13,12 @@ import {
   countCodePoints,
   getCounterState,
   isMessageBlank,
+  isWithinEditDeleteWindow,
   MAX_MESSAGE_LENGTH,
   sliceCodePoints,
 } from "@/features/messaging/validation";
+import { applyRealtimeServerEvent } from "@/features/realtime/event-handlers";
+import type { DmUnhiddenEvent } from "@/features/realtime/types";
 
 describe("message validation helpers", () => {
   it("exports expected length and threshold constants", () => {
@@ -128,5 +137,128 @@ describe("draft-store", () => {
     store.clearAllDrafts();
     expect(useDraftStore.getState().drafts).toEqual({});
     expect(window.localStorage.length).toBe(0);
+  });
+
+  it("manages per-conversation replyTargets alongside drafts in memory", () => {
+    window.localStorage.clear();
+    const store = useDraftStore.getState();
+    store.clearAllDrafts();
+
+    const target = {
+      messageId: "msg-1",
+      seq: 10,
+      senderId: "user-a",
+      senderDisplayName: "Alice",
+      bodySnippet: "Original text",
+    };
+
+    store.setReplyTarget("dm-1", target);
+    expect(useDraftStore.getState().replyTargets["dm-1"]).toEqual(target);
+
+    store.updateReplyTargetSnippet("dm-1", "msg-1", "Edited text");
+    expect(useDraftStore.getState().replyTargets["dm-1"]?.bodySnippet).toBe("Edited text");
+
+    // Non-matching messageId leaves target untouched
+    store.updateReplyTargetSnippet("dm-1", "msg-other", "Wrong");
+    expect(useDraftStore.getState().replyTargets["dm-1"]?.bodySnippet).toBe("Edited text");
+
+    // clearReplyTarget removes only reply target, keeping text draft
+    store.setDraft("dm-1", "Draft reply");
+    store.clearReplyTarget("dm-1");
+    expect(useDraftStore.getState().replyTargets["dm-1"]).toBeUndefined();
+    expect(useDraftStore.getState().getDraft("dm-1")).toBe("Draft reply");
+
+    // clearDraft clears both text draft and reply target
+    store.setReplyTarget("dm-1", target);
+    store.clearDraft("dm-1");
+    expect(useDraftStore.getState().replyTargets["dm-1"]).toBeUndefined();
+    expect(useDraftStore.getState().getDraft("dm-1")).toBe("");
+
+    // clearAllDrafts clears both maps
+    store.setDraft("dm-2", "Hello");
+    store.setReplyTarget("dm-2", target);
+    store.clearAllDrafts();
+    expect(useDraftStore.getState().drafts).toEqual({});
+    expect(useDraftStore.getState().replyTargets).toEqual({});
+    expect(window.localStorage.length).toBe(0);
+  });
+});
+
+describe("isWithinEditDeleteWindow", () => {
+  it("evaluates the fixed 15-minute UTC window boundary accurately", () => {
+    const createdAt = "2026-12-28T14:00:00Z";
+    const createdMs = Date.parse(createdAt);
+    expect(isWithinEditDeleteWindow(createdAt, createdMs)).toBe(true);
+    expect(isWithinEditDeleteWindow(createdAt, createdMs + 14 * 60 * 1000)).toBe(true);
+    expect(isWithinEditDeleteWindow(createdAt, createdMs + 15 * 60 * 1000)).toBe(true);
+    expect(isWithinEditDeleteWindow(createdAt, createdMs + 15 * 60 * 1000 + 1)).toBe(false);
+    expect(isWithinEditDeleteWindow("invalid-date", createdMs)).toBe(false);
+  });
+});
+
+describe("conversation summary and snapshot lifecycle field mapping", () => {
+  it("maps lastMessageIsDeleted and canModifyMessages in toConversationSummary", () => {
+    const summary = toConversationSummary({
+      id: "conv-1",
+      type: "dm",
+      partner: { id: "user-b", display_name: "Bob", username: "bob" },
+      created_at: "2026-12-28T14:00:00Z",
+      last_message_at: "2026-12-28T14:05:00Z",
+      last_message_preview: "This message was deleted",
+      last_message_sender_id: "user-a",
+      last_message_is_deleted: true,
+      can_modify_messages: false,
+    });
+    expect(summary.lastMessageIsDeleted).toBe(true);
+    expect(summary.canModifyMessages).toBe(false);
+
+    const defaults = toConversationSummary({
+      id: "conv-2",
+      type: "dm",
+      partner: { id: "user-c", display_name: "Carol", username: "carol" },
+      created_at: "2026-12-28T14:00:00Z",
+      last_message_at: null,
+    });
+    expect(defaults.lastMessageIsDeleted).toBe(false);
+    expect(defaults.canModifyMessages).toBe(true);
+  });
+
+  it("propagates last_message_is_deleted and can_modify_messages through toCachedSummary", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<ConversationListResponse>(CONVERSATIONS_QUERY_KEY, {
+      items: [],
+    });
+
+    const event: DmUnhiddenEvent = {
+      v: 1,
+      type: "dm_unhidden",
+      event_id: "evt-1",
+      occurred_at: "2026-12-28T14:10:00Z",
+      payload: {
+        conversation: {
+          id: "conv-1",
+          type: "dm",
+          title: "Bob",
+          partner: { id: "user-b", display_name: "Bob", username: "bob" },
+          created_at: "2026-12-28T14:00:00Z",
+          last_message_at: "2026-12-28T14:05:00Z",
+          effective_activity_at: "2026-12-28T14:05:00Z",
+          last_message_preview: "This message was deleted",
+          last_message_sender_id: "user-a",
+          unread_count: 0,
+          first_unread_seq: null,
+          last_read_seq: 1,
+          is_blocked_by_me: false,
+          last_message_is_deleted: true,
+          can_modify_messages: false,
+        },
+      },
+    };
+
+    applyRealtimeServerEvent(queryClient, event);
+
+    const cached = queryClient.getQueryData<ConversationListResponse>(CONVERSATIONS_QUERY_KEY);
+    expect(cached?.items[0]?.last_message_is_deleted).toBe(true);
+    expect(cached?.items[0]?.can_modify_messages).toBe(false);
   });
 });
