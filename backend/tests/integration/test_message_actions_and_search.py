@@ -2135,3 +2135,71 @@ async def test_edit_message_reply_hydrates_viewer_scoped_quoted_message(
         "is_deleted": True,
         "is_visible_to_viewer": True,
     }
+
+
+async def test_send_message_quote_locks_row_for_share_against_concurrent_delete(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    import asyncio
+
+    from sqlalchemy import update
+
+    from app.modules.blocking.infrastructure.repository import BlockingRepository
+    from app.modules.messaging.domain.errors import InvalidQuotedMessageError
+    from app.modules.messaging.infrastructure.models import MessageModel
+    from app.modules.messaging.infrastructure.repository import MessagingRepository
+
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice LockQ",
+        username="alice_lockq",
+        email="alice_lockq@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob LockQ",
+        username="bob_lockq",
+        email="bob_lockq@example.com",
+    )
+    conv_id = await _open_dm(client, alice, bob)
+    orig = await _send_message(client, alice, conv_id, "Message to delete concurrently")
+
+    orig_uuid = UUID(orig["id"])
+    conv_uuid = UUID(conv_id)
+    bob_uuid = UUID(bob["user"]["id"])
+    session_factory = app.state.session_factory
+
+    # Session 1 locks the message FOR UPDATE and soft-deletes it before committing.
+    async with session_factory() as s1:
+        await s1.execute(
+            update(MessageModel)
+            .where(MessageModel.id == orig_uuid)
+            .values(body="", edited_at=None, deleted_at=datetime.now(UTC))
+        )
+        await s1.flush()
+
+        # Session 2 attempts to send a reply quoting the locked row; it must wait on FOR SHARE.
+        async def attempt_quote() -> None:
+            async with session_factory() as s2:
+                repo2 = MessagingRepository(s2, blocking_queries=BlockingRepository(s2))
+                await repo2.create_message_and_touch_conversation(
+                    conversation_id=conv_uuid,
+                    sender_id=bob_uuid,
+                    sender_display_name="Bob LockQ",
+                    body="Late reply",
+                    created_at=datetime.now(UTC),
+                    quoted_message_id=orig_uuid,
+                )
+
+        quote_task = asyncio.create_task(attempt_quote())
+        await asyncio.sleep(0.1)
+        assert not quote_task.done(), "send_message must wait for FOR UPDATE lock on quoted row"
+
+        await s1.commit()
+
+    with pytest.raises(InvalidQuotedMessageError):
+        await quote_task

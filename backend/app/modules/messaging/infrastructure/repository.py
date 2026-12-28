@@ -42,6 +42,8 @@ from app.modules.messaging.domain.validators import (
 )
 from app.modules.messaging.infrastructure.models import MessageModel
 
+MAX_AFFECTED_REPLY_IDS = 500
+
 
 def apply_message_visibility_cutoff[*Ts](
     stmt: Select[*Ts],
@@ -75,15 +77,10 @@ class MessagingRepository:
         self,
         session: AsyncSession,
         *,
-        blocking_queries: BlockingQueryPort | None = None,
+        blocking_queries: BlockingQueryPort,
     ) -> None:
         self._session = session
-        if blocking_queries is None:
-            from app.modules.blocking.infrastructure.repository import BlockingRepository
-
-            self._blocking_queries: BlockingQueryPort = BlockingRepository(session)
-        else:
-            self._blocking_queries = blocking_queries
+        self._blocking_queries = blocking_queries
 
     async def create_message_and_touch_conversation(
         self,
@@ -128,6 +125,7 @@ class MessagingRepository:
                         MessageModel.id == quoted_message_id,
                         MessageModel.conversation_id == conversation_id,
                     )
+                    .with_for_update(read=True, of=MessageModel)
                 )
             ).one_or_none()
             if quoted_row is None or quoted_row.deleted_at is not None:
@@ -309,7 +307,11 @@ class MessagingRepository:
                 quoted_msg.visible_only_to_user_id.label("quoted_visible_only_to_user_id"),
             )
             .join(UserModel, UserModel.id == MessageModel.sender_id)
-            .outerjoin(quoted_msg, quoted_msg.id == MessageModel.quoted_message_id)
+            .outerjoin(
+                quoted_msg,
+                (quoted_msg.id == MessageModel.quoted_message_id)
+                & (quoted_msg.conversation_id == MessageModel.conversation_id),
+            )
             .outerjoin(quoted_sender, quoted_sender.id == quoted_msg.sender_id)
             .where(MessageModel.conversation_id == conversation_id)
         )
@@ -453,6 +455,7 @@ class MessagingRepository:
     async def _load_quoted_message_for_viewer(
         self,
         *,
+        conversation_id: UUID,
         quoted_message_id: UUID | None,
         viewer_id: UUID,
         visibility: ParticipantVisibility,
@@ -472,7 +475,10 @@ class MessagingRepository:
                     MessageModel.visible_only_to_user_id,
                 )
                 .join(UserModel, UserModel.id == MessageModel.sender_id)
-                .where(MessageModel.id == quoted_message_id)
+                .where(
+                    MessageModel.id == quoted_message_id,
+                    MessageModel.conversation_id == conversation_id,
+                )
             )
         ).one_or_none()
         if quoted_row is None:
@@ -590,6 +596,70 @@ class MessagingRepository:
             row.quoted_message_id,
         )
 
+    async def _resolve_affected_reply_ids_by_viewer(
+        self,
+        *,
+        conversation_id: UUID,
+        message_id: UUID,
+        recipient_ids: tuple[UUID, ...],
+        max_replies: int = MAX_AFFECTED_REPLY_IDS,
+    ) -> dict[UUID, tuple[UUID, ...]]:
+        if not recipient_ids:
+            return {}
+        member_rows = (
+            await self._session.execute(
+                select(
+                    ConversationMemberModel.user_id,
+                    ConversationMemberModel.cleared_at,
+                    ConversationMemberModel.cleared_before_seq,
+                ).where(
+                    ConversationMemberModel.conversation_id == conversation_id,
+                    ConversationMemberModel.user_id.in_(recipient_ids),
+                )
+            )
+        ).all()
+        reply_rows = (
+            await self._session.execute(
+                select(
+                    MessageModel.id,
+                    MessageModel.seq,
+                    MessageModel.created_at,
+                    MessageModel.visible_only_to_user_id,
+                )
+                .where(
+                    MessageModel.conversation_id == conversation_id,
+                    MessageModel.quoted_message_id == message_id,
+                )
+                .order_by(MessageModel.created_at.desc(), MessageModel.seq.desc())
+                .limit(max_replies)
+            )
+        ).all()
+        member_by_id = {row.user_id: row for row in member_rows}
+        per_viewer: dict[UUID, tuple[UUID, ...]] = {}
+        for viewer_id in recipient_ids:
+            member = member_by_id.get(viewer_id)
+            cleared_at = member.cleared_at if member is not None else None
+            cleared_seq = (
+                member.cleared_before_seq
+                if member is not None and member.cleared_before_seq is not None
+                else 0
+            )
+            visible_ids: list[UUID] = []
+            for reply in reply_rows:
+                if (
+                    reply.visible_only_to_user_id is not None
+                    and reply.visible_only_to_user_id != viewer_id
+                ):
+                    continue
+                if cleared_at is not None and (reply.created_at, reply.seq) <= (
+                    cleared_at,
+                    cleared_seq,
+                ):
+                    continue
+                visible_ids.append(reply.id)
+            per_viewer[viewer_id] = tuple(visible_ids)
+        return per_viewer
+
     async def edit_message(
         self,
         *,
@@ -620,6 +690,7 @@ class MessagingRepository:
 
         normalized_body = validate_message_body(raw_body)
         quoted_record = await self._load_quoted_message_for_viewer(
+            conversation_id=conversation_id,
             quoted_message_id=row_quoted_message_id,
             viewer_id=viewer_id,
             visibility=visibility,
@@ -656,13 +727,6 @@ class MessagingRepository:
             .values(body=normalized_body, edited_at=effective_edited_at)
         )
 
-        affected_rows = (
-            await self._session.execute(
-                select(MessageModel.id).where(MessageModel.quoted_message_id == message_id)
-            )
-        ).scalars()
-        affected_reply_ids = tuple(affected_rows.all())
-
         recipient_ids, latest_for_viewers = await self._resolve_latest_for_viewers(
             conversation_id=conversation_id,
             message_id=message_id,
@@ -671,6 +735,12 @@ class MessagingRepository:
             isolated_to_sender=isolated_to_sender,
             sender_id=viewer_id,
         )
+        affected_by_viewer = await self._resolve_affected_reply_ids_by_viewer(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            recipient_ids=recipient_ids,
+        )
+        affected_reply_ids = affected_by_viewer.get(viewer_id, ())
 
         record = MessageRecord(
             id=row_id,
@@ -691,6 +761,7 @@ class MessagingRepository:
                 affected_reply_ids=affected_reply_ids,
                 isolated_to_sender=isolated_to_sender,
                 latest_for_viewer_ids=latest_for_viewers,
+                affected_reply_ids_by_viewer=affected_by_viewer,
             ),
             recipient_ids,
         )
@@ -729,13 +800,6 @@ class MessagingRepository:
             .values(body="", edited_at=None, deleted_at=effective_deleted_at)
         )
 
-        affected_rows = (
-            await self._session.execute(
-                select(MessageModel.id).where(MessageModel.quoted_message_id == message_id)
-            )
-        ).scalars()
-        affected_reply_ids = tuple(affected_rows.all())
-
         recipient_ids, latest_for_viewers = await self._resolve_latest_for_viewers(
             conversation_id=conversation_id,
             message_id=message_id,
@@ -744,6 +808,12 @@ class MessagingRepository:
             isolated_to_sender=isolated_to_sender,
             sender_id=viewer_id,
         )
+        affected_by_viewer = await self._resolve_affected_reply_ids_by_viewer(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            recipient_ids=recipient_ids,
+        )
+        affected_reply_ids = affected_by_viewer.get(viewer_id, ())
 
         return (
             DeleteMessageOutcome(
@@ -754,6 +824,7 @@ class MessagingRepository:
                 affected_reply_ids=affected_reply_ids,
                 isolated_to_sender=isolated_to_sender,
                 latest_for_viewer_ids=latest_for_viewers,
+                affected_reply_ids_by_viewer=affected_by_viewer,
             ),
             recipient_ids,
         )
@@ -788,13 +859,8 @@ class MessagingRepository:
         ).all()
 
         truncated = len(rows) > max_matches
-        if truncated:
-            count_stmt = select(func.count()).select_from(base_stmt.subquery())
-            total_matches = int((await self._session.execute(count_stmt)).scalar_one())
-            match_rows = rows[:max_matches]
-        else:
-            total_matches = len(rows)
-            match_rows = rows
+        match_rows = rows[:max_matches] if truncated else rows
+        total_matches = len(match_rows)
 
         matches = [
             MessageSearchMatch(id=row.id, seq=row.seq, created_at=row.created_at)

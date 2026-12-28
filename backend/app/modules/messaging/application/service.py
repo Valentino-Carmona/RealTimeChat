@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     MESSAGE_DELETE_USER_RULE,
     MESSAGE_EDIT_USER_RULE,
@@ -13,7 +14,7 @@ from app.core.rate_limit import (
     MESSAGE_SEND_USER_RULE,
     RateLimiter,
 )
-from app.modules.accounts.domain.errors import RateLimitedError
+from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.conversations.application.service import ConversationsService
 from app.modules.conversations.domain.entities import format_message_preview
 from app.modules.messaging.application.cursor import (
@@ -64,7 +65,11 @@ class MessagingService:
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
-        self._repo = repo if repo is not None else MessagingRepository(session)
+        self._repo = (
+            repo
+            if repo is not None
+            else MessagingRepository(session, blocking_queries=BlockingRepository(session))
+        )
         self._conversations = (
             conversations_service
             if conversations_service is not None
@@ -309,6 +314,11 @@ class MessagingService:
                     updated_preview = (
                         formatted_preview if viewer_id in outcome.latest_for_viewer_ids else None
                     )
+                    viewer_affected_reply_ids = (
+                        outcome.affected_reply_ids_by_viewer.get(viewer_id, ())
+                        if outcome.affected_reply_ids_by_viewer is not None
+                        else outcome.affected_reply_ids
+                    )
                     event = build_event_envelope(
                         "message_edited",
                         MessageEditedPayload(
@@ -317,7 +327,7 @@ class MessagingService:
                             seq=record.seq,
                             body=record.body,
                             edited_at=record.edited_at,
-                            affected_reply_ids=outcome.affected_reply_ids,
+                            affected_reply_ids=viewer_affected_reply_ids,
                             updated_preview=updated_preview,
                         ),
                     )
@@ -387,13 +397,18 @@ class MessagingService:
                         if viewer_id in outcome.latest_for_viewer_ids
                         else None
                     )
+                    viewer_affected_reply_ids = (
+                        outcome.affected_reply_ids_by_viewer.get(viewer_id, ())
+                        if outcome.affected_reply_ids_by_viewer is not None
+                        else outcome.affected_reply_ids
+                    )
                     event = build_event_envelope(
                         "message_deleted",
                         MessageDeletedPayload(
                             conversation_id=outcome.conversation_id,
                             message_id=outcome.message_id,
                             seq=outcome.seq,
-                            affected_reply_ids=outcome.affected_reply_ids,
+                            affected_reply_ids=viewer_affected_reply_ids,
                             updated_preview=updated_preview,
                             deleted_placeholder=DELETED_MESSAGE_PLACEHOLDER,
                         ),
@@ -435,6 +450,8 @@ class MessagingService:
         query = raw_query.strip()
         if not query:
             return MessageSearchResult(query="", total_matches=0, matches=[], truncated=False)
+        if "\x00" in query:
+            raise MessageValidationError({"q": ["Search query contains invalid characters."]})
         if len(query) > MAX_SEARCH_QUERY_LENGTH:
             raise MessageValidationError(
                 {"q": [f"Search query cannot exceed {MAX_SEARCH_QUERY_LENGTH} characters."]}
