@@ -1,5 +1,7 @@
+import { createRef } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { DeleteMessageDialog } from "@/features/messaging/components/DeleteMessageDialog";
 import { InlineMessageEditor } from "@/features/messaging/components/InlineMessageEditor";
 import { MessageActionMenu } from "@/features/messaging/components/MessageActionMenu";
 import { MessageBubble } from "@/features/messaging/components/MessageBubble";
@@ -269,5 +271,177 @@ describe("MessageBubble Edited label (US-31)", () => {
       />,
     );
     expect(screen.getByText("Edited")).toBeTruthy();
+  });
+});
+
+describe("MessageActionMenu Delete action (US-32)", () => {
+  it("shows Delete for own non-deleted message within 15 min when onDelete is provided", () => {
+    const onDelete = vi.fn();
+    render(
+      <MessageActionMenu
+        isOwn
+        isDeleted={false}
+        canModifyMessages
+        createdAt={new Date(Date.now() - 5 * 60 * 1000).toISOString()}
+        onEdit={vi.fn()}
+        onDelete={onDelete}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Message actions" }));
+    const deleteItem = screen.getByRole("menuitem", { name: "Delete" });
+    expect(deleteItem).toBeTruthy();
+
+    fireEvent.click(deleteItem);
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Delete after 15 minutes when evaluated on menu open", () => {
+    vi.useFakeTimers();
+    try {
+      const createdAt = "2026-12-28T14:00:00.000Z";
+      vi.setSystemTime(new Date("2026-12-28T14:14:55.000Z"));
+      render(
+        <MessageActionMenu
+          isOwn
+          isDeleted={false}
+          canModifyMessages
+          createdAt={createdAt}
+          onDelete={vi.fn()}
+        />,
+      );
+
+      vi.setSystemTime(new Date("2026-12-28T14:15:05.000Z"));
+      const trigger = screen.queryByRole("button", { name: "Message actions" });
+      if (trigger) {
+        fireEvent.click(trigger);
+        expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+      } else {
+        expect(trigger).toBeNull();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("DeleteMessageDialog (US-32)", () => {
+  it("traps focus between Cancel and Delete, restores focus on Escape/Cancel/backdrop without bubbling, and confirms deletion", () => {
+    const restoreFocusRef = createRef<HTMLButtonElement>();
+    const onCancel = vi.fn();
+    const onConfirm = vi.fn();
+    const onParentEscape = vi.fn();
+
+    const { rerender } = render(
+      <div onKeyDown={onParentEscape}>
+        <button ref={restoreFocusRef} type="button">
+          Trigger
+        </button>
+        <DeleteMessageDialog
+          open
+          isPending={false}
+          errorMessage={null}
+          restoreFocusRef={restoreFocusRef}
+          onCancel={onCancel}
+          onConfirm={onConfirm}
+        />
+      </div>,
+    );
+
+    const dialog = screen.getByRole("alertdialog");
+    expect(screen.getByText("Delete message?")).toBeTruthy();
+    expect(
+      screen.getByText("This message will be permanently deleted for everyone in this conversation."),
+    ).toBeTruthy();
+
+    const cancelButton = screen.getByRole("button", { name: "Cancel" });
+    const confirmButton = screen.getByRole("button", { name: "Delete" });
+    expect(cancelButton.className).toContain("min-h-11");
+    expect(confirmButton.className).toContain("min-h-11");
+    expect(document.activeElement).toBe(cancelButton);
+
+    // Focus trap forward & backward.
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(document.activeElement).toBe(confirmButton);
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(document.activeElement).toBe(cancelButton);
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(confirmButton);
+
+    // Escape calls onCancel without bubbling to parent.
+    onParentEscape.mockClear();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onParentEscape).not.toHaveBeenCalled();
+
+    // Backdrop click calls onCancel.
+    fireEvent.click(screen.getByTestId("delete-message-dialog-backdrop"));
+    expect(onCancel).toHaveBeenCalledTimes(2);
+
+    // Confirm click invokes onConfirm.
+    fireEvent.click(confirmButton);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    // Closing restores focus to trigger.
+    rerender(
+      <div onKeyDown={onParentEscape}>
+        <button ref={restoreFocusRef} type="button">
+          Trigger
+        </button>
+        <DeleteMessageDialog
+          open={false}
+          isPending={false}
+          errorMessage={null}
+          restoreFocusRef={restoreFocusRef}
+          onCancel={onCancel}
+          onConfirm={onConfirm}
+        />
+      </div>,
+    );
+    expect(document.activeElement).toBe(restoreFocusRef.current);
+  });
+
+  it("renders role=alert error message inside dialog when deletion fails", () => {
+    render(
+      <DeleteMessageDialog
+        open
+        isPending={false}
+        errorMessage="The 15-minute window to edit or delete this message has passed."
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain(
+      "The 15-minute window to edit or delete this message has passed.",
+    );
+  });
+});
+
+describe("MessageBubble deleted anatomy (US-32)", () => {
+  it("renders neutral deleted placeholder, preserves timestamp, hides Edited label, and omits action menu", () => {
+    render(
+      <MessageBubble
+        item={makeMessage({
+          body: "This message was deleted",
+          isDeleted: true,
+          editedAt: "2026-12-28T14:05:00Z",
+          deletedAt: "2026-12-28T14:10:00Z",
+        })}
+        isOwn
+        showSenderName={false}
+        canModifyMessages
+        onStartEdit={vi.fn()}
+        onRequestDelete={vi.fn()}
+      />,
+    );
+
+    const placeholder = screen.getByText("This message was deleted");
+    expect(placeholder).toBeTruthy();
+    expect(placeholder.className).toContain("italic");
+    expect(screen.queryByText("Edited")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Message actions" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Message details, sent/i })).toBeTruthy();
   });
 });

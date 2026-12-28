@@ -6,6 +6,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.messaging.domain.entities import (
+    DELETED_MESSAGE_PLACEHOLDER,
+    DeleteMessageOutcome,
     MessagePage,
     MessageRecord,
     QuotedMessageRecord,
@@ -79,6 +81,26 @@ class MessageItemResponse(BaseModel):
                 if entity.quoted_message is None
                 else QuotedMessageResponse.from_entity(entity.quoted_message)
             ),
+        )
+
+
+class DeleteMessageResponse(BaseModel):
+    id: UUID
+    seq: int
+    conversation_id: UUID
+    body: str
+    is_deleted: bool
+    deleted_at: datetime
+
+    @classmethod
+    def from_outcome(cls, outcome: DeleteMessageOutcome) -> DeleteMessageResponse:
+        return cls(
+            id=outcome.message_id,
+            seq=outcome.seq,
+            conversation_id=outcome.conversation_id,
+            body=DELETED_MESSAGE_PLACEHOLDER,
+            is_deleted=True,
+            deleted_at=outcome.deleted_at,
         )
 
 

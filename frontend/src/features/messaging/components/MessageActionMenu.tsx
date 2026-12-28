@@ -1,5 +1,13 @@
-import { MoreVertical, Pencil } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { MoreVertical, Pencil, Trash2 } from "lucide-react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { isWithinEditDeleteWindow } from "@/features/messaging/validation";
 import { cn } from "@/lib/utils";
 
@@ -9,12 +17,16 @@ export interface MessageActionMenuProps {
   readonly canModifyMessages: boolean;
   readonly createdAt: string;
   readonly onEdit?: () => void;
+  readonly onDelete?: () => void;
   readonly onOpenChange?: (open: boolean) => void;
+  readonly triggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
 interface ActionEntry {
   readonly id: string;
   readonly label: string;
+  readonly destructive?: boolean;
+  readonly icon: typeof Pencil;
   readonly onSelect: () => void;
 }
 
@@ -24,12 +36,15 @@ export function MessageActionMenu({
   canModifyMessages,
   createdAt,
   onEdit,
+  onDelete,
   onOpenChange,
+  triggerRef: externalTriggerRef,
 }: MessageActionMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [openSnapshotActions, setOpenSnapshotActions] = useState<ActionEntry[]>([]);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const internalTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = externalTriggerRef ?? internalTriggerRef;
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const menuId = useId();
 
@@ -41,7 +56,16 @@ export function MessageActionMenu({
     const canEditOrDelete =
       isOwn && canModifyMessages && isWithinEditDeleteWindow(createdAt, nowMs);
     if (canEditOrDelete && onEdit) {
-      entries.push({ id: "edit", label: "Edit", onSelect: onEdit });
+      entries.push({ id: "edit", label: "Edit", icon: Pencil, onSelect: onEdit });
+    }
+    if (canEditOrDelete && onDelete) {
+      entries.push({
+        id: "delete",
+        label: "Delete",
+        destructive: true,
+        icon: Trash2,
+        onSelect: onDelete,
+      });
     }
     return entries;
   }
@@ -55,7 +79,7 @@ export function MessageActionMenu({
         triggerRef.current?.focus();
       }
     },
-    [onOpenChange],
+    [onOpenChange, triggerRef],
   );
 
   useEffect(() => {
@@ -158,24 +182,36 @@ export function MessageActionMenu({
             isOwn ? "right-0" : "left-0",
           )}
         >
-          {openSnapshotActions.map((action, index) => (
-            <button
-              key={action.id}
-              ref={(el) => {
-                itemRefs.current[index] = el;
-              }}
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                closeMenu(false);
-                action.onSelect();
-              }}
-              className="flex min-h-11 w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Pencil aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>{action.label}</span>
-            </button>
-          ))}
+          {openSnapshotActions.map((action, index) => {
+            const Icon = action.icon;
+            return (
+              <button
+                key={action.id}
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  closeMenu(false);
+                  action.onSelect();
+                }}
+                className={cn(
+                  "flex min-h-11 w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  action.destructive ? "text-destructive" : "text-foreground",
+                )}
+              >
+                <Icon
+                  aria-hidden="true"
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    action.destructive ? "text-destructive" : "text-muted-foreground",
+                  )}
+                />
+                <span>{action.label}</span>
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

@@ -15,6 +15,7 @@ export interface MessageBubbleProps {
   onStartEdit?: (messageId: string) => void;
   onSaveEdit?: (messageId: string, body: string) => Promise<void>;
   onCancelEdit?: () => void;
+  onRequestDelete?: (messageId: string, triggerEl: HTMLElement | null) => void;
   onMediaRejected?: () => void;
   onActionMenuOpenChange?: (open: boolean) => void;
 }
@@ -28,12 +29,14 @@ export function MessageBubble({
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
+  onRequestDelete,
   onMediaRejected,
   onActionMenuOpenChange,
 }: MessageBubbleProps) {
   const [isHoveredOrFocused, setIsHoveredOrFocused] = useState(false);
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const actionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const tooltipId = useId();
   const popoverId = useId();
 
@@ -44,13 +47,19 @@ export function MessageBubble({
   const showEditedLabel = Boolean(item.editedAt) && !isDeleted;
 
   const actionMenu =
-    !isEditing && !isDeleted && onStartEdit ? (
+    !isEditing && !isDeleted && (onStartEdit || onRequestDelete) ? (
       <MessageActionMenu
         isOwn={isOwn}
         isDeleted={isDeleted}
         canModifyMessages={canModifyMessages}
         createdAt={item.createdAt}
-        onEdit={() => onStartEdit(item.id)}
+        triggerRef={actionTriggerRef}
+        onEdit={onStartEdit ? () => onStartEdit(item.id) : undefined}
+        onDelete={
+          onRequestDelete
+            ? () => onRequestDelete(item.id, actionTriggerRef.current)
+            : undefined
+        }
         onOpenChange={onActionMenuOpenChange}
       />
     ) : null;
@@ -116,7 +125,16 @@ export function MessageBubble({
           </span>
         )}
 
-        {isEditing && onSaveEdit && onCancelEdit ? (
+        {isDeleted ? (
+          <p
+            className={cn(
+              "m-0 min-w-0 break-words italic",
+              isOwn ? "text-bubble-own-meta" : "text-bubble-other-meta",
+            )}
+          >
+            This message was deleted
+          </p>
+        ) : isEditing && onSaveEdit && onCancelEdit ? (
           <InlineMessageEditor
             initialBody={item.body}
             onSave={(body) => onSaveEdit(item.id, body)}

@@ -16,6 +16,7 @@ from app.modules.conversations.infrastructure.models import (
 )
 from app.modules.messaging.domain.entities import (
     DELETED_MESSAGE_PLACEHOLDER,
+    DeleteMessageOutcome,
     EditMessageOutcome,
     MessageRecord,
     SendMessageOutcome,
@@ -320,16 +321,15 @@ class MessagingRepository:
                 latest_for_viewers.add(viewer_id)
         return tuple(recipient_ids), frozenset(latest_for_viewers)
 
-    async def edit_message(
+    async def _lock_and_validate_modification(
         self,
         *,
         conversation_id: UUID,
         message_id: UUID,
         viewer_id: UUID,
         visibility: ParticipantVisibility,
-        raw_body: str,
         server_now_utc: datetime,
-    ) -> tuple[EditMessageOutcome, tuple[UUID, ...]]:
+    ) -> tuple[UUID, int, UUID, str, datetime, datetime | None, str, bool]:
         row = (
             await self._session.execute(
                 select(
@@ -394,20 +394,58 @@ class MessagingRepository:
         if not is_within_edit_delete_window(row.created_at, server_now_utc):
             raise MessageWindowExpiredError()
 
-        normalized_body = validate_message_body(raw_body)
         isolated_to_sender = row.visible_only_to_user_id is not None
+        return (
+            row.id,
+            row.seq,
+            row.sender_id,
+            row.body,
+            row.created_at,
+            row.edited_at,
+            row.display_name,
+            isolated_to_sender,
+        )
 
-        if normalized_body == row.body:
+    async def edit_message(
+        self,
+        *,
+        conversation_id: UUID,
+        message_id: UUID,
+        viewer_id: UUID,
+        visibility: ParticipantVisibility,
+        raw_body: str,
+        server_now_utc: datetime,
+    ) -> tuple[EditMessageOutcome, tuple[UUID, ...]]:
+        (
+            row_id,
+            row_seq,
+            row_sender_id,
+            row_body,
+            row_created_at,
+            row_edited_at,
+            row_display_name,
+            isolated_to_sender,
+        ) = await self._lock_and_validate_modification(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            viewer_id=viewer_id,
+            visibility=visibility,
+            server_now_utc=server_now_utc,
+        )
+
+        normalized_body = validate_message_body(raw_body)
+
+        if normalized_body == row_body:
             record = MessageRecord(
-                id=row.id,
-                seq=row.seq,
-                conversation_id=row.conversation_id,
-                sender_id=row.sender_id,
-                sender_display_name=row.display_name,
-                body=row.body,
-                created_at=row.created_at,
-                edited_at=row.edited_at,
-                deleted_at=row.deleted_at,
+                id=row_id,
+                seq=row_seq,
+                conversation_id=conversation_id,
+                sender_id=row_sender_id,
+                sender_display_name=row_display_name,
+                body=row_body,
+                created_at=row_created_at,
+                edited_at=row_edited_at,
+                deleted_at=None,
             )
             return (
                 EditMessageOutcome(
@@ -420,7 +458,7 @@ class MessagingRepository:
                 (),
             )
 
-        effective_edited_at = max(server_now_utc, row.created_at)
+        effective_edited_at = max(server_now_utc, row_created_at)
         await self._session.execute(
             update(MessageModel)
             .where(MessageModel.id == message_id)
@@ -442,20 +480,80 @@ class MessagingRepository:
         )
 
         record = MessageRecord(
-            id=row.id,
-            seq=row.seq,
-            conversation_id=row.conversation_id,
-            sender_id=row.sender_id,
-            sender_display_name=row.display_name,
+            id=row_id,
+            seq=row_seq,
+            conversation_id=conversation_id,
+            sender_id=row_sender_id,
+            sender_display_name=row_display_name,
             body=normalized_body,
-            created_at=row.created_at,
+            created_at=row_created_at,
             edited_at=effective_edited_at,
-            deleted_at=row.deleted_at,
+            deleted_at=None,
         )
         return (
             EditMessageOutcome(
                 record=record,
                 changed=True,
+                affected_reply_ids=affected_reply_ids,
+                isolated_to_sender=isolated_to_sender,
+                latest_for_viewer_ids=latest_for_viewers,
+            ),
+            recipient_ids,
+        )
+
+    async def delete_message(
+        self,
+        *,
+        conversation_id: UUID,
+        message_id: UUID,
+        viewer_id: UUID,
+        visibility: ParticipantVisibility,
+        server_now_utc: datetime,
+    ) -> tuple[DeleteMessageOutcome, tuple[UUID, ...]]:
+        (
+            row_id,
+            row_seq,
+            _row_sender_id,
+            _row_body,
+            row_created_at,
+            _row_edited_at,
+            _row_display_name,
+            isolated_to_sender,
+        ) = await self._lock_and_validate_modification(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            viewer_id=viewer_id,
+            visibility=visibility,
+            server_now_utc=server_now_utc,
+        )
+
+        effective_deleted_at = max(server_now_utc, row_created_at)
+        await self._session.execute(
+            update(MessageModel)
+            .where(MessageModel.id == message_id)
+            .values(body="", edited_at=None, deleted_at=effective_deleted_at)
+        )
+
+        affected_rows = (
+            await self._session.execute(
+                select(MessageModel.id).where(MessageModel.quoted_message_id == message_id)
+            )
+        ).scalars()
+        affected_reply_ids = tuple(affected_rows.all())
+
+        recipient_ids, latest_for_viewers = await self._resolve_latest_for_viewers(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            isolated_to_sender=isolated_to_sender,
+            sender_id=viewer_id,
+        )
+
+        return (
+            DeleteMessageOutcome(
+                message_id=row_id,
+                seq=row_seq,
+                conversation_id=conversation_id,
+                deleted_at=effective_deleted_at,
                 affected_reply_ids=affected_reply_ids,
                 isolated_to_sender=isolated_to_sender,
                 latest_for_viewer_ids=latest_for_viewers,
