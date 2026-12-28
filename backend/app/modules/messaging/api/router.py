@@ -13,6 +13,7 @@ from app.modules.accounts.api.dependencies import (
 )
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.messaging.api.schemas import (
+    EditMessageRequest,
     MessageItemResponse,
     MessagePageResponse,
     SendMessageRequest,
@@ -68,6 +69,35 @@ async def send_message(
         current_user_id=current_user.id,
         current_user_display_name=current_user.display_name,
         raw_conversation_id=conversation_id,
+        raw_body=payload.body,
+    )
+    return MessageItemResponse.from_entity(record)
+
+
+@messaging_router.patch(
+    "/{conversation_id}/messages/{message_id}",
+    response_model=MessageItemResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def edit_message(
+    conversation_id: str,
+    message_id: str,
+    payload: EditMessageRequest,
+    request: Request,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> MessageItemResponse:
+    rate_limiter: RateLimiter = request.app.state.rate_limiter
+    service = MessagingService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    record = await service.edit_message(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+        raw_message_id=message_id,
         raw_body=payload.body,
     )
     return MessageItemResponse.from_entity(record)

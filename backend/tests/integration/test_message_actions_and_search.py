@@ -526,12 +526,11 @@ async def test_edit_message_non_author_and_blocked_dm_discreet_refusal(
     assert non_author.json()["error"]["message"] == "This message cannot be modified."
 
     # Alice blocks Bob -> NEITHER Alice nor Bob can edit their own recent messages.
-    blk_resp = await client.post(
-        "/api/v1/blocks",
-        json={"blocked_user_id": bob["user"]["id"]},
+    blk_resp = await client.put(
+        f"/api/v1/blocks/{bob['user']['id']}",
         headers=_auth_headers(alice),
     )
-    assert blk_resp.status_code in {200, 201}, blk_resp.text
+    assert blk_resp.status_code == 200, blk_resp.text
 
     for user, target_msg in ((alice, alice_msg), (bob, bob_msg)):
         resp = await client.patch(

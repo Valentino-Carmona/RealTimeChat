@@ -6,19 +6,25 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import MESSAGE_SEND_USER_RULE, RateLimiter
+from app.core.rate_limit import MESSAGE_EDIT_USER_RULE, MESSAGE_SEND_USER_RULE, RateLimiter
 from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.conversations.application.service import ConversationsService
+from app.modules.conversations.domain.entities import format_message_preview
 from app.modules.messaging.application.cursor import (
     decode_message_cursor,
     encode_message_cursor,
 )
 from app.modules.messaging.domain.entities import MessagePage, MessageRecord
+from app.modules.messaging.domain.errors import (
+    MessageModificationForbiddenError,
+    MessageNotFoundError,
+)
 from app.modules.messaging.domain.validators import validate_message_body
 from app.modules.messaging.infrastructure.repository import MessagingRepository
 from app.modules.realtime.domain.events import (
     ConversationSnapshotPayload,
     MessageCreatedPayload,
+    MessageEditedPayload,
     MessageItemPayload,
     PartnerPayload,
     build_event_envelope,
@@ -170,6 +176,90 @@ class MessagingService:
                         "event": "realtime_publish_failed",
                         "event_type": "message_created",
                         "conversation_id": str(conversation_id),
+                        "message_id": str(record.id),
+                    },
+                )
+        return record
+
+    async def edit_message(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+        raw_message_id: str,
+        raw_body: str,
+    ) -> MessageRecord:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"msg_edit:user:{current_user_id}",
+                MESSAGE_EDIT_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        visibility = await self._conversations.get_participant_visibility(
+            current_user_id=current_user_id,
+            raw_conversation_id=raw_conversation_id,
+        )
+        if visibility.is_read_only:
+            raise MessageModificationForbiddenError()
+
+        try:
+            message_id = UUID(raw_message_id.strip())
+        except (ValueError, AttributeError) as exc:
+            raise MessageNotFoundError() from exc
+
+        outcome, recipient_ids = await self._repo.edit_message(
+            conversation_id=visibility.conversation_id,
+            message_id=message_id,
+            viewer_id=current_user_id,
+            visibility=visibility,
+            raw_body=raw_body,
+            server_now_utc=datetime.now(UTC),
+        )
+        record = outcome.record
+        if not outcome.changed:
+            await self._session.commit()
+            return record
+
+        await self._session.commit()
+
+        logger.info(
+            "Message edited",
+            extra={
+                "event": "message_edited",
+                "conversation_id": str(visibility.conversation_id),
+                "message_id": str(record.id),
+                "seq": record.seq,
+            },
+        )
+        if self._realtime_broker is not None and record.edited_at is not None:
+            formatted_preview = format_message_preview(record.body)
+            try:
+                for viewer_id in recipient_ids:
+                    updated_preview = (
+                        formatted_preview if viewer_id in outcome.latest_for_viewer_ids else None
+                    )
+                    event = build_event_envelope(
+                        "message_edited",
+                        MessageEditedPayload(
+                            conversation_id=record.conversation_id,
+                            message_id=record.id,
+                            seq=record.seq,
+                            body=record.body,
+                            edited_at=record.edited_at,
+                            affected_reply_ids=outcome.affected_reply_ids,
+                            updated_preview=updated_preview,
+                        ),
+                    )
+                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for message_edited",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "message_edited",
+                        "conversation_id": str(visibility.conversation_id),
                         "message_id": str(record.id),
                     },
                 )
