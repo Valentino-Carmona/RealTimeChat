@@ -604,7 +604,7 @@ async def test_conversation_summary_deleted_preview_read_only_and_discreet_can_m
 
     await db_session.execute(
         text(
-            "UPDATE messages SET body = '', deleted_at = now() "
+            "UPDATE messages SET body = '', deleted_at = GREATEST(clock_timestamp(), created_at) "
             "WHERE id = :mid AND conversation_id = :cid"
         ),
         {"mid": msg_id, "cid": conv_uuid},
@@ -634,12 +634,11 @@ async def test_conversation_summary_deleted_preview_read_only_and_discreet_can_m
 
     # Blocking sets can_modify_messages == False for BOTH blocker and blocked user
     # while is_blocked_by_me remains False for the blocked user (0% block disclosure)
-    block_resp = await client.post(
-        "/api/v1/blocks",
-        json={"blocked_user_id": bob["user"]["id"]},
+    block_resp = await client.put(
+        f"/api/v1/blocks/{bob['user']['id']}",
         headers=alice_headers,
     )
-    assert block_resp.status_code in {200, 201}
+    assert block_resp.status_code == 200
 
     alice_after_block = (
         await client.get(f"/api/v1/conversations/{conv_id}", headers=alice_headers)
