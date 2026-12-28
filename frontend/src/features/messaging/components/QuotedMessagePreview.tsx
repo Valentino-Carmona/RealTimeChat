@@ -42,7 +42,7 @@ export function QuotedMessagePreview({
       <div data-testid={`quoted-preview-${quoted.id}`} className={containerClass}>
         <Reply aria-hidden="true" className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", metaClass)} />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate font-semibold text-primary">{authorLabel}</span>
+          <span className="truncate whitespace-pre font-semibold text-primary">{authorLabel}</span>
           <span className={cn("truncate italic", metaClass)}>This message was deleted</span>
         </div>
       </div>
@@ -56,7 +56,7 @@ export function QuotedMessagePreview({
       <div data-testid={`quoted-preview-${quoted.id}`} className={containerClass}>
         <Reply aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate font-semibold text-primary">{authorLabel}</span>
+          <span className="truncate whitespace-pre font-semibold text-primary">{authorLabel}</span>
           <span className={cn("line-clamp-2 break-words", metaClass)}>{snippet}</span>
         </div>
       </div>
@@ -77,7 +77,7 @@ export function QuotedMessagePreview({
     >
       <Reply aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate font-semibold text-primary">{authorLabel}</span>
+        <span className="truncate whitespace-pre font-semibold text-primary">{authorLabel}</span>
         <span className={cn("line-clamp-2 break-words", metaClass)}>{snippet}</span>
       </span>
     </button>
