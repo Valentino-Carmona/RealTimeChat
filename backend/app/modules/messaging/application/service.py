@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     MESSAGE_DELETE_USER_RULE,
     MESSAGE_EDIT_USER_RULE,
@@ -13,7 +14,7 @@ from app.core.rate_limit import (
     MESSAGE_SEND_USER_RULE,
     RateLimiter,
 )
-from app.modules.accounts.domain.errors import RateLimitedError
+from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.conversations.application.service import ConversationsService
 from app.modules.conversations.domain.entities import format_message_preview
 from app.modules.messaging.application.cursor import (
@@ -64,7 +65,11 @@ class MessagingService:
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
-        self._repo = repo if repo is not None else MessagingRepository(session)
+        self._repo = (
+            repo
+            if repo is not None
+            else MessagingRepository(session, blocking_queries=BlockingRepository(session))
+        )
         self._conversations = (
             conversations_service
             if conversations_service is not None

@@ -446,7 +446,9 @@ async def test_temporal_check_constraints_clamped_under_skewed_timestamps(
     assert bob_member.opened_at >= bob_member.joined_at
 
     # Message created with an earlier timestamp than conversation.created_at must clamp.
-    msg_repo = MessagingRepository(db_session)
+    from app.modules.blocking.infrastructure.repository import BlockingRepository
+
+    msg_repo = MessagingRepository(db_session, blocking_queries=BlockingRepository(db_session))
     await msg_repo.create_message_and_touch_conversation(
         conversation_id=conv_id,
         sender_id=alice_id,

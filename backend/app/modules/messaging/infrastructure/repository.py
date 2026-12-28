@@ -77,15 +77,10 @@ class MessagingRepository:
         self,
         session: AsyncSession,
         *,
-        blocking_queries: BlockingQueryPort | None = None,
+        blocking_queries: BlockingQueryPort,
     ) -> None:
         self._session = session
-        if blocking_queries is None:
-            from app.modules.blocking.infrastructure.repository import BlockingRepository
-
-            self._blocking_queries: BlockingQueryPort = BlockingRepository(session)
-        else:
-            self._blocking_queries = blocking_queries
+        self._blocking_queries = blocking_queries
 
     async def create_message_and_touch_conversation(
         self,
