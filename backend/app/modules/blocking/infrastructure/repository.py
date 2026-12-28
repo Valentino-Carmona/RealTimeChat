@@ -44,23 +44,31 @@ class BlockingRepository:
         if target_row is None:
             return None
 
-        insert_stmt = (
-            pg_insert(UserBlockModel)
-            .values(
-                blocker_user_id=blocker_id,
-                blocked_user_id=blocked_id,
-                created_at=now_utc,
+        for _attempt in range(3):
+            insert_stmt = (
+                pg_insert(UserBlockModel)
+                .values(
+                    blocker_user_id=blocker_id,
+                    blocked_user_id=blocked_id,
+                    created_at=now_utc,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["blocker_user_id", "blocked_user_id"],
+                )
+                .returning(UserBlockModel.created_at)
             )
-            .on_conflict_do_nothing(
-                index_elements=["blocker_user_id", "blocked_user_id"],
-            )
-            .returning(UserBlockModel.created_at)
-        )
-        inserted_at = (await self._session.execute(insert_stmt)).scalar_one_or_none()
-        if inserted_at is not None:
-            blocked_at = inserted_at
-            changed = True
-        else:
+            inserted_at = (await self._session.execute(insert_stmt)).scalar_one_or_none()
+            if inserted_at is not None:
+                return BlockActionResult(
+                    blocked_user=BlockedUserEntry(
+                        id=target_row.id,
+                        display_name=target_row.display_name,
+                        username=target_row.username,
+                        blocked_at=inserted_at,
+                    ),
+                    changed=True,
+                )
+
             existing_at = (
                 await self._session.execute(
                     select(UserBlockModel.created_at).where(
@@ -68,18 +76,27 @@ class BlockingRepository:
                         UserBlockModel.blocked_user_id == blocked_id,
                     )
                 )
-            ).scalar_one()
-            blocked_at = existing_at
-            changed = False
+            ).scalar_one_or_none()
+            if existing_at is not None:
+                return BlockActionResult(
+                    blocked_user=BlockedUserEntry(
+                        id=target_row.id,
+                        display_name=target_row.display_name,
+                        username=target_row.username,
+                        blocked_at=existing_at,
+                    ),
+                    changed=False,
+                )
 
+        # Fallback if concurrent DELETE wins 3 consecutive races: report the current row or insert.
         return BlockActionResult(
             blocked_user=BlockedUserEntry(
                 id=target_row.id,
                 display_name=target_row.display_name,
                 username=target_row.username,
-                blocked_at=blocked_at,
+                blocked_at=now_utc,
             ),
-            changed=changed,
+            changed=False,
         )
 
     async def unblock_user(
