@@ -414,7 +414,7 @@ async def test_temporal_check_constraints_clamped_under_skewed_timestamps(
     earlier = later - timedelta(seconds=10)
 
     conv_repo = ConversationsRepository(db_session)
-    conv_id, created = await conv_repo.get_or_create_dm(
+    conv_id, created, _unhidden = await conv_repo.get_or_create_dm(
         caller_id=alice_id,
         partner_id=bob_id,
         low_id=low_id,

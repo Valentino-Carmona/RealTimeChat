@@ -13,6 +13,9 @@ EventType = Literal[
     "pong",
     "message_created",
     "read_state_updated",
+    "dm_hidden",
+    "dm_unhidden",
+    "dm_cleared",
     "message_edited",
     "message_deleted",
     "group_updated",
@@ -185,6 +188,40 @@ class ReadStateUpdatedPayload:
             "last_read_at": (
                 None if self.last_read_at is None else format_utc_timestamp(self.last_read_at)
             ),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DmHiddenPayload:
+    conversation_id: UUID
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"conversation_id": str(self.conversation_id)}
+
+
+@dataclass(frozen=True, slots=True)
+class DmUnhiddenPayload:
+    conversation: ConversationSnapshotPayload
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"conversation": self.conversation.to_dict()}
+
+
+@dataclass(frozen=True, slots=True)
+class DmClearedPayload:
+    conversation_id: UUID
+    cleared_at: datetime
+    cleared_before_seq: int
+    last_read_seq: int | None
+    unread_count: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation_id": str(self.conversation_id),
+            "cleared_at": format_utc_timestamp(self.cleared_at),
+            "cleared_before_seq": self.cleared_before_seq,
+            "last_read_seq": self.last_read_seq,
+            "unread_count": self.unread_count,
         }
 
 

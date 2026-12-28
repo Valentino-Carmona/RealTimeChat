@@ -57,6 +57,22 @@ export interface ReadStateUpdatedPayload {
   last_read_at: string | null;
 }
 
+export interface DmHiddenPayload {
+  conversation_id: string;
+}
+
+export interface DmUnhiddenPayload {
+  conversation: RealtimeConversationSummary;
+}
+
+export interface DmClearedPayload {
+  conversation_id: string;
+  cleared_at: string;
+  cleared_before_seq: number;
+  last_read_seq: number | null;
+  unread_count: number;
+}
+
 export interface EditedMessageDetail {
   id: string;
   seq: number;
@@ -109,6 +125,9 @@ export type ConnectedEvent = EventEnvelope<"connected", ConnectedPayload>;
 export type PongEvent = EventEnvelope<"pong", PongPayload>;
 export type MessageCreatedEvent = EventEnvelope<"message_created", MessageCreatedPayload>;
 export type ReadStateUpdatedEvent = EventEnvelope<"read_state_updated", ReadStateUpdatedPayload>;
+export type DmHiddenEvent = EventEnvelope<"dm_hidden", DmHiddenPayload>;
+export type DmUnhiddenEvent = EventEnvelope<"dm_unhidden", DmUnhiddenPayload>;
+export type DmClearedEvent = EventEnvelope<"dm_cleared", DmClearedPayload>;
 export type MessageEditedEvent = EventEnvelope<"message_edited", MessageEditedPayload>;
 export type MessageDeletedEvent = EventEnvelope<"message_deleted", MessageDeletedPayload>;
 export type GroupUpdatedEvent = EventEnvelope<"group_updated", GroupUpdatedPayload>;
@@ -117,7 +136,10 @@ export type ActiveRealtimeServerEvent =
   | ConnectedEvent
   | PongEvent
   | MessageCreatedEvent
-  | ReadStateUpdatedEvent;
+  | ReadStateUpdatedEvent
+  | DmHiddenEvent
+  | DmUnhiddenEvent
+  | DmClearedEvent;
 
 export type SeamRealtimeServerEvent =
   | MessageEditedEvent

@@ -56,15 +56,16 @@ class MessagingService:
         limit: int = 50,
         before: str | None = None,
     ) -> MessagePage:
-        conversation_id = await self._conversations.require_participant(
+        visibility = await self._conversations.get_participant_visibility(
             current_user_id=current_user_id,
             raw_conversation_id=raw_conversation_id,
         )
         decoded_before = decode_message_cursor(before) if before is not None else None
         items, has_more = await self._repo.list_messages_page(
-            conversation_id=conversation_id,
+            conversation_id=visibility.conversation_id,
             limit=limit,
             before=decoded_before,
+            visibility=visibility,
         )
         next_cursor = (
             encode_message_cursor(items[0].created_at, items[0].seq) if has_more and items else None

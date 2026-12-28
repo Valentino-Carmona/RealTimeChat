@@ -1,8 +1,9 @@
-import { LogOut, MessageSquare, Settings } from "lucide-react";
+import { EyeOff, LogOut, MessageSquare, Settings } from "lucide-react";
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { UserProfile } from "@/features/accounts/types";
+import { ConversationActionMenu } from "@/features/conversations/components/ConversationActionMenu";
 import { SidebarFilterTabs } from "@/features/conversations/components/SidebarFilterTabs";
 import type { SidebarFilter } from "@/features/conversations/types";
 import { formatSidebarActivityTime } from "@/features/messaging/date-format";
@@ -29,6 +30,9 @@ export interface ShellSidebarProps {
   hasMoreConversations?: boolean;
   isFetchingNextPage?: boolean;
   onLoadMoreConversations?: () => void;
+  onHideConversation?: (conversationId: string) => void;
+  isHidingConversation?: boolean;
+  onMenuOpenChange?: (open: boolean) => void;
 }
 
 const FILTER_EMPTY_STATE: Record<
@@ -67,6 +71,9 @@ export function ShellSidebar({
   hasMoreConversations = false,
   isFetchingNextPage = false,
   onLoadMoreConversations,
+  onHideConversation,
+  isHidingConversation = false,
+  onMenuOpenChange,
 }: ShellSidebarProps) {
   const isDesktop = viewportMode === "desktop";
   const Landmark = isDesktop ? "aside" : "main";
@@ -224,9 +231,11 @@ export function ShellSidebar({
                   conversation.lastMessageSenderId === user.id;
                 const previewText = isOwnLatestDm ? `You: ${rawPreview}` : rawPreview;
 
-                return (
+                const showRowMenu = Boolean(onHideConversation) && conversation.type !== "group";
+
+                const selectButton = (
                   <button
-                    key={conversation.id}
+                    key={showRowMenu ? undefined : conversation.id}
                     ref={(element) => {
                       onRegisterItemRef?.(conversation.id, element);
                     }}
@@ -235,10 +244,15 @@ export function ShellSidebar({
                     aria-current={isActive ? "page" : undefined}
                     onClick={() => onSelectConversation(conversation.id)}
                     className={cn(
-                      "flex min-h-[56px] w-full min-w-0 flex-col justify-center gap-0.5 rounded-md px-3 py-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
-                      isActive
-                        ? "bg-accent text-accent-foreground"
-                        : "text-foreground hover:bg-muted",
+                      "flex min-h-[56px] min-w-0 flex-col justify-center gap-0.5 rounded-md px-3 py-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                      showRowMenu
+                        ? "flex-1"
+                        : cn(
+                            "w-full",
+                            isActive
+                              ? "bg-accent text-accent-foreground"
+                              : "text-foreground hover:bg-muted",
+                          ),
                     )}
                   >
                     <div className="flex w-full min-w-0 items-baseline justify-between gap-2">
@@ -275,6 +289,38 @@ export function ShellSidebar({
                       )}
                     </div>
                   </button>
+                );
+
+                if (!showRowMenu || !onHideConversation) {
+                  return selectButton;
+                }
+
+                return (
+                  <div
+                    key={conversation.id}
+                    className={cn(
+                      "flex min-w-0 items-center rounded-md pr-1 transition-colors duration-150",
+                      isActive
+                        ? "bg-accent text-accent-foreground"
+                        : "text-foreground hover:bg-muted",
+                    )}
+                  >
+                    {selectButton}
+                    <ConversationActionMenu
+                      triggerLabel={`Conversation actions for ${conversation.title}`}
+                      disabled={isHidingConversation}
+                      onOpenChange={onMenuOpenChange}
+                      items={[
+                        {
+                          id: "hide-chat",
+                          label: "Hide chat",
+                          icon: EyeOff,
+                          disabled: isHidingConversation,
+                          onSelect: () => onHideConversation(conversation.id),
+                        },
+                      ]}
+                    />
+                  </div>
                 );
               })}
             </nav>
