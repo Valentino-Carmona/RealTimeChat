@@ -93,6 +93,7 @@ class ConversationSummaryResponse(BaseModel):
     first_unread_seq: int | None
     last_read_seq: int | None
     is_hidden: bool = False
+    is_blocked_by_me: bool = False
 
     @classmethod
     def from_entity(cls, entity: ConversationSummary) -> ConversationSummaryResponse:
@@ -110,6 +111,7 @@ class ConversationSummaryResponse(BaseModel):
             first_unread_seq=entity.first_unread_seq,
             last_read_seq=entity.last_read_seq,
             is_hidden=entity.is_hidden,
+            is_blocked_by_me=entity.is_blocked_by_me,
         )
 
 

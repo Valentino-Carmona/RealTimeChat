@@ -147,6 +147,7 @@ class ConversationsService:
                             unread_count=summary.unread_count,
                             first_unread_seq=summary.first_unread_seq,
                             last_read_seq=summary.last_read_seq,
+                            is_blocked_by_me=summary.is_blocked_by_me,
                         )
                     ),
                 )

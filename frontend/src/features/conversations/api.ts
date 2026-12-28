@@ -32,6 +32,7 @@ export function toConversationSummary(dto: ConversationSummaryResponse): Convers
   return {
     id: dto.id,
     title: dto.title ?? dto.partner.display_name,
+    partnerId: dto.partner.id,
     partnerUsername: dto.partner.username,
     type: dto.type,
     effectiveActivityAt: dto.effective_activity_at ?? dto.last_message_at ?? dto.created_at,
@@ -40,6 +41,7 @@ export function toConversationSummary(dto: ConversationSummaryResponse): Convers
     unreadCount: dto.unread_count ?? 0,
     firstUnreadSeq: dto.first_unread_seq ?? null,
     lastReadSeq: dto.last_read_seq ?? null,
+    isBlockedByMe: dto.is_blocked_by_me ?? false,
   };
 }
 
@@ -87,6 +89,77 @@ function isInfiniteConversationData(
   value: unknown,
 ): value is InfiniteData<ConversationListResponse, string | undefined> {
   return Boolean(value && typeof value === "object" && "pages" in value && Array.isArray(value.pages));
+}
+
+function isConversationSummary(value: unknown): value is ConversationSummaryResponse {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      "id" in value &&
+      typeof value.id === "string" &&
+      "partner" in value,
+  );
+}
+
+type CachedConversationQueryData =
+  | ConversationSummaryResponse
+  | ConversationListResponse
+  | InfiniteData<ConversationListResponse, string | undefined>;
+
+export function mapCachedConversations(
+  queryClient: ReturnType<typeof useQueryClient>,
+  updater: (conversation: ConversationSummaryResponse) => ConversationSummaryResponse,
+): void {
+  const queries = queryClient.getQueriesData<CachedConversationQueryData>({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+  });
+
+  for (const [queryKey, data] of queries) {
+    if (!data) {
+      continue;
+    }
+    if (queryKey[1] === "detail") {
+      if (isConversationSummary(data)) {
+        const next = updater(data);
+        if (next !== data) {
+          queryClient.setQueryData<ConversationSummaryResponse>(queryKey, next);
+        }
+      }
+      continue;
+    }
+
+    if (isInfiniteConversationData(data)) {
+      let changed = false;
+      const pages = data.pages.map((page) => {
+        const items = page.items.map((item) => {
+          const next = updater(item);
+          if (next !== item) {
+            changed = true;
+          }
+          return next;
+        });
+        return { ...page, items };
+      });
+      if (changed) {
+        queryClient.setQueryData<InfiniteData<ConversationListResponse, string | undefined>>(
+          queryKey,
+          { ...data, pages },
+        );
+      }
+    } else if ("items" in data && Array.isArray(data.items)) {
+      let changed = false;
+      const items = data.items.map((item) => {
+        const next = updater(item);
+        if (next !== item) {
+          changed = true;
+        }
+        return next;
+      });
+      if (changed) {
+        queryClient.setQueryData<ConversationListResponse>(queryKey, { ...data, items });
+      }
+    }
+  }
 }
 
 export function upsertConversationInCachedQueries(

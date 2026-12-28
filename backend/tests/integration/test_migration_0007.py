@@ -32,11 +32,11 @@ def _run_alembic(db_url: str, *args: str) -> None:
 async def test_migration_0007_columns_indexes_constraints_and_round_trip(
     migrated_database_url: str,
 ) -> None:
-    _run_alembic(migrated_database_url, "upgrade", "head")
+    _run_alembic(migrated_database_url, "downgrade", "0007_dm_hide_and_clear")
     engine: AsyncEngine = build_async_engine(migrated_database_url)
     try:
         async with engine.begin() as conn:
-            # Verify current head is 0007_dm_hide_and_clear
+            # Verify target revision is 0007_dm_hide_and_clear
             rev_res = await conn.execute(text("SELECT version_num FROM alembic_version"))
             assert rev_res.scalar_one() == "0007_dm_hide_and_clear"
 
@@ -212,8 +212,8 @@ async def test_migration_0007_columns_indexes_constraints_and_round_trip(
             )
             assert idx_after_down.fetchall() == []
 
-        # Upgrade back to head (0007_dm_hide_and_clear)
-        _run_alembic(migrated_database_url, "upgrade", "head")
+        # Upgrade back to 0007_dm_hide_and_clear and verify schema before returning to head
+        _run_alembic(migrated_database_url, "upgrade", "0007_dm_hide_and_clear")
         async with engine.connect() as conn:
             rev_up = await conn.execute(text("SELECT version_num FROM alembic_version"))
             assert rev_up.scalar_one() == "0007_dm_hide_and_clear"
@@ -244,5 +244,6 @@ async def test_migration_0007_columns_indexes_constraints_and_round_trip(
                 )
             )
             assert idx_after_up.fetchall() == [("idx_conversation_members_user_visible", True)]
+        _run_alembic(migrated_database_url, "upgrade", "head")
     finally:
         await engine.dispose()

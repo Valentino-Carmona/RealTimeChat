@@ -1,3 +1,4 @@
+import type { BlockedUserEntry } from "../blocking/types";
 import type { DirectoryUserEntry } from "../conversations/types";
 
 export interface EventEnvelope<TType extends string, TPayload> {
@@ -26,6 +27,7 @@ export interface RealtimeConversationSummary {
   unread_count: number;
   first_unread_seq: number | null;
   last_read_seq: number | null;
+  is_blocked_by_me?: boolean;
 }
 
 export interface RealtimeMessagePayload {
@@ -71,6 +73,14 @@ export interface DmClearedPayload {
   cleared_before_seq: number;
   last_read_seq: number | null;
   unread_count: number;
+}
+
+export interface UserBlockedPayload {
+  blocked_user: BlockedUserEntry;
+}
+
+export interface UserUnblockedPayload {
+  unblocked_user_id: string;
 }
 
 export interface EditedMessageDetail {
@@ -128,6 +138,8 @@ export type ReadStateUpdatedEvent = EventEnvelope<"read_state_updated", ReadStat
 export type DmHiddenEvent = EventEnvelope<"dm_hidden", DmHiddenPayload>;
 export type DmUnhiddenEvent = EventEnvelope<"dm_unhidden", DmUnhiddenPayload>;
 export type DmClearedEvent = EventEnvelope<"dm_cleared", DmClearedPayload>;
+export type UserBlockedEvent = EventEnvelope<"user_blocked", UserBlockedPayload>;
+export type UserUnblockedEvent = EventEnvelope<"user_unblocked", UserUnblockedPayload>;
 export type MessageEditedEvent = EventEnvelope<"message_edited", MessageEditedPayload>;
 export type MessageDeletedEvent = EventEnvelope<"message_deleted", MessageDeletedPayload>;
 export type GroupUpdatedEvent = EventEnvelope<"group_updated", GroupUpdatedPayload>;
@@ -139,7 +151,9 @@ export type ActiveRealtimeServerEvent =
   | ReadStateUpdatedEvent
   | DmHiddenEvent
   | DmUnhiddenEvent
-  | DmClearedEvent;
+  | DmClearedEvent
+  | UserBlockedEvent
+  | UserUnblockedEvent;
 
 export type SeamRealtimeServerEvent =
   | MessageEditedEvent

@@ -32,6 +32,32 @@ from app.modules.conversations.infrastructure.models import (
 DEFAULT_SIDEBAR_PAGE_SIZE = 50
 MAX_VISIBLE_DMS_LIMIT = 100
 
+_LAST_MESSAGE_AT_EXPR = """NULLIF(
+                    GREATEST(
+                        COALESCE(c.last_message_at, '-infinity'::timestamptz),
+                        COALESCE(cm.last_isolated_message_at, '-infinity'::timestamptz)
+                    ),
+                    '-infinity'::timestamptz
+                )"""
+
+_EFFECTIVE_ACTIVITY_AT_EXPR = f"""COALESCE(
+                    {_LAST_MESSAGE_AT_EXPR},
+                    c.created_at
+                )"""
+
+
+def _is_blocked_by_me_sql(viewer_expr: str) -> str:
+    return f"""EXISTS (
+                    SELECT 1
+                    FROM user_blocks ub
+                    WHERE ub.blocker_user_id = {viewer_expr}
+                      AND ub.blocked_user_id = u.id
+                )"""
+
+
+def _visible_message_sql(viewer_expr: str) -> str:
+    return f"(m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = {viewer_expr})"
+
 
 class ConversationsRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -145,11 +171,11 @@ class ConversationsRepository:
             cursor_ts, cursor_id = cursor
             params["cursor_ts"] = cursor_ts
             params["cursor_id"] = cursor_id
-            cursor_clause = """
+            cursor_clause = f"""
               AND (
-                  COALESCE(c.last_message_at, c.created_at) < :cursor_ts
+                  {_EFFECTIVE_ACTIVITY_AT_EXPR} < :cursor_ts
                   OR (
-                      COALESCE(c.last_message_at, c.created_at) = :cursor_ts
+                      {_EFFECTIVE_ACTIVITY_AT_EXPR} = :cursor_ts
                       AND c.id > :cursor_id
                   )
               )
@@ -160,10 +186,11 @@ class ConversationsRepository:
                 c.id AS conversation_id,
                 c.type AS conversation_type,
                 c.created_at AS created_at,
-                c.last_message_at AS last_message_at,
-                COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
+                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
+                {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -184,6 +211,7 @@ class ConversationsRepository:
                 SELECT m.body, m.sender_id
                 FROM messages m
                 WHERE m.conversation_id = c.id
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -199,6 +227,7 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> :user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -206,10 +235,14 @@ class ConversationsRepository:
             ) unread ON TRUE
             WHERE c.type = 'dm'
               AND cm.is_hidden = FALSE
-              AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
+              AND (
+                  cm.opened_at IS NOT NULL
+                  OR c.last_message_at IS NOT NULL
+                  OR cm.last_isolated_message_at IS NOT NULL
+              )
               {filter_clause}
               {cursor_clause}
-            ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id ASC
+            ORDER BY {_EFFECTIVE_ACTIVITY_AT_EXPR} DESC, c.id ASC
             LIMIT :fetch_limit
             """
         )
@@ -235,6 +268,7 @@ class ConversationsRepository:
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
                 is_hidden=bool(row.is_hidden),
+                is_blocked_by_me=bool(row.is_blocked_by_me),
             )
             for row in page_rows
         ]
@@ -252,15 +286,16 @@ class ConversationsRepository:
         user_id: UUID,
     ) -> ConversationSummary | None:
         stmt = text(
-            """
+            f"""
             SELECT
                 c.id AS conversation_id,
                 c.type AS conversation_type,
                 c.created_at AS created_at,
-                c.last_message_at AS last_message_at,
-                COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
+                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
+                {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -281,6 +316,7 @@ class ConversationsRepository:
                 SELECT m.body, m.sender_id
                 FROM messages m
                 WHERE m.conversation_id = c.id
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -296,6 +332,7 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> :user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -330,6 +367,7 @@ class ConversationsRepository:
             first_unread_seq=row.first_unread_seq,
             last_read_seq=row.last_read_seq,
             is_hidden=bool(row.is_hidden),
+            is_blocked_by_me=bool(row.is_blocked_by_me),
         )
 
     async def get_participant_visibility(
@@ -377,15 +415,16 @@ class ConversationsRepository:
         """
         preview = format_message_preview(latest_message_body)
         stmt = text(
-            """
+            f"""
             SELECT
                 cm.user_id AS viewer_id,
                 c.id AS conversation_id,
                 c.type AS conversation_type,
                 c.created_at AS created_at,
-                c.last_message_at AS last_message_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
+                {_is_blocked_by_me_sql("cm.user_id")} AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -405,6 +444,7 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> cm.user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND {_visible_message_sql("cm.user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -440,6 +480,7 @@ class ConversationsRepository:
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
                 is_hidden=bool(row.is_hidden),
+                is_blocked_by_me=bool(row.is_blocked_by_me),
             )
             results.append((row.viewer_id, summary))
         return results
@@ -478,11 +519,14 @@ class ConversationsRepository:
 
         max_seq_stmt = text(
             "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM messages "
-            "WHERE conversation_id = :conversation_id"
+            "WHERE conversation_id = :conversation_id "
+            "AND (visible_only_to_user_id IS NULL OR visible_only_to_user_id = :user_id)"
         )
         max_seq = int(
             (
-                await self._session.execute(max_seq_stmt, {"conversation_id": conversation_id})
+                await self._session.execute(
+                    max_seq_stmt, {"conversation_id": conversation_id, "user_id": user_id}
+                )
             ).scalar_one()
         )
         effective_seq = max_seq if requested_seq is None else min(requested_seq, max_seq)
@@ -532,6 +576,7 @@ class ConversationsRepository:
             WHERE m.conversation_id = :conversation_id
               AND m.sender_id <> :user_id
               AND m.seq > :cursor_seq
+              AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
               AND (
                   CAST(:cleared_at AS TIMESTAMPTZ) IS NULL
                   OR (m.created_at, m.seq) > (CAST(:cleared_at AS TIMESTAMPTZ), :cleared_before_seq)
@@ -638,10 +683,13 @@ class ConversationsRepository:
                 MAX(created_at) AS max_created_at
             FROM messages
             WHERE conversation_id = :conversation_id
+              AND (visible_only_to_user_id IS NULL OR visible_only_to_user_id = :user_id)
             """
         )
         ceiling = (
-            await self._session.execute(ceiling_stmt, {"conversation_id": conversation_id})
+            await self._session.execute(
+                ceiling_stmt, {"conversation_id": conversation_id, "user_id": user_id}
+            )
         ).one()
         max_seq = int(ceiling.max_seq)
         max_created_at: datetime | None = ceiling.max_created_at
@@ -725,10 +773,11 @@ class ConversationsRepository:
                 c.id AS conversation_id,
                 c.type AS conversation_type,
                 c.created_at AS created_at,
-                c.last_message_at AS last_message_at,
-                COALESCE(c.last_message_at, c.created_at) AS effective_activity_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
+                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
+                {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
@@ -749,6 +798,7 @@ class ConversationsRepository:
                 SELECT m.body, m.sender_id
                 FROM messages m
                 WHERE m.conversation_id = c.id
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -764,6 +814,7 @@ class ConversationsRepository:
                 WHERE m.conversation_id = c.id
                   AND m.sender_id <> :user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND {_visible_message_sql(":user_id")}
                   AND (
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
@@ -771,9 +822,13 @@ class ConversationsRepository:
             ) unread ON TRUE
             WHERE c.type = 'dm'
               AND cm.is_hidden = FALSE
-              AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
+              AND (
+                  cm.opened_at IS NOT NULL
+                  OR c.last_message_at IS NOT NULL
+                  OR cm.last_isolated_message_at IS NOT NULL
+              )
               AND {match_clause}
-            ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id ASC
+            ORDER BY {_EFFECTIVE_ACTIVITY_AT_EXPR} DESC, c.id ASC
             LIMIT :limit
             """
         )
@@ -797,6 +852,7 @@ class ConversationsRepository:
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
                 is_hidden=bool(row.is_hidden),
+                is_blocked_by_me=bool(row.is_blocked_by_me),
             )
             for row in conv_rows
         ]
@@ -822,7 +878,11 @@ class ConversationsRepository:
                         OR (c.dm_user_high_id = :user_id AND c.dm_user_low_id = u.id)
                     )
                     AND cm.is_hidden = FALSE
-                    AND (cm.opened_at IS NOT NULL OR c.last_message_at IS NOT NULL)
+                    AND (
+                        cm.opened_at IS NOT NULL
+                        OR c.last_message_at IS NOT NULL
+                        OR cm.last_isolated_message_at IS NOT NULL
+                    )
               )
             ORDER BY lower(u.display_name) ASC, u.username_normalized ASC, u.id ASC
             LIMIT :limit

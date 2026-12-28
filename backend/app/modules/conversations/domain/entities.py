@@ -42,6 +42,7 @@ class ConversationSummary:
     first_unread_seq: int | None = None
     last_read_seq: int | None = None
     is_hidden: bool = False
+    is_blocked_by_me: bool = False
 
     @property
     def resolved_title(self) -> str:

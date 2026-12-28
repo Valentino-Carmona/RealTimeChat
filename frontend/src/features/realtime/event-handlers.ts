@@ -1,5 +1,9 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import {
+  applyUserBlockedToCache,
+  applyUserUnblockedToCache,
+} from "@/features/blocking/api";
+import {
   CONVERSATIONS_QUERY_KEY,
   applyConversationClearedToCaches,
   removeConversationFromCaches,
@@ -29,6 +33,8 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   "dm_hidden",
   "dm_unhidden",
   "dm_cleared",
+  "user_blocked",
+  "user_unblocked",
   "message_edited",
   "message_deleted",
   "group_updated",
@@ -115,6 +121,18 @@ function hasValidPayload(type: string, payload: unknown): boolean {
         typeof payload.cleared_before_seq === "number" &&
         typeof payload.unread_count === "number"
       );
+    case "user_blocked": {
+      const blockedUser = payload.blocked_user;
+      return (
+        isRecord(blockedUser) &&
+        isNonEmptyString(blockedUser.id) &&
+        typeof blockedUser.display_name === "string" &&
+        typeof blockedUser.username === "string" &&
+        isNonEmptyString(blockedUser.blocked_at)
+      );
+    }
+    case "user_unblocked":
+      return isNonEmptyString(payload.unblocked_user_id);
     case "message_edited":
       return isNonEmptyString(payload.conversation_id) && isRecord(payload.message);
     case "message_deleted":
@@ -208,6 +226,7 @@ function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversatio
     first_unread_seq: conv.first_unread_seq,
     last_read_seq: conv.last_read_seq,
     is_hidden: false,
+    is_blocked_by_me: conv.is_blocked_by_me ?? false,
   };
 }
 
@@ -397,6 +416,12 @@ export function applyRealtimeServerEvent(
       return;
     case "dm_cleared":
       applyConversationClearedToCaches(queryClient, event.payload);
+      return;
+    case "user_blocked":
+      applyUserBlockedToCache(queryClient, event.payload.blocked_user);
+      return;
+    case "user_unblocked":
+      applyUserUnblockedToCache(queryClient, event.payload.unblocked_user_id);
       return;
     case "connected":
     case "pong":
