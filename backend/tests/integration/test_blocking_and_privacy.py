@@ -482,3 +482,257 @@ def test_ws_user_blocked_emitted_strictly_to_blocker(
 
         ws_bob.send_json({"v": 1, "type": "ping"})
         assert ws_bob.receive_json()["type"] == "pong"
+
+
+@pytest.mark.asyncio
+async def test_blocker_cannot_send_dm_and_mutual_block_rejects_both_sides(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_mut",
+        email="alice.mut@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_mut",
+        email="bob.mut@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    alice_id = _user_id(alice)
+    bob_id = _user_id(bob)
+
+    dm = await _open_dm(client, alice_h, bob_id)
+    conv_id = dm["id"]
+    await _send_message(client, alice_h, conv_id, "Pre-block message")
+
+    assert (await client.put(f"/api/v1/blocks/{bob_id}", headers=alice_h)).status_code == 200
+
+    # Blocker send rejected 403
+    alice_send = await client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Should fail"},
+        headers=alice_h,
+    )
+    assert alice_send.status_code == 403
+    assert alice_send.json()["error"]["code"] == "conversation_blocked"
+    assert alice_send.json()["error"]["message"] == "Unblock this user to send messages."
+
+    # Mutual block: Bob also blocks Alice -> both rejected 403
+    assert (await client.put(f"/api/v1/blocks/{alice_id}", headers=bob_h)).status_code == 200
+    bob_send = await client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"body": "Also fails under mutual block"},
+        headers=bob_h,
+    )
+    assert bob_send.status_code == 403
+    assert bob_send.json()["error"]["code"] == "conversation_blocked"
+
+
+@pytest.mark.asyncio
+async def test_blocked_user_send_is_isolated_and_interop_with_hide_clear(
+    client: httpx.AsyncClient,
+    fake_email_sender: FakeEmailSender,
+    db_session: AsyncSession,
+) -> None:
+    alice = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Alice",
+        username="alice_iso",
+        email="alice.iso@example.com",
+    )
+    bob = await _register_user(
+        client,
+        fake_email_sender,
+        display_name="Bob",
+        username="bob_iso",
+        email="bob.iso@example.com",
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    alice_id = _user_id(alice)
+    bob_id = _user_id(bob)
+
+    dm = await _open_dm(client, alice_h, bob_id)
+    conv_id = dm["id"]
+    await _send_message(client, alice_h, conv_id, "Pre-block 1")
+    await _send_message(client, bob_h, conv_id, "Pre-block 2")
+
+    # Alice hides DM after recording pre-block state
+    before_conv = (await client.get(f"/api/v1/conversations/{conv_id}", headers=alice_h)).json()
+    before_last_msg_at = before_conv["last_message_at"]
+    before_unread = before_conv["unread_count"]
+    assert (await client.post(f"/api/v1/conversations/{conv_id}/hide", headers=alice_h)).status_code == 200
+
+    # Alice blocks Bob
+    assert (await client.put(f"/api/v1/blocks/{bob_id}", headers=alice_h)).status_code == 200
+
+    # Bob sends two isolated messages while blocked
+    iso1 = await _send_message(client, bob_h, conv_id, "Isolated 1")
+    iso2 = await _send_message(client, bob_h, conv_id, "Isolated 2")
+    assert iso1["body"] == "Isolated 1"
+    assert iso2["body"] == "Isolated 2"
+
+    # DB verification: visible_only_to_user_id == Bob and conversations.last_message_at untouched
+    row = (
+        await db_session.execute(
+            text(
+                "SELECT visible_only_to_user_id FROM messages WHERE id = :mid"
+            ),
+            {"mid": UUID(iso1["id"])},
+        )
+    ).one()
+    assert row.visible_only_to_user_id == UUID(bob_id)
+
+    cm_bob = (
+        await db_session.execute(
+            text(
+                "SELECT last_isolated_message_at FROM conversation_members "
+                "WHERE conversation_id = :cid AND user_id = :uid"
+            ),
+            {"cid": UUID(conv_id), "uid": UUID(bob_id)},
+        )
+    ).one()
+    assert cm_bob.last_isolated_message_at is not None
+
+    # Bob sees both isolated messages in feed and sidebar preview
+    bob_msgs = (
+        await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=bob_h)
+    ).json()["items"]
+    assert [m["body"] for m in bob_msgs] == [
+        "Pre-block 1",
+        "Pre-block 2",
+        "Isolated 1",
+        "Isolated 2",
+    ]
+    bob_conv = (await client.get(f"/api/v1/conversations/{conv_id}", headers=bob_h)).json()
+    assert bob_conv["last_message_preview"] == "Isolated 2"
+
+    # Alice's hidden DM MUST NOT resurface, preview/timestamp/unread untouched
+    alice_list = (await client.get("/api/v1/conversations", headers=alice_h)).json()["items"]
+    assert all(item["id"] != conv_id for item in alice_list)
+
+    alice_conv = (await client.get(f"/api/v1/conversations/{conv_id}", headers=alice_h)).json()
+    assert alice_conv["is_hidden"] is True
+    assert alice_conv["is_blocked_by_me"] is True
+    assert alice_conv["last_message_at"] == before_last_msg_at
+    assert alice_conv["last_message_preview"] == "Pre-block 2"
+    assert alice_conv["unread_count"] == before_unread
+
+    # Alice's message feed and older-history pagination never contain isolated messages
+    alice_msgs_resp = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=1", headers=alice_h
+    )
+    assert alice_msgs_resp.status_code == 200
+    assert [m["body"] for m in alice_msgs_resp.json()["items"]] == ["Pre-block 2"]
+    cursor = alice_msgs_resp.json()["next_cursor"]
+    assert cursor is not None
+    older = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages?limit=10&before={cursor}",
+        headers=alice_h,
+    )
+    assert [m["body"] for m in older.json()["items"]] == ["Pre-block 1"]
+
+    # mark_conversation_read and clear_conversation for Alice ignore Bob's isolated seq
+    read_resp = await client.post(
+        f"/api/v1/conversations/{conv_id}/read",
+        json={},
+        headers=alice_h,
+    )
+    assert read_resp.status_code == 200
+    assert read_resp.json()["last_read_seq"] < iso1["seq"]
+    assert read_resp.json()["unread_count"] == 0
+
+    clear_resp = await client.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
+    assert clear_resp.status_code == 200
+    assert clear_resp.json()["cleared_before_seq"] < iso1["seq"]
+    # Block remains active after clearing
+    alice_after_clear = (
+        await client.get(f"/api/v1/conversations/{conv_id}", headers=alice_h)
+    ).json()
+    assert alice_after_clear["is_blocked_by_me"] is True
+    assert alice_after_clear["last_message_preview"] is None
+
+    # Reopening hidden blocked DM restores it with is_blocked_by_me == True
+    reopen = await client.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": bob_id},
+        headers=alice_h,
+    )
+    assert reopen.status_code == 200
+    assert reopen.json()["conversation"]["is_hidden"] is False
+    assert reopen.json()["conversation"]["is_blocked_by_me"] is True
+
+    # Bob's pre-block and isolated history remain intact
+    bob_msgs_after = (
+        await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=bob_h)
+    ).json()["items"]
+    assert len(bob_msgs_after) == 4
+
+    # Search for Bob does not duplicate DM in Users when Bob has isolated messages
+    bob_search = (await client.get(f"/api/v1/search?q=alice_iso", headers=bob_h)).json()
+    assert len(bob_search["conversations"]) == 1
+    assert all(u["id"] != alice_id for u in bob_search["users"])
+
+
+def test_ws_blocked_user_send_emits_only_to_sender(
+    ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _app, tc, _limiter = ws_env
+    alice = _sync_register(
+        tc, display_name="Alice", username="alice_ws_iso", email="alice.ws.iso@example.com"
+    )
+    bob = _sync_register(
+        tc, display_name="Bob", username="bob_ws_iso", email="bob.ws.iso@example.com"
+    )
+    alice_h = _auth_headers(alice)
+    bob_h = _auth_headers(bob)
+    bob_id = _user_id(bob)
+
+    dm_resp = tc.post(
+        "/api/v1/conversations/dm",
+        json={"recipient_id": bob_id},
+        headers=alice_h,
+    )
+    assert dm_resp.status_code == 201
+    conv_id = str(dm_resp.json()["conversation"]["id"])
+
+    alice_ticket = _issue_ticket(tc, alice["access_token"])
+    bob_ticket = _issue_ticket(tc, bob["access_token"])
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_ticket}", headers={"Origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_ticket}", headers={"Origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        assert tc.put(f"/api/v1/blocks/{bob_id}", headers=alice_h).status_code == 200
+        assert ws_alice.receive_json()["type"] == "user_blocked"
+
+        send_resp = tc.post(
+            f"/api/v1/conversations/{conv_id}/messages",
+            json={"body": "Secretly isolated"},
+            headers=bob_h,
+        )
+        assert send_resp.status_code == 201, send_resp.text
+
+        bob_evt = ws_bob.receive_json()
+        assert bob_evt["type"] == "message_created"
+        assert bob_evt["payload"]["message"]["body"] == "Secretly isolated"
+        assert bob_evt["payload"]["conversation"]["last_message_preview"] == "Secretly isolated"
+
+        # Alice receives 0 events for Bob's isolated send (verified via ping/pong sentinel).
+        ws_alice.send_json({"v": 1, "type": "ping"})
+        assert ws_alice.receive_json()["type"] == "pong"
