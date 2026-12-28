@@ -43,7 +43,7 @@ async def test_conversations_service_uses_injected_repositories() -> None:
     session = AsyncMock(spec=AsyncSession)
     repo = AsyncMock(spec=ConversationsRepository)
     repo.list_visible_dms.return_value = expected_page
-    repo.get_or_create_dm.return_value = (conv_id, True)
+    repo.get_or_create_dm.return_value = (conv_id, True, False)
     repo.get_conversation_for_member.return_value = expected
     repo.is_member.return_value = True
 
