@@ -93,9 +93,7 @@ class _FakeBlockingRepo:
     async def is_blocked_between(self, *, user_a_id: UUID, user_b_id: UUID) -> bool:
         return False
 
-    async def get_block_state_between(
-        self, *, viewer_id: UUID, partner_id: UUID
-    ) -> BlockPairState:
+    async def get_block_state_between(self, *, viewer_id: UUID, partner_id: UUID) -> BlockPairState:
         return BlockPairState(False, False)
 
     async def get_blocked_partner_ids(

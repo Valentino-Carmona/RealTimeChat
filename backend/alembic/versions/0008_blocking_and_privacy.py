@@ -115,15 +115,17 @@ def downgrade() -> None:
     )
     op.drop_column("conversation_members", "last_isolated_message_at")
 
-    op.execute(
-        "DELETE FROM messages WHERE visible_only_to_user_id IS NOT NULL"
-    )
+    op.execute("DELETE FROM messages WHERE visible_only_to_user_id IS NOT NULL")
     op.drop_constraint(
         "ck_messages_visible_only_to_sender",
         "messages",
         type_="check",
     )
-    op.drop_index("idx_messages_visible_only_to_user_id", table_name="messages")
+    op.drop_index(
+        "idx_messages_visible_only_to_user_id",
+        table_name="messages",
+        if_exists=True,
+    )
     op.drop_column("messages", "visible_only_to_user_id")
 
     op.drop_index("idx_user_blocks_blocked_user_id", table_name="user_blocks")
