@@ -311,7 +311,11 @@ class MessagingRepository:
                 quoted_msg.visible_only_to_user_id.label("quoted_visible_only_to_user_id"),
             )
             .join(UserModel, UserModel.id == MessageModel.sender_id)
-            .outerjoin(quoted_msg, quoted_msg.id == MessageModel.quoted_message_id)
+            .outerjoin(
+                quoted_msg,
+                (quoted_msg.id == MessageModel.quoted_message_id)
+                & (quoted_msg.conversation_id == MessageModel.conversation_id),
+            )
             .outerjoin(quoted_sender, quoted_sender.id == quoted_msg.sender_id)
             .where(MessageModel.conversation_id == conversation_id)
         )
@@ -455,6 +459,7 @@ class MessagingRepository:
     async def _load_quoted_message_for_viewer(
         self,
         *,
+        conversation_id: UUID,
         quoted_message_id: UUID | None,
         viewer_id: UUID,
         visibility: ParticipantVisibility,
@@ -474,7 +479,10 @@ class MessagingRepository:
                     MessageModel.visible_only_to_user_id,
                 )
                 .join(UserModel, UserModel.id == MessageModel.sender_id)
-                .where(MessageModel.id == quoted_message_id)
+                .where(
+                    MessageModel.id == quoted_message_id,
+                    MessageModel.conversation_id == conversation_id,
+                )
             )
         ).one_or_none()
         if quoted_row is None:
@@ -685,6 +693,7 @@ class MessagingRepository:
 
         normalized_body = validate_message_body(raw_body)
         quoted_record = await self._load_quoted_message_for_viewer(
+            conversation_id=conversation_id,
             quoted_message_id=row_quoted_message_id,
             viewer_id=viewer_id,
             visibility=visibility,

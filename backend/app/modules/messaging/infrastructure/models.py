@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Text,
@@ -25,6 +26,13 @@ class MessageModel(Base):
     __tablename__ = "messages"
     __table_args__ = (
         UniqueConstraint("seq", name="uq_messages_seq"),
+        UniqueConstraint("conversation_id", "id", name="uq_messages_conversation_id_id"),
+        ForeignKeyConstraint(
+            ["conversation_id", "quoted_message_id"],
+            ["messages.conversation_id", "messages.id"],
+            ondelete="SET NULL (quoted_message_id)",
+            name="fk_messages_quoted_same_conversation",
+        ),
         CheckConstraint(
             "(deleted_at IS NOT NULL AND body = '') "
             "OR (deleted_at IS NULL AND char_length(body) BETWEEN 1 AND 2000 "
@@ -113,6 +121,5 @@ class MessageModel(Base):
     )
     quoted_message_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("messages.id", ondelete="SET NULL"),
         nullable=True,
     )
