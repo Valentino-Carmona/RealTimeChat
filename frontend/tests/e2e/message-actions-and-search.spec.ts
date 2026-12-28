@@ -192,7 +192,10 @@ async function signInViaUi(page: Page, identifier: string, password: string): Pr
 async function openActionMenuForMessage(page: Page, messageId: string): Promise<void> {
   const bubble = page.getByTestId(`message-bubble-${messageId}`);
   await expect(bubble).toBeVisible();
-  await bubble.getByRole("button", { name: "Message actions" }).click();
+  await bubble.hover();
+  const trigger = bubble.getByRole("button", { name: "Message actions" });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
   await expect(page.getByRole("menu", { name: "Message actions" })).toBeVisible();
 }
 
@@ -1052,5 +1055,76 @@ test.describe("007 Message Actions and Search (V-01 to V-10)", () => {
     // Zero prohibited controls (file upload, audio, emoji/reaction picker)
     await expect(page.locator('input[type="file"]')).toHaveCount(0);
     await expect(page.getByRole("button", { name: /react|emoji|attach|upload|voice|record/i })).toHaveCount(0);
+  });
+
+  test("V-11: reveals three-dots on desktop hover and uses long-press without three-dots on touch devices", async ({
+    browser,
+    request,
+  }) => {
+    const { password, userA, dmId } = await createDmPair(request);
+    const msg = await sendMessageViaApi(request, userA.access_token, dmId, "Adaptive menu test");
+
+    // 1. Desktop (mouse & keyboard): three-dots hidden at opacity 0 until hover
+    const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const desktopPage = await desktopCtx.newPage();
+    try {
+      await signInViaUi(desktopPage, userA.user.username, password);
+      await desktopPage.goto(`/conversations/${dmId}`);
+
+      const bubble = desktopPage.getByTestId(`message-bubble-${msg.id}`);
+      await expect(bubble).toBeVisible();
+      const trigger = bubble.getByRole("button", { name: "Message actions" });
+      await expect(trigger).toHaveCSS("opacity", "0");
+
+      await bubble.hover();
+      await expect(trigger).toHaveCSS("opacity", "1");
+    } finally {
+      await desktopCtx.close();
+    }
+
+    // 2. Touch device (mobile/tablet): no three-dots button, long-press opens action menu
+    const touchCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    const touchPage = await touchCtx.newPage();
+    try {
+      await signInViaUi(touchPage, userA.user.username, password);
+      await touchPage.goto(`/conversations/${dmId}`);
+
+      const bubble = touchPage.getByTestId(`message-bubble-${msg.id}`);
+      await expect(bubble).toBeVisible();
+      await expect(bubble.getByRole("button", { name: "Message actions" })).toHaveCount(0);
+
+      await bubble.getByText("Adaptive menu test").evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const touch = new Touch({
+          identifier: 1,
+          target: el,
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height / 2,
+        });
+        el.dispatchEvent(
+          new TouchEvent("touchstart", {
+            bubbles: true,
+            cancelable: true,
+            touches: [touch],
+            targetTouches: [touch],
+            changedTouches: [touch],
+          }),
+        );
+      });
+
+      const menu = touchPage.getByRole("menu", { name: "Message actions" });
+      await expect(menu).toBeVisible({ timeout: 2000 });
+      await expect(menu.getByRole("menuitem", { name: "Edit" })).toBeVisible();
+      await expectNoHorizontalOverflow(touchPage);
+
+      await menu.getByRole("menuitem", { name: "Edit" }).click();
+      await expect(bubble.getByLabel("Edit message")).toBeVisible();
+    } finally {
+      await touchCtx.close();
+    }
   });
 });

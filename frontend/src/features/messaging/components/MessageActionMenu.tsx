@@ -5,11 +5,17 @@ import {
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
 } from "react";
 import { isWithinEditDeleteWindow } from "@/features/messaging/validation";
 import { cn } from "@/lib/utils";
+
+export interface MessageActionMenuHandle {
+  open: () => boolean;
+  close: () => void;
+}
 
 export interface MessageActionMenuProps {
   readonly isOwn: boolean;
@@ -17,11 +23,14 @@ export interface MessageActionMenuProps {
   readonly canModifyMessages: boolean;
   readonly canReply?: boolean;
   readonly createdAt: string;
+  readonly showTrigger?: boolean;
+  readonly revealOnGroupHover?: boolean;
   readonly onReply?: () => void;
   readonly onEdit?: () => void;
   readonly onDelete?: () => void;
   readonly onOpenChange?: (open: boolean) => void;
   readonly triggerRef?: RefObject<HTMLButtonElement | null>;
+  readonly handleRef?: RefObject<MessageActionMenuHandle | null>;
 }
 
 interface ActionEntry {
@@ -38,11 +47,14 @@ export function MessageActionMenu({
   canModifyMessages,
   canReply = true,
   createdAt,
+  showTrigger = true,
+  revealOnGroupHover = false,
   onReply,
   onEdit,
   onDelete,
   onOpenChange,
   triggerRef: externalTriggerRef,
+  handleRef,
 }: MessageActionMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [openSnapshotActions, setOpenSnapshotActions] = useState<ActionEntry[]>([]);
@@ -52,30 +64,33 @@ export function MessageActionMenu({
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const menuId = useId();
 
-  function buildActions(nowMs: number): ActionEntry[] {
-    if (isDeleted) {
-      return [];
-    }
-    const entries: ActionEntry[] = [];
-    if (canReply && onReply) {
-      entries.push({ id: "reply", label: "Reply", icon: Reply, onSelect: onReply });
-    }
-    const canEditOrDelete =
-      isOwn && canModifyMessages && isWithinEditDeleteWindow(createdAt, nowMs);
-    if (canEditOrDelete && onEdit) {
-      entries.push({ id: "edit", label: "Edit", icon: Pencil, onSelect: onEdit });
-    }
-    if (canEditOrDelete && onDelete) {
-      entries.push({
-        id: "delete",
-        label: "Delete",
-        destructive: true,
-        icon: Trash2,
-        onSelect: onDelete,
-      });
-    }
-    return entries;
-  }
+  const buildActions = useCallback(
+    (nowMs: number): ActionEntry[] => {
+      if (isDeleted) {
+        return [];
+      }
+      const entries: ActionEntry[] = [];
+      if (canReply && onReply) {
+        entries.push({ id: "reply", label: "Reply", icon: Reply, onSelect: onReply });
+      }
+      const canEditOrDelete =
+        isOwn && canModifyMessages && isWithinEditDeleteWindow(createdAt, nowMs);
+      if (canEditOrDelete && onEdit) {
+        entries.push({ id: "edit", label: "Edit", icon: Pencil, onSelect: onEdit });
+      }
+      if (canEditOrDelete && onDelete) {
+        entries.push({
+          id: "delete",
+          label: "Delete",
+          destructive: true,
+          icon: Trash2,
+          onSelect: onDelete,
+        });
+      }
+      return entries;
+    },
+    [canModifyMessages, canReply, createdAt, isDeleted, isOwn, onDelete, onEdit, onReply],
+  );
 
   const closeMenu = useCallback(
     (restoreFocus: boolean) => {
@@ -89,11 +104,31 @@ export function MessageActionMenu({
     [onOpenChange, triggerRef],
   );
 
+  const openMenu = useCallback((): boolean => {
+    const freshActions = buildActions(Date.now());
+    if (freshActions.length === 0) {
+      return false;
+    }
+    setOpenSnapshotActions(freshActions);
+    setIsOpen(true);
+    onOpenChange?.(true);
+    return true;
+  }, [buildActions, onOpenChange]);
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      open: openMenu,
+      close: () => closeMenu(false),
+    }),
+    [closeMenu, openMenu],
+  );
+
   useEffect(() => {
     if (!isOpen) {
       return;
     }
-    const handlePointerDown = (event: MouseEvent) => {
+    const handleOutsideInteraction = (event: MouseEvent | TouchEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         closeMenu(false);
       }
@@ -105,10 +140,12 @@ export function MessageActionMenu({
         closeMenu(true);
       }
     };
-    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("mousedown", handleOutsideInteraction);
+    document.addEventListener("touchstart", handleOutsideInteraction);
     window.addEventListener("keydown", handleWindowEscape, true);
     return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("mousedown", handleOutsideInteraction);
+      document.removeEventListener("touchstart", handleOutsideInteraction);
       window.removeEventListener("keydown", handleWindowEscape, true);
     };
   }, [closeMenu, isOpen]);
@@ -120,7 +157,7 @@ export function MessageActionMenu({
   }, [isOpen, openSnapshotActions.length]);
 
   const initialActions = buildActions(Date.now());
-  if (!isOpen && initialActions.length === 0) {
+  if (!isOpen && (!showTrigger || initialActions.length === 0)) {
     return null;
   }
 
@@ -129,13 +166,7 @@ export function MessageActionMenu({
       closeMenu(false);
       return;
     }
-    const freshActions = buildActions(Date.now());
-    if (freshActions.length === 0) {
-      return;
-    }
-    setOpenSnapshotActions(freshActions);
-    setIsOpen(true);
-    onOpenChange?.(true);
+    openMenu();
   }
 
   function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -164,19 +195,30 @@ export function MessageActionMenu({
   }
 
   return (
-    <div ref={containerRef} className="relative shrink-0 self-start">
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-label="Message actions"
-        aria-haspopup="menu"
-        aria-expanded={isOpen}
-        aria-controls={isOpen ? menuId : undefined}
-        onClick={handleTriggerClick}
-        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
-      >
-        <MoreVertical aria-hidden="true" className="h-4 w-4" />
-      </button>
+    <div
+      ref={containerRef}
+      className={cn(showTrigger ? "relative shrink-0 self-start" : "relative h-0 w-full")}
+    >
+      {showTrigger && (
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-label="Message actions"
+          aria-haspopup="menu"
+          aria-expanded={isOpen}
+          aria-controls={isOpen ? menuId : undefined}
+          onClick={handleTriggerClick}
+          className={cn(
+            "inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground transition-[opacity,color,background-color] hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background motion-reduce:transition-none",
+            revealOnGroupHover &&
+              !isOpen &&
+              "opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100 focus-visible:opacity-100",
+            revealOnGroupHover && isOpen && "opacity-100",
+          )}
+        >
+          <MoreVertical aria-hidden="true" className="h-4 w-4" />
+        </button>
+      )}
 
       {isOpen && openSnapshotActions.length > 0 && (
         <div

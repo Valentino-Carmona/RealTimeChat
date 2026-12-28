@@ -1,11 +1,28 @@
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type TouchEvent as ReactTouchEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { InlineMessageEditor } from "@/features/messaging/components/InlineMessageEditor";
-import { MessageActionMenu } from "@/features/messaging/components/MessageActionMenu";
+import {
+  MessageActionMenu,
+  type MessageActionMenuHandle,
+} from "@/features/messaging/components/MessageActionMenu";
 import { QuotedMessagePreview } from "@/features/messaging/components/QuotedMessagePreview";
 import { formatBubbleTime, formatFullDateTime } from "@/features/messaging/date-format";
 import { linkifyPlainText } from "@/features/messaging/linkify";
 import type { UserMessageFeedItem } from "@/features/messaging/types";
+import { useFineHoverPointer } from "@/features/messaging/use-fine-hover-pointer";
 import { cn } from "@/lib/utils";
+
+const LONG_PRESS_DELAY_MS = 500;
+const LONG_PRESS_MOVE_THRESHOLD_PX = 10;
+const INTERACTIVE_TOUCH_SELECTOR = "a, button, textarea, input, [role='menu'], [role='menuitem']";
 
 export interface MessageBubbleProps {
   item: UserMessageFeedItem;
@@ -50,8 +67,17 @@ export function MessageBubble({
 }: MessageBubbleProps) {
   const [isHoveredOrFocused, setIsHoveredOrFocused] = useState(false);
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
+  const [isLongPressFeedback, setIsLongPressFeedback] = useState(false);
+  const supportsFineHover = useFineHoverPointer();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const actionTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const actionMenuHandleRef = useRef<MessageActionMenuHandle | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const suppressResetTimerRef = useRef<number | null>(null);
+  const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressContextMenuRef = useRef(false);
+  const suppressClickRef = useRef(false);
   const tooltipId = useId();
   const popoverId = useId();
 
@@ -60,26 +86,142 @@ export function MessageBubble({
   const showTooltip = isHoveredOrFocused && !isPopoverOpen;
   const isDeleted = Boolean(item.isDeleted);
   const showEditedLabel = Boolean(item.editedAt) && !isDeleted;
+  const hasActionCallbacks = Boolean(onReply || onStartEdit || onRequestDelete);
+  const canRenderActionMenu = !isEditing && !isDeleted && hasActionCallbacks;
 
-  const actionMenu =
-    !isEditing && !isDeleted && (onReply || onStartEdit || onRequestDelete) ? (
-      <MessageActionMenu
-        isOwn={isOwn}
-        isDeleted={isDeleted}
-        canModifyMessages={canModifyMessages}
-        canReply={canReply}
-        createdAt={item.createdAt}
-        triggerRef={actionTriggerRef}
-        onReply={onReply ? () => onReply(item) : undefined}
-        onEdit={onStartEdit ? () => onStartEdit(item.id) : undefined}
-        onDelete={
-          onRequestDelete
-            ? () => onRequestDelete(item.id, actionTriggerRef.current)
-            : undefined
-        }
-        onOpenChange={onActionMenuOpenChange}
-      />
-    ) : null;
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    touchOriginRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (isEditing || isDeleted) {
+      cancelLongPress();
+    }
+  }, [cancelLongPress, isDeleted, isEditing]);
+
+  useEffect(() => {
+    return () => {
+      cancelLongPress();
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+      if (suppressResetTimerRef.current !== null) {
+        window.clearTimeout(suppressResetTimerRef.current);
+      }
+    };
+  }, [cancelLongPress]);
+
+  const actionMenu = canRenderActionMenu ? (
+    <MessageActionMenu
+      isOwn={isOwn}
+      isDeleted={isDeleted}
+      canModifyMessages={canModifyMessages}
+      canReply={canReply}
+      createdAt={item.createdAt}
+      showTrigger={supportsFineHover}
+      revealOnGroupHover={supportsFineHover}
+      triggerRef={actionTriggerRef}
+      handleRef={actionMenuHandleRef}
+      onReply={onReply ? () => onReply(item) : undefined}
+      onEdit={onStartEdit ? () => onStartEdit(item.id) : undefined}
+      onDelete={
+        onRequestDelete
+          ? () => onRequestDelete(item.id, actionTriggerRef.current)
+          : undefined
+      }
+      onOpenChange={onActionMenuOpenChange}
+    />
+  ) : null;
+
+  function handleBubbleTouchStart(event: ReactTouchEvent<HTMLDivElement>) {
+    if (!canRenderActionMenu || event.touches.length !== 1) {
+      cancelLongPress();
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(INTERACTIVE_TOUCH_SELECTOR)) {
+      cancelLongPress();
+      return;
+    }
+    const touch = event.touches[0];
+    if (!touch) {
+      return;
+    }
+    cancelLongPress();
+    touchOriginRef.current = { x: touch.clientX, y: touch.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      touchOriginRef.current = null;
+      const opened = actionMenuHandleRef.current?.open() ?? false;
+      if (!opened) {
+        return;
+      }
+      suppressContextMenuRef.current = true;
+      suppressClickRef.current = true;
+      if (suppressResetTimerRef.current !== null) {
+        window.clearTimeout(suppressResetTimerRef.current);
+      }
+      suppressResetTimerRef.current = window.setTimeout(() => {
+        suppressContextMenuRef.current = false;
+        suppressClickRef.current = false;
+        suppressResetTimerRef.current = null;
+      }, 600);
+
+      setIsLongPressFeedback(true);
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+      feedbackTimerRef.current = window.setTimeout(() => {
+        setIsLongPressFeedback(false);
+        feedbackTimerRef.current = null;
+      }, 250);
+
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(10);
+      }
+    }, LONG_PRESS_DELAY_MS);
+  }
+
+  function handleBubbleTouchMove(event: ReactTouchEvent<HTMLDivElement>) {
+    if (longPressTimerRef.current === null || !touchOriginRef.current) {
+      return;
+    }
+    const touch = event.touches[0];
+    if (!touch) {
+      cancelLongPress();
+      return;
+    }
+    const delta = Math.hypot(
+      touch.clientX - touchOriginRef.current.x,
+      touch.clientY - touchOriginRef.current.y,
+    );
+    if (delta > LONG_PRESS_MOVE_THRESHOLD_PX) {
+      cancelLongPress();
+    }
+  }
+
+  function handleBubbleContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
+    if (suppressContextMenuRef.current || (!supportsFineHover && longPressTimerRef.current !== null)) {
+      event.preventDefault();
+    }
+  }
+
+  function handleBubbleClickCapture(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!suppressClickRef.current) {
+      return;
+    }
+    suppressClickRef.current = false;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("[role='menu'], [role='menuitem']")) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  }
 
   useEffect(() => {
     if (!isPopoverOpen) {
@@ -122,17 +264,29 @@ export function MessageBubble({
     <div
       data-testid={`message-bubble-${item.id}`}
       data-alignment={isOwn ? "right" : "left"}
-      className={cn("flex min-w-0 items-start gap-1", isOwn ? "justify-end" : "justify-start")}
+      className={cn(
+        "group/message flex min-w-0 items-start gap-1",
+        isOwn ? "justify-end" : "justify-start",
+      )}
     >
-      {isOwn && actionMenu}
+      {isOwn && supportsFineHover && actionMenu}
 
       <div
         ref={containerRef}
         data-highlighted={isHighlighted ? "true" : undefined}
         data-search-active={isSearchActive ? "true" : undefined}
+        data-long-press-active={isLongPressFeedback ? "true" : undefined}
+        onTouchStart={handleBubbleTouchStart}
+        onTouchMove={handleBubbleTouchMove}
+        onTouchEnd={cancelLongPress}
+        onTouchCancel={cancelLongPress}
+        onContextMenu={handleBubbleContextMenu}
+        onClickCapture={handleBubbleClickCapture}
         className={cn(
-          "relative flex min-w-0 flex-col gap-0.5 rounded-2xl px-3 py-2 text-sm leading-relaxed transition-shadow duration-300 motion-reduce:transition-none",
+          "relative flex min-w-0 flex-col gap-0.5 rounded-2xl px-3 py-2 text-sm leading-relaxed transition-[box-shadow,transform] duration-200 motion-reduce:transition-none",
           isEditing ? "w-full max-w-[min(85%,36rem)]" : "max-w-[min(85%,36rem)]",
+          !supportsFineHover && !isEditing && "select-none [-webkit-touch-callout:none]",
+          isLongPressFeedback && "scale-[0.98]",
           isOwn
             ? "rounded-br-sm bg-bubble-own text-bubble-own-foreground"
             : "rounded-bl-sm border border-border/70 bg-bubble-other text-bubble-other-foreground",
@@ -236,9 +390,10 @@ export function MessageBubble({
             </div>
           )}
         </div>
+        {!supportsFineHover && actionMenu}
       </div>
 
-      {!isOwn && actionMenu}
+      {!isOwn && supportsFineHover && actionMenu}
     </div>
   );
 }

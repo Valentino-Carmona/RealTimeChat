@@ -1,6 +1,6 @@
 import { createRef } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeleteMessageDialog } from "@/features/messaging/components/DeleteMessageDialog";
 import { InlineMessageEditor } from "@/features/messaging/components/InlineMessageEditor";
 import { MessageActionMenu } from "@/features/messaging/components/MessageActionMenu";
@@ -702,5 +702,172 @@ describe("MessageActionMenu and InlineMessageEditor keyboard and error branches"
     fireEvent.change(textarea, { target: { value: "Updated via Enter" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(onSave).toHaveBeenCalledWith("Updated via Enter");
+  });
+});
+
+function mockFineHoverPointer(matches: boolean) {
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  const mql = {
+    matches,
+    media: "(hover: hover) and (pointer: fine)",
+    onchange: null,
+    addEventListener: vi.fn((_event: string, listener: (e: MediaQueryListEvent) => void) => {
+      listeners.add(listener);
+    }),
+    removeEventListener: vi.fn((_event: string, listener: (e: MediaQueryListEvent) => void) => {
+      listeners.delete(listener);
+    }),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  } as unknown as MediaQueryList;
+
+  const originalMatchMedia = window.matchMedia;
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: vi.fn().mockReturnValue(mql),
+  });
+
+  return {
+    restore() {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    },
+    setMatches(next: boolean) {
+      (mql as { matches: boolean }).matches = next;
+      for (const listener of listeners) {
+        listener({ matches: next, media: mql.media } as MediaQueryListEvent);
+      }
+    },
+  };
+}
+
+describe("MessageBubble adaptive trigger: desktop hover vs touch long-press", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("desktop fine-hover pointer hides three-dots with opacity-0 until hover/focus/open", () => {
+    const media = mockFineHoverPointer(true);
+    try {
+      render(
+        <MessageBubble
+          item={makeMessage({ body: "Desktop message" })}
+          isOwn
+          showSenderName={false}
+          canModifyMessages
+          onReply={vi.fn()}
+          onStartEdit={vi.fn()}
+          onRequestDelete={vi.fn()}
+        />,
+      );
+
+      const row = screen.getByTestId("message-bubble-msg-1");
+      expect(row.className).toContain("group/message");
+
+      const trigger = screen.getByRole("button", { name: "Message actions" });
+      expect(trigger.className).toContain("opacity-0");
+      expect(trigger.className).toContain("group-hover/message:opacity-100");
+      expect(trigger.className).toContain("group-focus-within/message:opacity-100");
+
+      // Opening menu keeps trigger visible with opacity-100
+      fireEvent.click(trigger);
+      expect(trigger.className).toContain("opacity-100");
+      expect(trigger.className).not.toContain("opacity-0");
+    } finally {
+      media.restore();
+    }
+  });
+
+  it("touch-only device omits three-dots button and opens menu on 500ms long-press", () => {
+    vi.useFakeTimers();
+    const media = mockFineHoverPointer(false);
+    const onStartEdit = vi.fn();
+    const onOpenChange = vi.fn();
+
+    try {
+      render(
+        <div>
+          <button type="button">Outside area</button>
+          <MessageBubble
+            item={makeMessage({ body: "Touch message https://example.com" })}
+            isOwn
+            showSenderName={false}
+            canModifyMessages
+            onReply={vi.fn()}
+            onStartEdit={onStartEdit}
+            onRequestDelete={vi.fn()}
+            onActionMenuOpenChange={onOpenChange}
+          />
+        </div>,
+      );
+
+      // No three-dots button on touch-only devices
+      expect(screen.queryByRole("button", { name: "Message actions" })).toBeNull();
+
+      const bodyParagraph = screen.getByText(/Touch message/);
+
+      // Short tap (< 500ms) does not open menu
+      fireEvent.touchStart(bodyParagraph, { touches: [{ clientX: 40, clientY: 40 }] });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      fireEvent.touchEnd(bodyParagraph);
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.queryByRole("menu", { name: "Message actions" })).toBeNull();
+
+      // Moving > 10px (scroll) cancels long-press
+      fireEvent.touchStart(bodyParagraph, { touches: [{ clientX: 40, clientY: 40 }] });
+      fireEvent.touchMove(bodyParagraph, { touches: [{ clientX: 40, clientY: 60 }] });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByRole("menu", { name: "Message actions" })).toBeNull();
+
+      // Long-press on internal link or timestamp button is ignored
+      const link = screen.getByRole("link", { name: "https://example.com" });
+      fireEvent.touchStart(link, { touches: [{ clientX: 40, clientY: 40 }] });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByRole("menu", { name: "Message actions" })).toBeNull();
+
+      // Valid 500ms long-press opens menu and suppresses native contextmenu
+      fireEvent.touchStart(bodyParagraph, { touches: [{ clientX: 40, clientY: 40 }] });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+
+      const menu = screen.getByRole("menu", { name: "Message actions" });
+      expect(menu).toBeTruthy();
+      expect(onOpenChange).toHaveBeenCalledWith(true);
+
+      const contextMenuEvent = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      bodyParagraph.dispatchEvent(contextMenuEvent);
+      expect(contextMenuEvent.defaultPrevented).toBe(true);
+
+      // Clicking Edit immediately after long-press works (not swallowed by click suppression)
+      fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+      expect(onStartEdit).toHaveBeenCalledWith("msg-1");
+      expect(screen.queryByRole("menu", { name: "Message actions" })).toBeNull();
+
+      // Re-open via long-press and close via outside touchstart
+      fireEvent.touchStart(bodyParagraph, { touches: [{ clientX: 40, clientY: 40 }] });
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(screen.getByRole("menu", { name: "Message actions" })).toBeTruthy();
+
+      fireEvent.touchStart(screen.getByRole("button", { name: "Outside area" }));
+      expect(screen.queryByRole("menu", { name: "Message actions" })).toBeNull();
+    } finally {
+      media.restore();
+    }
   });
 });
