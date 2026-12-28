@@ -212,7 +212,9 @@ async def test_put_block_persists_idempotently_and_preserves_history_unread_hidd
     assert alice_data["unread_count"] == 1
     assert alice_data["last_message_preview"] == "Hello before block"
 
-    msgs_alice = await client.get(f"/api/v1/conversations/{conv_id}/messages", headers=alice_headers)
+    msgs_alice = await client.get(
+        f"/api/v1/conversations/{conv_id}/messages", headers=alice_headers
+    )
     assert msgs_alice.status_code == 200
     assert [m["body"] for m in msgs_alice.json()["items"]] == ["Hello before block"]
 
@@ -433,9 +435,7 @@ async def test_blocking_query_port_methods(
         candidate_ids={bob_id, carol_id},
     )
     assert blocked_ids == {bob_id}
-    assert (
-        await service.get_blocked_partner_ids(blocker_id=alice_id, candidate_ids=set()) == set()
-    )
+    assert await service.get_blocked_partner_ids(blocker_id=alice_id, candidate_ids=set()) == set()
 
 
 def test_ws_user_blocked_emitted_strictly_to_blocker(
@@ -569,7 +569,9 @@ async def test_blocked_user_send_is_isolated_and_interop_with_hide_clear(
     before_conv = (await client.get(f"/api/v1/conversations/{conv_id}", headers=alice_h)).json()
     before_last_msg_at = before_conv["last_message_at"]
     before_unread = before_conv["unread_count"]
-    assert (await client.post(f"/api/v1/conversations/{conv_id}/hide", headers=alice_h)).status_code == 200
+    assert (
+        await client.post(f"/api/v1/conversations/{conv_id}/hide", headers=alice_h)
+    ).status_code == 200
 
     # Alice blocks Bob
     assert (await client.put(f"/api/v1/blocks/{bob_id}", headers=alice_h)).status_code == 200
@@ -583,9 +585,7 @@ async def test_blocked_user_send_is_isolated_and_interop_with_hide_clear(
     # DB verification: visible_only_to_user_id == Bob and conversations.last_message_at untouched
     row = (
         await db_session.execute(
-            text(
-                "SELECT visible_only_to_user_id FROM messages WHERE id = :mid"
-            ),
+            text("SELECT visible_only_to_user_id FROM messages WHERE id = :mid"),
             {"mid": UUID(iso1["id"])},
         )
     ).one()
@@ -677,7 +677,7 @@ async def test_blocked_user_send_is_isolated_and_interop_with_hide_clear(
     assert len(bob_msgs_after) == 4
 
     # Search for Bob does not duplicate DM in Users when Bob has isolated messages
-    bob_search = (await client.get(f"/api/v1/search?q=alice_iso", headers=bob_h)).json()
+    bob_search = (await client.get("/api/v1/search?q=alice_iso", headers=bob_h)).json()
     assert len(bob_search["conversations"]) == 1
     assert all(u["id"] != alice_id for u in bob_search["users"])
 

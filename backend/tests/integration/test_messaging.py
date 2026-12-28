@@ -530,7 +530,7 @@ async def test_concurrent_message_inserts_serialize_seq_and_commit_order(
             tx1_ready.set()
             await tx1_release.wait()
             await s1.commit()
-            commit_order.append(("tx1", rec1.seq))
+            commit_order.append(("tx1", rec1.record.seq))
 
     async def tx2() -> None:
         await tx1_ready.wait()
@@ -544,7 +544,7 @@ async def test_concurrent_message_inserts_serialize_seq_and_commit_order(
                 created_at=now,
             )
             await s2.commit()
-            commit_order.append(("tx2", rec2.seq))
+            commit_order.append(("tx2", rec2.record.seq))
 
     t1 = asyncio.create_task(tx1())
     t2 = asyncio.create_task(tx2())

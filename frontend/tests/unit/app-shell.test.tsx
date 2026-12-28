@@ -2140,7 +2140,7 @@ describe("AppShell strict text-only media rejection (US5 - T054)", () => {
     expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", {
-        name: /attach|upload|image|photo|file|voice|record|audio|sticker|gif|call|video|reaction|emoji|pin|disappear|reply|thread|bold|italic|format/i,
+        name: /attach|upload|image|photo|\bfile\b|voice|record|audio|sticker|gif|call|video|reaction|emoji|pin|disappear|reply|thread|bold|italic|format/i,
       }),
     ).not.toBeInTheDocument();
   });

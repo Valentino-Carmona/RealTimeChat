@@ -4,7 +4,6 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BLOCKS_QUERY_KEY } from "@/features/blocking/api";
 import {
-  CONVERSATIONS_QUERY_KEY,
   flattenConversationPages,
   getConversationsFilterKey,
   toConversationSummary,
@@ -31,13 +30,13 @@ function seedAuthenticatedUser() {
   useAuthStore.setState({
     status: "authenticated",
     accessToken: "test-token",
-    refreshToken: "test-refresh",
     user: {
       id: "user-alice",
       display_name: "Alice",
       username: "alice",
       email: "alice@example.com",
       created_at: "2026-12-27T00:00:00Z",
+      updated_at: "2026-12-27T00:00:00Z",
     },
   });
 }
