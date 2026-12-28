@@ -66,6 +66,7 @@ class MessagingService:
             limit=limit,
             before=decoded_before,
             visibility=visibility,
+            viewer_id=current_user_id,
         )
         next_cursor = (
             encode_message_cursor(items[0].created_at, items[0].seq) if has_more and items else None
@@ -95,13 +96,14 @@ class MessagingService:
         body = validate_message_body(raw_body)
         created_at = datetime.now(UTC)
 
-        record = await self._repo.create_message_and_touch_conversation(
+        outcome = await self._repo.create_message_and_touch_conversation(
             conversation_id=conversation_id,
             sender_id=current_user_id,
             sender_display_name=current_user_display_name,
             body=body,
             created_at=created_at,
         )
+        record = outcome.record
         await self._session.commit()
 
         logger.info(
@@ -133,6 +135,8 @@ class MessagingService:
                     created_at=record.created_at,
                 )
                 for viewer_id, summary in participant_summaries:
+                    if outcome.isolated_to_sender and viewer_id != current_user_id:
+                        continue
                     event = build_event_envelope(
                         "message_created",
                         MessageCreatedPayload(
@@ -153,6 +157,7 @@ class MessagingService:
                                 unread_count=summary.unread_count,
                                 first_unread_seq=summary.first_unread_seq,
                                 last_read_seq=summary.last_read_seq,
+                                is_blocked_by_me=summary.is_blocked_by_me,
                             ),
                             message=message_payload,
                         ),
