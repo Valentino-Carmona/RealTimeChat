@@ -1,9 +1,44 @@
 export type SidebarFilter = "all" | "dm" | "groups" | "unread";
+export type GroupRole = "admin" | "member";
 
 export interface DirectoryUserEntry {
   id: string;
   display_name: string;
   username: string;
+}
+
+export interface GroupMemberResponse {
+  id: string;
+  display_name: string;
+  username: string;
+  role: GroupRole;
+  joined_at: string;
+}
+
+export interface GroupDetailResponse {
+  id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+  active_member_count: number;
+  max_members: number;
+  viewer_role: GroupRole;
+  members: GroupMemberResponse[];
+}
+
+export interface CreateGroupRequest {
+  name: string;
+  description?: string | null;
+  member_ids: string[];
+}
+
+export interface UpdateGroupRequest {
+  name: string;
+  description?: string | null;
+}
+
+export interface AddGroupMembersRequest {
+  user_ids: string[];
 }
 
 export interface DirectorySearchResponse {
@@ -19,12 +54,14 @@ export interface ConversationSummaryResponse {
   id: string;
   type: "dm" | "group";
   title?: string;
-  partner: DirectoryUserEntry;
+  partner: DirectoryUserEntry | null;
   created_at: string;
   last_message_at: string | null;
   effective_activity_at?: string;
   last_message_preview?: string | null;
   last_message_sender_id?: string | null;
+  last_message_sender_display_name?: string | null;
+  last_message_kind?: "user_message" | "system_notice" | null;
   unread_count?: number;
   first_unread_seq?: number | null;
   last_read_seq?: number | null;
@@ -32,6 +69,9 @@ export interface ConversationSummaryResponse {
   is_blocked_by_me?: boolean;
   last_message_is_deleted?: boolean;
   can_modify_messages?: boolean;
+  group_description?: string | null;
+  active_member_count?: number | null;
+  viewer_role?: GroupRole | null;
 }
 
 export interface ConversationListResponse {
