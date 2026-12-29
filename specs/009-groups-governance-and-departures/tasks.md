@@ -17,6 +17,8 @@
 
 ## Phase 1: Setup (Baseline & Migration Readiness)
 
+**GitHub Issue**: [#139](https://github.com/Valentino-Carmona/RealTimeChat/issues/139)
+
 **Purpose**: Confirm clean schema head (`0011_groups_creation_membership`) and existing test harness readiness before modifying models or adding migration `0012`.
 
 - [ ] T001 Verify local PostgreSQL, Alembic head (`0011_groups_creation_membership`), and clean baseline test execution via `backend/alembic/versions/0011_groups_creation_and_membership.py` and `backend/tests/conftest.py` (covers `plan.md` Technical Context)
@@ -24,6 +26,8 @@
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
+
+**GitHub Issue**: [#140](https://github.com/Valentino-Carmona/RealTimeChat/issues/140)
 
 **Purpose**: Core database schema (`group_membership_intervals`, `conversation_members` governance/departed columns, updated `messages` check constraint), domain entities/errors, user-keyed rate limits, multi-interval visibility predicates, `v: 1` WebSocket event contracts, and shared frontend types/dialogs that MUST be complete before User Story implementation begins.
 
@@ -58,6 +62,8 @@
 
 ## Phase 3: User Story 1 - Remove members from a group (Priority: P1) 🎯 MVP
 
+**GitHub Issue**: [#141](https://github.com/Valentino-Carmona/RealTimeChat/issues/141)
+
 **Goal**: Active group `Admin`s can remove any other active member (both `Regular Member`s and other `Admin`s) after explicit confirmation, recording a centered `member_removed` system notice, updating active members live, transitioning the removed member immediately to read-only departed state (halting all post-removal live updates), and keeping 1-member groups open with their sole `Admin`.
 
 **Independent Test**: Verify `Regular Member` sees no remove controls and direct `DELETE .../members/{uid}` returns `403 group_admin_required` with 0 mutations; verify self-remove returns `400 group_self_remove_not_allowed`; verify canceling Remove confirmation leaves target active; verify confirmed removal removes Regular Member and another Admin, emits centered `member_removed` notice without incrementing `unread_count`, updates active members live, switches removed member immediately to read-only across open tabs with 0 post-removal updates, and leaves a valid open 1-member group when removing the second-to-last member (`V-01`).
@@ -74,6 +80,8 @@
 ---
 
 ## Phase 4: User Story 2 - Leave a group voluntarily and transfer Admin automatically (Priority: P1)
+
+**GitHub Issue**: [#142](https://github.com/Valentino-Carmona/RealTimeChat/issues/142)
 
 **Goal**: Any active group member can leave a group voluntarily via `"Leave group"` inside the Group Details drawer after confirmation; if the leaving user was the sole remaining `Admin` while other members remain, `Admin` leadership transfers automatically and atomically to the longest-standing active member (`joined_at, joined_order_seq, user_id`) with a subsequent promotion notice visible only to active members; 2-member groups drop cleanly to open 1-member groups and 1-member groups drop cleanly to 0-member departed state without promotion.
 
@@ -92,6 +100,8 @@
 
 ## Phase 5: User Story 3 - Promote and demote group Admins (Priority: P2)
 
+**GitHub Issue**: [#143](https://github.com/Valentino-Carmona/RealTimeChat/issues/143)
+
 **Goal**: Active `Admin`s can promote active `Regular Member`s to `Admin`, demote other active `Admin`s to `Regular Member`, and step down themselves when `>= 2` active `Admin`s exist—executing directly without a confirmation modal—while strictly preventing the sole remaining `Admin` from demoting themselves and refusing all role changes from `Regular Member`s or former members.
 
 **Independent Test**: Verify `Regular Member` sees no promote/demote controls and direct `PATCH .../role` returns `403 group_admin_required`; verify sole remaining `Admin` triggering `"Step down as Admin"` (or direct API call) is prevented with clear explanation (`409 group_last_admin_cannot_demote`); verify promoting a `Regular Member` succeeds without a modal, emits centered `member_promoted` notice, and grants `Admin` controls live; verify demoting another `Admin` or stepping down when `>= 2` `Admin`s exist emits centered `member_demoted` notice and revokes `Admin` controls live (`V-02`).
@@ -109,6 +119,8 @@
 
 ## Phase 6: User Story 4 - View a departed group in read-only mode and handle re-addition (Priority: P2)
 
+**GitHub Issue**: [#144](https://github.com/Valentino-Carmona/RealTimeChat/issues/144)
+
 **Goal**: Departed or removed members can read and search their pre-departure history in read-only mode (frozen group name, static non-interactive header without member count, disabled Group Details drawer, preserved pre-departure `unread_count` clearing on view, composer replaced with `"Remove from sidebar"` notice, edit/delete/reply disabled and rejected server-side even within 15 minutes), can remove the departed group from their sidebar with confirmation (discarding prior history permanently), and experience exact re-addition visibility boundaries (keeping pre-departure history while excluding all absence gaps if kept in sidebar; starting completely fresh if removed from sidebar) across single and repeated leave/re-join cycles.
 
 **Independent Test**: Verify departed view shows frozen name across reloads, preserves pre-departure `unread_count` until viewed, disables edit/delete/reply/send/Group Details (`403 message_modification_forbidden` on stale requests), and receives 0 post-departure updates; verify re-addition after keeping in sidebar restores active `Regular Member` access with 0 absence-gap leakage across feed, pagination, quoted previews, and `US-34` search (across 2 leave/re-join cycles); verify confirmed `"Remove from sidebar"` (from both banner and sidebar menu) removes the group across tabs, closes open view cleanly without unavailable notice, returns `404` on direct access, and causes later re-addition to start completely fresh with 0 discarded or gap messages (`V-05`, `V-06`, `V-07`).
@@ -125,6 +137,8 @@
 ---
 
 ## Phase 7: Polish & Cross-Cutting Concerns
+
+**GitHub Issue**: [#145](https://github.com/Valentino-Carmona/RealTimeChat/issues/145)
 
 **Purpose**: Concurrency race hardening, end-to-end Playwright verification (`V-01`–`V-09`), WCAG 2.2 AA / `320px` responsive & strict text-only verification, and full CI parity validation against `quickstart.md`.
 
