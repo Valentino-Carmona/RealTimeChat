@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -15,6 +15,7 @@ const CURRENT_USER = {
   username: "elena",
   display_name: "Elena",
   created_at: "2026-12-20T10:00:00Z",
+  updated_at: "2026-12-20T10:00:00Z",
 };
 
 function mockJsonResponse(body: unknown, status = 200): Response {
@@ -51,8 +52,9 @@ describe("CreateGroupModal", () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
-    useAuthStore.getState().clearSession();
+    useAuthStore.getState().reset();
   });
 
   it("shows live Unicode counters and validates name, description, and participant bounds", async () => {
@@ -64,38 +66,38 @@ describe("CreateGroupModal", () => {
       <CreateGroupModal open onClose={onClose} onCreated={onCreated} />,
     );
 
-    expect(screen.getByRole("dialog", { name: "New group" })).toBeInTheDocument();
-    expect(screen.getByText("0 / 100")).toBeInTheDocument();
-    expect(screen.getByText("0 / 500")).toBeInTheDocument();
-    expect(screen.getByText("1 / 100 members")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "New group" })).toBeTruthy();
+    expect(screen.getByText("0 / 100")).toBeTruthy();
+    expect(screen.getByText("0 / 500")).toBeTruthy();
+    expect(screen.getByText("1 / 100 members")).toBeTruthy();
 
     // Submit empty form -> shows name and participant errors
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expect(
       screen.getByText("Group name must be between 1 and 100 characters."),
-    ).toBeInTheDocument();
+    ).toBeTruthy();
     expect(
       screen.getByText("A group requires between 2 and 100 participants."),
-    ).toBeInTheDocument();
+    ).toBeTruthy();
 
     // Enter valid name (101 chars triggers error)
     const nameInput = screen.getByLabelText("Group name");
     fireEvent.change(nameInput, { target: { value: "A".repeat(101) } });
-    expect(screen.getByText("101 / 100")).toBeInTheDocument();
+    expect(screen.getByText("101 / 100")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expect(
       screen.getByText("Group name must be between 1 and 100 characters."),
-    ).toBeInTheDocument();
+    ).toBeTruthy();
 
     // Enter 501-char description triggers error
     fireEvent.change(nameInput, { target: { value: "Study Group" } });
     const descInput = screen.getByLabelText("Description (optional)");
     fireEvent.change(descInput, { target: { value: "D".repeat(501) } });
-    expect(screen.getByText("501 / 500")).toBeInTheDocument();
+    expect(screen.getByText("501 / 500")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Create group" }));
     expect(
       screen.getByText("Group description must be at most 500 characters."),
-    ).toBeInTheDocument();
+    ).toBeTruthy();
     expect(onCreated).not.toHaveBeenCalled();
   });
 
@@ -182,13 +184,13 @@ describe("CreateGroupModal", () => {
 
     // Wait for search results; creator (Elena) should not be selectable
     const resultsList = await screen.findByRole("listbox", { name: "Search results" });
-    expect(within(resultsList).queryByText("Elena")).not.toBeInTheDocument();
+    expect(within(resultsList).queryByText("Elena")).toBeNull();
 
-    const marcoBtn = within(resultsList).getByRole("button", { name: /Marco/i });
+    const marcoBtn = within(resultsList).getByRole("button", { name: /Marco/i }) as HTMLButtonElement;
     await user.click(marcoBtn);
-    expect(screen.getByText("2 / 100 members")).toBeInTheDocument();
+    expect(screen.getByText("2 / 100 members")).toBeTruthy();
     // Already-selected user button becomes disabled / selected
-    expect(marcoBtn).toBeDisabled();
+    expect(marcoBtn.disabled).toBe(true);
 
     await user.click(screen.getByRole("button", { name: "Create group" }));
 
@@ -227,16 +229,17 @@ describe("CreateGroupModal", () => {
       <CreateGroupModal open onClose={vi.fn()} onCreated={onCreated} />,
     );
 
-    await user.type(screen.getByLabelText("Group name"), "Team Alpha");
+    const nameInput = screen.getByLabelText("Group name") as HTMLInputElement;
+    await user.type(nameInput, "Team Alpha");
     await user.type(screen.getByLabelText("Add participants"), "ali");
     const aliceBtn = await screen.findByRole("button", { name: /Alice/i });
     await user.click(aliceBtn);
     await user.click(screen.getByRole("button", { name: "Create group" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Some selected users cannot be added to this group.");
-    expect(screen.getByLabelText("Group name")).toHaveValue("Team Alpha");
-    expect(screen.getByText("2 / 100 members")).toBeInTheDocument();
+    expect(alert.textContent).toContain("Some selected users cannot be added to this group.");
+    expect(nameInput.value).toBe("Team Alpha");
+    expect(screen.getByText("2 / 100 members")).toBeTruthy();
     expect(onCreated).not.toHaveBeenCalled();
   });
 
@@ -277,11 +280,15 @@ describe("CreateGroupModal", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(triggerRef.current).toHaveFocus();
+    expect(document.activeElement).toBe(triggerRef.current);
   });
 });
 
 describe("ShellSidebar group entry point and previews", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   it("renders New group button and formats group previews per WhatsApp anatomy", () => {
     const onOpenCreateGroup = vi.fn();
     const conversations: ConversationSummary[] = [
@@ -341,13 +348,13 @@ describe("ShellSidebar group entry point and previews", () => {
     );
 
     const newGroupBtn = screen.getByRole("button", { name: "New group" });
-    expect(newGroupBtn).toBeInTheDocument();
+    expect(newGroupBtn).toBeTruthy();
     fireEvent.click(newGroupBtn);
     expect(onOpenCreateGroup).toHaveBeenCalledTimes(1);
 
-    expect(screen.getByText("You: On my way")).toBeInTheDocument();
-    expect(screen.getByText("Marco: See you soon")).toBeInTheDocument();
-    expect(screen.getByText("This message was deleted")).toBeInTheDocument();
-    expect(screen.getByText("Elena created the group")).toBeInTheDocument();
+    expect(screen.getByText("You: On my way")).toBeTruthy();
+    expect(screen.getByText("Marco: See you soon")).toBeTruthy();
+    expect(screen.getByText("This message was deleted")).toBeTruthy();
+    expect(screen.getByText("Elena created the group")).toBeTruthy();
   });
 });
