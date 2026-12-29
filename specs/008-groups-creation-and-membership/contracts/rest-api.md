@@ -89,7 +89,7 @@ Creates a new multi-person group conversation with the signed-in user as `Admin`
   }
   ```
 - **Error Responses**:
-  - `401 unauthorized`: missing, expired, or revoked session.
+  - `401 session_invalid`: missing, expired, or revoked session.
   - `422 validation_error`: invalid `name` (`field_errors.name`), invalid `description` (`field_errors.description`), or invalid participant count `< 2` / `> 100` / self-selection (`field_errors.member_ids`, e.g., `"A group requires between 2 and 100 participants."`).
   - `400 group_invalid_members`: one or more `member_ids` are malformed or do not correspond to existing registered users (`"One or more selected users could not be found."`).
   - `403 group_member_not_allowed`: at least one selected user has blocked the creator (`blocks(t, creator) == true`). Atomic rejection (0 groups created). Discreet neutral message: `"Some selected users cannot be added to this group."` (never reveals which user blocked the creator).
@@ -130,7 +130,7 @@ Returns authoritative group metadata and the deterministically sorted active mem
   }
   ```
 - **Error Responses**:
-  - `401 unauthorized`: missing, expired, or revoked session.
+  - `401 session_invalid`: missing, expired, or revoked session.
   - `404 conversation_unavailable` (`"That conversation is not available."`): malformed ID, non-existent ID, DM conversation ID, or caller is not an authorized member (`existence_leakage == 0`).
 
 ---
@@ -148,7 +148,7 @@ Admin-only mutation updating the group's name and/or optional description.
   }
   ```
   - `name`: required string; validated by `INV-2` (`1..100` trimmed single-line plain text).
-  - `description`: optional string or `null`; validated by `INV-2` (`0..500` trimmed multi-line plain text; `""` or whitespace-only clears to `null`).
+  - `description`: optional string or `null`; validated by `INV-2` (`0..500` trimmed multi-line plain text). Omitting `"description"` from the JSON payload preserves the existing description (checked via `model_fields_set`), whereas passing `"description": null` or `""` (or whitespace-only) clears it to `null`.
 - **Behavior**:
   - Trimmed `name` changed -> updates `group_name` (and `group_description`), emits 1 `group_renamed` system notice, updates `last_message_at`, broadcasts `group_updated` (`action: "renamed"`).
   - Trimmed `name` unchanged & `description` changed -> updates `group_description` only, emits NO system notice, leaves `last_message_at` and sidebar ordering unchanged, broadcasts `group_updated` (`action: "description_updated"`, `system_notice: null`).
@@ -163,7 +163,7 @@ Admin-only mutation updating the group's name and/or optional description.
   }
   ```
 - **Error Responses**:
-  - `401 unauthorized`
+  - `401 session_invalid`
   - `404 conversation_unavailable`: non-member, non-existent, or DM ID.
   - `403 group_admin_required` (`"Only group Admins can perform this action."`): caller is an active `Regular Member` (or departed/read-only member).
   - `422 validation_error`: invalid name or description; previous values stay completely intact.
@@ -216,7 +216,7 @@ Admin-only atomic addition of 1 or more registered users as `Regular Member` wit
   }
   ```
 - **Error Responses**:
-  - `401 unauthorized`
+  - `401 session_invalid`
   - `404 conversation_unavailable`: non-member, non-existent, or DM ID.
   - `403 group_admin_required` (`"Only group Admins can perform this action."`): caller is `Regular Member`.
   - `400 group_invalid_members`: malformed or non-existent user ID.

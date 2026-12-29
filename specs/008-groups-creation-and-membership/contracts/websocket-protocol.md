@@ -84,6 +84,7 @@ All group real-time events follow the standard `v: 1` envelope (`{ v: 1, type, e
   }
   ```
   - `action`: `"renamed"` (name changed, with or without description change) or `"description_updated"` (description changed only; `system_notice` is `null` and `effective_activity_at` is unchanged). Sprint 7 actions (`"member_removed"`, `"role_promoted"`, `"role_demoted"`, `"member_left"`) remain valid on the `GroupAction` literal union.
+  - **Backward compatibility with `004` seam tests**: On the backend (`events.py`), `GroupUpdatedPayload.group_description: str | None = None` defaults to `None` and `system_notice: MessageItemPayload | SystemNoticePayload | None = None` accepts both the full `MessageItemPayload` emitted by `008` and the legacy `004` `SystemNoticePayload` (`{ id, seq, text, created_at }`). On the frontend (`realtime/types.ts` and `event-handlers.ts`), `group_description?: string | null` is optional and `system_notice: RealtimeMessagePayload | GroupSystemNotice | null` supports both shapes so all existing `004` seam tests (`test_realtime_events.py`, `test_realtime_ws.py`, `realtime-event-handlers.test.ts`) pass untouched.
 - **Client Cache Reconciliation**:
   1. Update `title` (`group_name`) and `group_description` in all cached `["conversations", ...]` entries and `["conversations", "detail", conversation_id]`.
   2. Update `name` and `description` in cached `["group-detail", conversation_id]` so any open `GroupDetailsDrawer` reflects the change live without reload (`FR-018`).

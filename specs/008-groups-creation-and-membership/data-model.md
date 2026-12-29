@@ -63,7 +63,7 @@ Extends `messages` to store both user text messages and centered chronological g
 | --- | --- | --- | --- | --- |
 | `kind` *(new)* | `VARCHAR(24)` | `NOT NULL` | `'user_message'` | `CHECK (kind IN ('user_message', 'system_notice'))` |
 | `system_notice_type` *(new)* | `VARCHAR(32)` | `NULL` | `NULL` | `'group_created'`, `'group_renamed'`, `'member_added'` (`008`); also permits `'member_left'`, `'member_removed'`, `'member_promoted'`, `'member_demoted'` (`009`) |
-| `system_target_user_id` *(new)* | `UUID` | `NULL` | `NULL` | FK `users.id ON DELETE SET NULL`; populated for `member_added` (one notice per added member) |
+| `system_target_user_id` *(new)* | `UUID` | `NULL` | `NULL` | FK `users.id ON DELETE RESTRICT`; populated for `member_added` (one notice per added member) |
 | `system_new_group_name` *(new)* | `VARCHAR(100)` | `NULL` | `NULL` | Populated for `group_renamed` |
 
 **Constraints**:
