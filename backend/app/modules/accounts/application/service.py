@@ -20,7 +20,7 @@ from app.core.rate_limit import (
     REGISTER_IP_RULE,
     RateLimiter,
 )
-from app.modules.accounts.api.schemas import (
+from app.modules.accounts.application.schemas import (
     AuthSessionResponse,
     LoginRequest,
     MessageResponse,

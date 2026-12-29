@@ -13,7 +13,7 @@ from app.modules.accounts.domain.entities import (
     DirectoryUserEntry,
     NormalizedDirectoryQuery,
 )
-from app.modules.conversations.application.cursor import encode_sidebar_cursor
+from app.modules.conversations.domain.cursor import encode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
     GROUP_MAX_MEMBERS,
     ClearConversationResult,

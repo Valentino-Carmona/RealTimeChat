@@ -30,7 +30,7 @@ from app.modules.accounts.domain.entities import (
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.blocking.domain.ports import BlockingQueryPort
 from app.modules.blocking.infrastructure.repository import BlockingRepository
-from app.modules.conversations.application.cursor import decode_sidebar_cursor
+from app.modules.conversations.domain.cursor import decode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
     GROUP_MAX_MEMBERS,
     AddGroupMembersResult,
