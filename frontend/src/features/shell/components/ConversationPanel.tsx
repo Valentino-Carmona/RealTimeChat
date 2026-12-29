@@ -12,6 +12,8 @@ export interface ConversationPanelProps {
   identityTriggerRef?: Ref<HTMLButtonElement>;
   isProfilePopoverOpen?: boolean;
   onOpenProfile?: () => void;
+  isGroupDetailsOpen?: boolean;
+  onOpenGroupDetails?: () => void;
   profilePopover?: ReactNode;
   backButton?: ReactNode;
   searchToggleButton?: ReactNode;
@@ -51,6 +53,8 @@ export function ConversationPanel({
   identityTriggerRef,
   isProfilePopoverOpen = false,
   onOpenProfile,
+  isGroupDetailsOpen = false,
+  onOpenGroupDetails,
   profilePopover,
   backButton,
   searchToggleButton,
@@ -134,7 +138,19 @@ export function ConversationPanel({
             tabIndex={-1}
             className="min-w-0 flex-1 truncate whitespace-pre rounded-sm text-lg font-semibold leading-tight tracking-tight text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
           >
-            {onOpenProfile ? (
+            {conversation.type === "group" && onOpenGroupDetails ? (
+              <button
+                ref={identityTriggerRef}
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={isGroupDetailsOpen}
+                aria-label={`Open group details for ${conversation.title}`}
+                onClick={onOpenGroupDetails}
+                className="inline-flex min-h-11 max-w-full items-center truncate whitespace-pre rounded-sm text-left text-lg font-semibold leading-tight tracking-tight text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+              >
+                {conversation.title}
+              </button>
+            ) : onOpenProfile ? (
               <button
                 ref={identityTriggerRef}
                 type="button"
@@ -150,10 +166,16 @@ export function ConversationPanel({
               conversation.title
             )}
           </h1>
-          {conversation.partnerUsername && (
+          {conversation.type === "group" && conversation.activeMemberCount !== undefined && conversation.activeMemberCount !== null ? (
             <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
-              @{conversation.partnerUsername}
+              {conversation.activeMemberCount} member{conversation.activeMemberCount === 1 ? "" : "s"}
             </span>
+          ) : (
+            conversation.partnerUsername && (
+              <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
+                @{conversation.partnerUsername}
+              </span>
+            )
           )}
         </div>
         {searchToggleButton}

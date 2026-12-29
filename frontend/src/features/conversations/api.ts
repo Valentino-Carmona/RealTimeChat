@@ -15,6 +15,7 @@ import type {
   CreateGroupRequest,
   CreateGroupResponse,
   DirectorySearchResponse,
+  GroupDetailResponse,
   HideConversationResponse,
   MarkReadResponse,
   OpenDmResponse,
@@ -329,6 +330,22 @@ export function useOpenDm() {
     onSuccess: (data) => {
       upsertConversationInCachedQueries(queryClient, data.conversation);
     },
+  });
+}
+
+export function useGroupDetailQuery(
+  conversationId: string | null,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    queryKey: [...GROUP_DETAIL_QUERY_KEY, conversationId],
+    enabled: (options?.enabled ?? true) && conversationId !== null,
+    retry: false,
+    queryFn: ({ signal }) =>
+      apiRequest<GroupDetailResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId!)}/group`,
+        { signal },
+      ),
   });
 }
 
