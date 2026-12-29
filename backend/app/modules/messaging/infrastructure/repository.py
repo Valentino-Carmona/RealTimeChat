@@ -485,9 +485,8 @@ class MessagingRepository:
                 cleared_seq,
             ):
                 continue
-            if (
-                member.joined_after_seq is not None
-                and (message_seq <= member.joined_after_seq or message_created_at < member.joined_at)
+            if member.joined_after_seq is not None and (
+                message_seq <= member.joined_after_seq or message_created_at < member.joined_at
             ):
                 continue
             recipient_ids.append(viewer_id)

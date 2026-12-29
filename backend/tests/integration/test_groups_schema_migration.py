@@ -310,7 +310,9 @@ async def test_messages_system_notice_constraints(db_session: AsyncSession) -> N
         await db_session.execute(
             text(
                 """
-                INSERT INTO messages (id, conversation_id, sender_id, body, kind, system_notice_type)
+                INSERT INTO messages (
+                    id, conversation_id, sender_id, body, kind, system_notice_type
+                )
                 VALUES (:id, :cid, :sender, 'Added', 'system_notice', 'member_added')
                 """
             ),
@@ -324,7 +326,9 @@ async def test_messages_system_notice_constraints(db_session: AsyncSession) -> N
         await db_session.execute(
             text(
                 """
-                INSERT INTO messages (id, conversation_id, sender_id, body, kind, system_notice_type)
+                INSERT INTO messages (
+                    id, conversation_id, sender_id, body, kind, system_notice_type
+                )
                 VALUES (:id, :cid, :sender, 'Renamed', 'system_notice', 'group_renamed')
                 """
             ),
@@ -353,7 +357,9 @@ async def test_messages_system_notice_constraints(db_session: AsyncSession) -> N
         await db_session.execute(
             text(
                 """
-                INSERT INTO messages (id, conversation_id, sender_id, body, kind, system_notice_type)
+                INSERT INTO messages (
+                    id, conversation_id, sender_id, body, kind, system_notice_type
+                )
                 VALUES (:id, :cid, :sender, 'Hello', 'user_message', 'group_created')
                 """
             ),

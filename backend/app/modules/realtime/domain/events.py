@@ -424,9 +424,7 @@ class GroupUpdatedPayload:
             "group_name": self.group_name,
             "group_description": self.group_description,
             "read_only_for_viewer": self.read_only_for_viewer,
-            "system_notice": (
-                None if self.system_notice is None else self.system_notice.to_dict()
-            ),
+            "system_notice": (None if self.system_notice is None else self.system_notice.to_dict()),
             "effective_activity_at": format_utc_timestamp(self.effective_activity_at),
             "affected_user_ids": [str(user_id) for user_id in self.affected_user_ids],
         }

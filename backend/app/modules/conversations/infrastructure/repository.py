@@ -95,7 +95,10 @@ def _visible_message_sql(viewer_expr: str) -> str:
 
 
 def _joined_cutoff_sql() -> str:
-    return "(cm.joined_after_seq IS NULL OR (m.seq > cm.joined_after_seq AND m.created_at >= cm.joined_at))"
+    return (
+        "(cm.joined_after_seq IS NULL "
+        "OR (m.seq > cm.joined_after_seq AND m.created_at >= cm.joined_at))"
+    )
 
 
 def _row_to_conversation_summary(r: Any) -> ConversationSummary:
@@ -650,9 +653,7 @@ class ConversationsRepository:
                     None
                     if is_dm
                     else (
-                        int(row.active_member_count)
-                        if row.active_member_count is not None
-                        else 0
+                        int(row.active_member_count) if row.active_member_count is not None else 0
                     )
                 ),
                 viewer_role=None if is_dm else row.viewer_role,

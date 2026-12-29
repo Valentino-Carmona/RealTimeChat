@@ -21,10 +21,22 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     # 1. conversations table extensions
-    op.alter_column("conversations", "dm_user_low_id", existing_type=postgresql.UUID(as_uuid=True), nullable=True)
-    op.alter_column("conversations", "dm_user_high_id", existing_type=postgresql.UUID(as_uuid=True), nullable=True)
+    op.alter_column(
+        "conversations",
+        "dm_user_low_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=True,
+    )
+    op.alter_column(
+        "conversations",
+        "dm_user_high_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=True,
+    )
     op.add_column("conversations", sa.Column("group_name", sa.String(length=100), nullable=True))
-    op.add_column("conversations", sa.Column("group_description", sa.String(length=500), nullable=True))
+    op.add_column(
+        "conversations", sa.Column("group_description", sa.String(length=500), nullable=True)
+    )
 
     op.drop_constraint("ck_conversations_type_dm", "conversations", type_="check")
     op.drop_constraint("ck_conversations_dm_pair_ordered", "conversations", type_="check")
@@ -59,7 +71,9 @@ def upgrade() -> None:
     )
     op.add_column(
         "conversation_members",
-        sa.Column("status", sa.String(length=16), nullable=False, server_default=sa.text("'active'")),
+        sa.Column(
+            "status", sa.String(length=16), nullable=False, server_default=sa.text("'active'")
+        ),
     )
     op.add_column(
         "conversation_members",
@@ -207,8 +221,18 @@ def downgrade() -> None:
     op.drop_constraint("ck_conversations_type_valid", "conversations", type_="check")
     op.drop_column("conversations", "group_description")
     op.drop_column("conversations", "group_name")
-    op.alter_column("conversations", "dm_user_high_id", existing_type=postgresql.UUID(as_uuid=True), nullable=False)
-    op.alter_column("conversations", "dm_user_low_id", existing_type=postgresql.UUID(as_uuid=True), nullable=False)
+    op.alter_column(
+        "conversations",
+        "dm_user_high_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=False,
+    )
+    op.alter_column(
+        "conversations",
+        "dm_user_low_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=False,
+    )
     op.create_check_constraint("ck_conversations_type_dm", "conversations", "type = 'dm'")
     op.create_check_constraint(
         "ck_conversations_dm_pair_ordered",
