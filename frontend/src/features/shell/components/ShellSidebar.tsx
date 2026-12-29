@@ -1,4 +1,4 @@
-import { EyeOff, LogOut, MessageSquare, Settings, Users } from "lucide-react";
+import { EyeOff, LogOut, MessageSquare, Settings, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, type ReactNode, type Ref, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,8 @@ export interface ShellSidebarProps {
   onLoadMoreConversations?: () => void;
   onHideConversation?: (conversationId: string) => void;
   isHidingConversation?: boolean;
+  onRemoveDepartedGroup?: (conversationId: string) => void;
+  isRemovingDepartedGroup?: boolean;
   onMenuOpenChange?: (open: boolean) => void;
   onOpenCreateGroup?: () => void;
   createGroupButtonRef?: RefObject<HTMLButtonElement | null>;
@@ -75,6 +77,8 @@ export function ShellSidebar({
   onLoadMoreConversations,
   onHideConversation,
   isHidingConversation = false,
+  onRemoveDepartedGroup,
+  isRemovingDepartedGroup = false,
   onMenuOpenChange,
   onOpenCreateGroup,
   createGroupButtonRef,
@@ -264,7 +268,15 @@ export function ShellSidebar({
                   }
                 }
 
-                const showRowMenu = Boolean(onHideConversation) && conversation.type !== "group";
+                const isDepartedGroup =
+                  conversation.type === "group" &&
+                  (conversation.membershipStatus === "left" ||
+                    conversation.membershipStatus === "removed");
+                const showDmHideMenu =
+                  Boolean(onHideConversation) && conversation.type !== "group";
+                const showDepartedGroupMenu =
+                  Boolean(onRemoveDepartedGroup) && isDepartedGroup;
+                const showRowMenu = showDmHideMenu || showDepartedGroupMenu;
 
                 const selectButton = (
                   <button
@@ -324,9 +336,32 @@ export function ShellSidebar({
                   </button>
                 );
 
-                if (!showRowMenu || !onHideConversation) {
+                if (!showRowMenu) {
                   return selectButton;
                 }
+
+                const menuItems = showDepartedGroupMenu && onRemoveDepartedGroup
+                  ? [
+                      {
+                        id: "remove-from-sidebar",
+                        label: "Remove from sidebar",
+                        icon: Trash2,
+                        destructive: true,
+                        disabled: isRemovingDepartedGroup,
+                        onSelect: () => onRemoveDepartedGroup(conversation.id),
+                      },
+                    ]
+                  : onHideConversation
+                    ? [
+                        {
+                          id: "hide-chat",
+                          label: "Hide chat",
+                          icon: EyeOff,
+                          disabled: isHidingConversation,
+                          onSelect: () => onHideConversation(conversation.id),
+                        },
+                      ]
+                    : [];
 
                 return (
                   <div
@@ -341,17 +376,9 @@ export function ShellSidebar({
                     {selectButton}
                     <ConversationActionMenu
                       triggerLabel={`Conversation actions for ${conversation.title}`}
-                      disabled={isHidingConversation}
+                      disabled={showDepartedGroupMenu ? isRemovingDepartedGroup : isHidingConversation}
                       onOpenChange={onMenuOpenChange}
-                      items={[
-                        {
-                          id: "hide-chat",
-                          label: "Hide chat",
-                          icon: EyeOff,
-                          disabled: isHidingConversation,
-                          onSelect: () => onHideConversation(conversation.id),
-                        },
-                      ]}
+                      items={menuItems}
                     />
                   </div>
                 );

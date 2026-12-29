@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import case, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1479,8 +1479,14 @@ class ConversationsRepository:
                         "joined_after_seq": current_max_seq,
                         "cleared_at": None,
                         "cleared_before_seq": None,
-                        "last_read_seq": None,
-                        "last_read_at": None,
+                        "last_read_seq": case(
+                            (ConversationMemberModel.sidebar_removed_at.is_not(None), None),
+                            else_=ConversationMemberModel.last_read_seq,
+                        ),
+                        "last_read_at": case(
+                            (ConversationMemberModel.sidebar_removed_at.is_not(None), None),
+                            else_=ConversationMemberModel.last_read_at,
+                        ),
                         "last_isolated_message_at": None,
                         "is_hidden": False,
                         "joined_order_seq": text(
@@ -2131,3 +2137,42 @@ class ConversationsRepository:
             {"effective_now": effective_now, "conversation_id": conversation_id},
         )
         return effective_now, notice_row.id, int(notice_row.seq), notice_type, notice_body
+
+    async def remove_departed_group_from_sidebar(
+        self,
+        *,
+        conversation_id: UUID,
+        caller_id: UUID,
+        now_utc: datetime,
+    ) -> None:
+        await self._session.execute(
+            text(
+                """
+                UPDATE conversation_members
+                SET sidebar_removed_at = GREATEST(:now_utc, left_at),
+                    is_hidden = TRUE
+                WHERE conversation_id = :conversation_id
+                  AND user_id = :caller_id
+                """
+            ),
+            {
+                "now_utc": now_utc,
+                "conversation_id": conversation_id,
+                "caller_id": caller_id,
+            },
+        )
+        await self._session.execute(
+            text(
+                """
+                UPDATE group_membership_intervals
+                SET is_discarded = TRUE
+                WHERE conversation_id = :conversation_id
+                  AND user_id = :caller_id
+                  AND is_discarded = FALSE
+                """
+            ),
+            {
+                "conversation_id": conversation_id,
+                "caller_id": caller_id,
+            },
+        )

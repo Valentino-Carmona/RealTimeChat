@@ -21,6 +21,7 @@ import type {
   LeaveGroupResponse,
   MarkReadResponse,
   OpenDmResponse,
+  RemoveDepartedGroupResponse,
   RemoveGroupMemberResponse,
   SidebarFilter,
   UpdateGroupMemberRoleResponse,
@@ -490,6 +491,26 @@ export function useLeaveGroup(conversationId: string) {
         };
       });
       useDraftStore.getState().clearDraft(data.conversation.id);
+    },
+  });
+}
+
+export function useRemoveDepartedGroupFromSidebar() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (conversationId: string) =>
+      apiRequest<RemoveDepartedGroupResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/remove-from-sidebar`,
+        {
+          method: "POST",
+        },
+      ),
+    onSuccess: (data) => {
+      removeConversationFromCaches(queryClient, data.conversation_id);
+      queryClient.removeQueries({ queryKey: getMessagesQueryKey(data.conversation_id) });
+      queryClient.removeQueries({ queryKey: ["message-search", data.conversation_id] });
+      void queryClient.invalidateQueries({ queryKey: ["combinedSearch"] });
     },
   });
 }

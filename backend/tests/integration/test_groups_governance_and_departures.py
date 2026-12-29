@@ -14,6 +14,7 @@ from app.core.rate_limit import (
     GROUP_LEAVE_USER_RULE,
     GROUP_MEMBER_REMOVE_USER_RULE,
     GROUP_MEMBER_ROLE_USER_RULE,
+    GROUP_SIDEBAR_REMOVE_USER_RULE,
 )
 from app.modules.accounts.api.dependencies import get_realtime_broker
 from app.modules.accounts.domain.entities import normalize_directory_query
@@ -1424,3 +1425,452 @@ async def test_update_member_role_authorization_validation_and_rate_limit(
     assert throttled.status_code == 429
     assert throttled.json()["error"]["code"] == "rate_limited"
     assert "retry-after" in {k.lower() for k in throttled.headers}
+
+
+# =========================================================================
+# US4 (US-21): Departed read-only view, sidebar removal & re-addition
+# =========================================================================
+
+
+@pytest.mark.asyncio
+async def test_departed_group_read_only_frozen_metadata_and_sidebar_removal(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    app: FastAPI,
+    rate_limiter: Any,
+) -> None:
+    spy = _SpyRealtimeBroker()
+    app.dependency_overrides[get_realtime_broker] = lambda: spy
+    try:
+        _alice_id, alice_tok = await _register_and_login(
+            client, email="dep_alice@example.com", username="dep_alice", display_name="Alice"
+        )
+        bob_id, bob_tok = await _register_and_login(
+            client, email="dep_bob@example.com", username="dep_bob", display_name="Bob"
+        )
+        _outsider_id, outsider_tok = await _register_and_login(
+            client, email="dep_out@example.com", username="dep_out", display_name="Outsider"
+        )
+
+        create_resp = await client.post(
+            "/api/v1/conversations/groups",
+            headers=_auth(alice_tok),
+            json={
+                "name": "Original Group",
+                "description": "Private description",
+                "member_ids": [str(bob_id)],
+            },
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        cid = create_resp.json()["conversation"]["id"]
+
+        # Bob sends m1 (within 15 min window), Alice sends m2 (leaves unread for Bob)
+        m1_resp = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(bob_tok),
+            json={"body": "bob pre departure alpha"},
+        )
+        assert m1_resp.status_code == 201, m1_resp.text
+        m1_id = m1_resp.json()["id"]
+
+        m2_resp = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "alice unread pre departure beta"},
+        )
+        assert m2_resp.status_code == 201, m2_resp.text
+        m2_seq = int(m2_resp.json()["seq"])
+
+        # Active member cannot remove from sidebar (409 group_must_leave_before_removing)
+        active_rm = await client.post(
+            f"/api/v1/conversations/{cid}/remove-from-sidebar",
+            headers=_auth(bob_tok),
+        )
+        assert active_rm.status_code == 409, active_rm.text
+        assert active_rm.json()["error"]["code"] == "group_must_leave_before_removing"
+
+        # Bob leaves while m2 is still unread
+        leave_resp = await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
+        assert leave_resp.status_code == 200, leave_resp.text
+        left_data = leave_resp.json()
+        assert left_data["conversation"]["membership_status"] == "left"
+        assert left_data["conversation"]["unread_count"] == 1
+        assert left_data["conversation"]["can_modify_messages"] is False
+        assert left_data["conversation"]["group_description"] is None
+        assert left_data["conversation"]["active_member_count"] is None
+        assert left_data["conversation"]["viewer_role"] is None
+
+        # Alice renames the group, updates description, and posts post-departure message m3
+        rename_resp = await client.patch(
+            f"/api/v1/conversations/{cid}/group",
+            headers=_auth(alice_tok),
+            json={"name": "Renamed Later", "description": "Secret new desc"},
+        )
+        assert rename_resp.status_code == 200, rename_resp.text
+
+        m3_resp = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "alice post departure gamma"},
+        )
+        assert m3_resp.status_code == 201, m3_resp.text
+
+        # Bob sees frozen name & null description on GET /conversations/{id} and /search
+        detail_resp = await client.get(f"/api/v1/conversations/{cid}", headers=_auth(bob_tok))
+        assert detail_resp.status_code == 200, detail_resp.text
+        detail = detail_resp.json()
+        assert detail["title"] == "Original Group"
+        assert detail["group_description"] is None
+        assert detail["membership_status"] == "left"
+        assert detail["unread_count"] == 1
+
+        search_old = await client.get("/api/v1/search?q=Original", headers=_auth(bob_tok))
+        assert search_old.status_code == 200
+        assert [c["id"] for c in search_old.json()["conversations"]] == [cid]
+
+        search_new = await client.get("/api/v1/search?q=Renamed", headers=_auth(bob_tok))
+        assert search_new.status_code == 200
+        assert search_new.json()["conversations"] == []
+
+        # Bob cannot access GET /group (404)
+        grp_resp = await client.get(f"/api/v1/conversations/{cid}/group", headers=_auth(bob_tok))
+        assert grp_resp.status_code == 404
+        assert grp_resp.json()["error"]["code"] == "conversation_unavailable"
+
+        # Bob can read pre-departure history & search, but m3 is excluded
+        msgs_resp = await client.get(
+            f"/api/v1/conversations/{cid}/messages", headers=_auth(bob_tok)
+        )
+        assert msgs_resp.status_code == 200, msgs_resp.text
+        bodies = [item["body"] for item in msgs_resp.json()["items"]]
+        assert "bob pre departure alpha" in bodies
+        assert "alice unread pre departure beta" in bodies
+        assert "Bob left" in bodies
+        assert "alice post departure gamma" not in bodies
+
+        in_search_pre = await client.get(
+            f"/api/v1/conversations/{cid}/messages/search?q=beta", headers=_auth(bob_tok)
+        )
+        assert in_search_pre.status_code == 200
+        assert in_search_pre.json()["total_matches"] == 1
+
+        in_search_post = await client.get(
+            f"/api/v1/conversations/{cid}/messages/search?q=gamma", headers=_auth(bob_tok)
+        )
+        assert in_search_post.status_code == 200
+        assert in_search_post.json()["matches"] == []
+
+        # Bob clears pre-departure unread count via POST /read
+        read_resp = await client.post(
+            f"/api/v1/conversations/{cid}/read",
+            headers=_auth(bob_tok),
+            json={"last_read_seq": m2_seq},
+        )
+        assert read_resp.status_code == 200, read_resp.text
+        assert read_resp.json()["unread_count"] == 0
+
+        # Bob is blocked from send, edit, delete (even within 15 min of m1) -> 403
+        send_resp = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(bob_tok),
+            json={"body": "should fail"},
+        )
+        assert send_resp.status_code == 403
+        assert send_resp.json()["error"]["code"] == "message_modification_forbidden"
+
+        edit_resp = await client.patch(
+            f"/api/v1/conversations/{cid}/messages/{m1_id}",
+            headers=_auth(bob_tok),
+            json={"body": "edited"},
+        )
+        assert edit_resp.status_code == 403
+        assert edit_resp.json()["error"]["code"] == "message_modification_forbidden"
+
+        del_resp = await client.delete(
+            f"/api/v1/conversations/{cid}/messages/{m1_id}",
+            headers=_auth(bob_tok),
+        )
+        assert del_resp.status_code == 403
+        assert del_resp.json()["error"]["code"] == "message_modification_forbidden"
+
+        # Confirmed sidebar removal sets is_discarded=TRUE and emits WS only to Bob
+        spy.clear()
+        rm_resp = await client.post(
+            f"/api/v1/conversations/{cid}/remove-from-sidebar",
+            headers=_auth(bob_tok),
+        )
+        assert rm_resp.status_code == 200, rm_resp.text
+        assert rm_resp.json() == {"conversation_id": cid, "removed": True}
+
+        assert len(spy.events) == 1
+        ws_uid, ws_event = spy.events[0]
+        assert ws_uid == bob_id
+        assert ws_event["type"] == "group_sidebar_removed"
+        assert ws_event["payload"]["conversation_id"] == cid
+
+        discarded_rows = (
+            (
+                await db_session.execute(
+                    text(
+                        "SELECT is_discarded FROM group_membership_intervals "
+                        "WHERE conversation_id = :cid AND user_id = :uid"
+                    ),
+                    {"cid": UUID(cid), "uid": bob_id},
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert discarded_rows and all(discarded_rows)
+
+        # After sidebar removal: 404 everywhere for Bob
+        assert (
+            await client.get(f"/api/v1/conversations/{cid}", headers=_auth(bob_tok))
+        ).status_code == 404
+        assert (
+            await client.get(f"/api/v1/conversations/{cid}/messages", headers=_auth(bob_tok))
+        ).status_code == 404
+        assert (
+            await client.post(
+                f"/api/v1/conversations/{cid}/remove-from-sidebar", headers=_auth(bob_tok)
+            )
+        ).status_code == 404
+
+        # Outsider & unauthenticated checks
+        assert (
+            await client.post(
+                f"/api/v1/conversations/{cid}/remove-from-sidebar", headers=_auth(outsider_tok)
+            )
+        ).status_code == 404
+        assert (
+            await client.post(f"/api/v1/conversations/{cid}/remove-from-sidebar")
+        ).status_code == 401
+
+        # Active group message leaves Bob's is_hidden=TRUE untouched
+        m4_resp = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "alice active message delta"},
+        )
+        assert m4_resp.status_code == 201
+        is_hidden = (
+            await db_session.execute(
+                text(
+                    "SELECT is_hidden FROM conversation_members "
+                    "WHERE conversation_id = :cid AND user_id = :uid"
+                ),
+                {"cid": UUID(cid), "uid": bob_id},
+            )
+        ).scalar_one()
+        assert is_hidden is True
+
+        # Exhaust GROUP_SIDEBAR_REMOVE_USER_RULE (20/60s) -> 429 rate_limited
+        rate_limiter.reset_all()
+        for _ in range(GROUP_SIDEBAR_REMOVE_USER_RULE.max_attempts):
+            resp = await client.post(
+                f"/api/v1/conversations/{cid}/remove-from-sidebar", headers=_auth(outsider_tok)
+            )
+            assert resp.status_code == 404
+        throttled = await client.post(
+            f"/api/v1/conversations/{cid}/remove-from-sidebar", headers=_auth(outsider_tok)
+        )
+        assert throttled.status_code == 429
+        assert throttled.json()["error"]["code"] == "rate_limited"
+        assert "retry-after" in {k.lower() for k in throttled.headers}
+
+        # Re-add Bob AFTER sidebar removal -> starts completely fresh (0 discarded/gap messages)
+        readd_resp = await client.post(
+            f"/api/v1/conversations/{cid}/members",
+            headers=_auth(alice_tok),
+            json={"user_ids": [str(bob_id)]},
+        )
+        assert readd_resp.status_code == 200, readd_resp.text
+
+        member_row = (
+            await db_session.execute(
+                text(
+                    "SELECT opened_at, last_read_seq, last_read_at, role, status "
+                    "FROM conversation_members "
+                    "WHERE conversation_id = :cid AND user_id = :uid"
+                ),
+                {"cid": UUID(cid), "uid": bob_id},
+            )
+        ).one()
+        assert member_row.status == "active"
+        assert member_row.role == "member"
+        assert member_row.opened_at is None
+        assert member_row.last_read_seq is None
+        assert member_row.last_read_at is None
+
+        fresh_msgs = await client.get(
+            f"/api/v1/conversations/{cid}/messages", headers=_auth(bob_tok)
+        )
+        assert fresh_msgs.status_code == 200
+        fresh_bodies = [item["body"] for item in fresh_msgs.json()["items"]]
+        assert fresh_bodies == ["Alice added Bob"]
+    finally:
+        app.dependency_overrides.pop(get_realtime_broker, None)
+
+
+@pytest.mark.asyncio
+async def test_readdition_kept_in_sidebar_multi_cycle_gap_exclusion_and_quotes(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    app: FastAPI,
+) -> None:
+    spy = _SpyRealtimeBroker()
+    app.dependency_overrides[get_realtime_broker] = lambda: spy
+    try:
+        alice_id, alice_tok = await _register_and_login(
+            client, email="rc_alice@example.com", username="rc_alice", display_name="Alice"
+        )
+        bob_id, bob_tok = await _register_and_login(
+            client, email="rc_bob@example.com", username="rc_bob", display_name="Bob"
+        )
+        create_resp = await client.post(
+            "/api/v1/conversations/groups",
+            headers=_auth(alice_tok),
+            json={"name": "Cycle Group", "member_ids": [str(bob_id)]},
+        )
+        assert create_resp.status_code == 201
+        cid = create_resp.json()["conversation"]["id"]
+
+        # Cycle 1: M1 visible to Bob; Bob reads M1
+        m1 = (
+            await client.post(
+                f"/api/v1/conversations/{cid}/messages",
+                headers=_auth(alice_tok),
+                json={"body": "cycle1 visible one"},
+            )
+        ).json()
+        await client.post(
+            f"/api/v1/conversations/{cid}/read",
+            headers=_auth(bob_tok),
+            json={"last_read_seq": int(m1["seq"])},
+        )
+        bob_read_before = (
+            await db_session.execute(
+                text(
+                    "SELECT last_read_seq, last_read_at FROM conversation_members "
+                    "WHERE conversation_id = :cid AND user_id = :uid"
+                ),
+                {"cid": UUID(cid), "uid": bob_id},
+            )
+        ).one()
+        assert bob_read_before.last_read_seq == int(m1["seq"])
+        assert bob_read_before.last_read_at is not None
+
+        # Bob leaves (keeps in sidebar) -> Gap 1 message M2
+        assert (
+            await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
+        ).status_code == 200
+        m2_gap1 = (
+            await client.post(
+                f"/api/v1/conversations/{cid}/messages",
+                headers=_auth(alice_tok),
+                json={"body": "gap1 secret message"},
+            )
+        ).json()
+
+        # Re-add Bob (cycle 2) -> preserves last_read_seq/last_read_at < joined_at
+        readd1 = await client.post(
+            f"/api/v1/conversations/{cid}/members",
+            headers=_auth(alice_tok),
+            json={"user_ids": [str(bob_id)]},
+        )
+        assert readd1.status_code == 200, readd1.text
+
+        bob_after_readd1 = (
+            await db_session.execute(
+                text(
+                    "SELECT last_read_seq, last_read_at, joined_at, opened_at "
+                    "FROM conversation_members "
+                    "WHERE conversation_id = :cid AND user_id = :uid"
+                ),
+                {"cid": UUID(cid), "uid": bob_id},
+            )
+        ).one()
+        assert bob_after_readd1.last_read_seq == bob_read_before.last_read_seq
+        assert bob_after_readd1.last_read_at == bob_read_before.last_read_at
+        assert bob_after_readd1.last_read_at <= bob_after_readd1.joined_at
+        assert bob_after_readd1.opened_at is None
+
+        # Bob can quote kept pre-departure M1
+        quote_m1 = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(bob_tok),
+            json={"body": "cycle2 quoting m1", "quoted_message_id": m1["id"]},
+        )
+        assert quote_m1.status_code == 201, quote_m1.text
+        assert quote_m1.json()["quoted_message"]["is_visible_to_viewer"] is True
+
+        # Alice sends message quoting Gap 1 message -> WS message_created hides snippet from Bob
+        spy.clear()
+        quote_gap1 = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "cycle2 quoting hidden", "quoted_message_id": m2_gap1["id"]},
+        )
+        assert quote_gap1.status_code == 201, quote_gap1.text
+        bob_ws_msg = next(
+            e for uid, e in spy.events if uid == bob_id and e["type"] == "message_created"
+        )
+        assert bob_ws_msg["payload"]["message"]["quoted_message"]["is_visible_to_viewer"] is False
+        assert bob_ws_msg["payload"]["message"]["quoted_message"]["body_snippet"] is None
+
+        # Cycle 2 leave -> Gap 2 -> Re-add (cycle 3)
+        assert (
+            await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
+        ).status_code == 200
+        await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "gap2 secret message"},
+        )
+        readd2 = await client.post(
+            f"/api/v1/conversations/{cid}/members",
+            headers=_auth(alice_tok),
+            json={"user_ids": [str(bob_id)]},
+        )
+        assert readd2.status_code == 200, readd2.text
+
+        # Feed & search show union of visible intervals, zero gap1 or gap2 leakage
+        feed = await client.get(f"/api/v1/conversations/{cid}/messages", headers=_auth(bob_tok))
+        assert feed.status_code == 200
+        bodies = [i["body"] for i in feed.json()["items"]]
+        assert "cycle1 visible one" in bodies
+        assert "cycle2 quoting m1" in bodies
+        assert "cycle2 quoting hidden" in bodies
+        assert "gap1 secret message" not in bodies
+        assert "gap2 secret message" not in bodies
+
+        search_gap1 = await client.get(
+            f"/api/v1/conversations/{cid}/messages/search?q=gap1", headers=_auth(bob_tok)
+        )
+        assert search_gap1.status_code == 200
+        assert search_gap1.json()["matches"] == []
+
+        search_gap2 = await client.get(
+            f"/api/v1/conversations/{cid}/messages/search?q=gap2", headers=_auth(bob_tok)
+        )
+        assert search_gap2.status_code == 200
+        assert search_gap2.json()["matches"] == []
+
+        # Bob blocks Alice -> Alice cannot re-add Bob after he leaves again
+        assert (
+            await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
+        ).status_code == 200
+        block_resp = await client.put(
+            f"/api/v1/blocks/{alice_id}",
+            headers=_auth(bob_tok),
+        )
+        assert block_resp.status_code in (200, 201), block_resp.text
+        blocked_readd = await client.post(
+            f"/api/v1/conversations/{cid}/members",
+            headers=_auth(alice_tok),
+            json={"user_ids": [str(bob_id)]},
+        )
+        assert blocked_readd.status_code == 403
+        assert blocked_readd.json()["error"]["code"] == "group_member_not_allowed"
+    finally:
+        app.dependency_overrides.pop(get_realtime_broker, None)

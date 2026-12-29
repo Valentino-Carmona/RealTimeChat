@@ -21,6 +21,7 @@ from app.modules.conversations.domain.entities import (
     MembershipStatus,
     OpenDmResult,
     ReadStateResult,
+    RemoveDepartedGroupResult,
     RemoveGroupMemberResult,
     UpdateGroupMemberRoleResult,
     UpdateGroupResult,
@@ -446,4 +447,16 @@ class UpdateGroupMemberRoleResponse(BaseModel):
             member=GroupMemberResponse.from_entity(result.member),
             changed=result.changed,
             system_notice=system_notice,
+        )
+
+
+class RemoveDepartedGroupResponse(BaseModel):
+    conversation_id: UUID
+    removed: bool
+
+    @classmethod
+    def from_result(cls, result: RemoveDepartedGroupResult) -> RemoveDepartedGroupResponse:
+        return cls(
+            conversation_id=result.conversation_id,
+            removed=result.removed,
         )
