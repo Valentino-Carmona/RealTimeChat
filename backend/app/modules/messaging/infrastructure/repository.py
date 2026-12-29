@@ -511,7 +511,7 @@ class MessagingRepository:
                 or_(
                     ConversationMemberModel.cleared_at.is_(None),
                     tuple_(MessageModel.created_at, MessageModel.seq)
-                    > (
+                    > tuple_(
                         ConversationMemberModel.cleared_at,
                         func.coalesce(ConversationMemberModel.cleared_before_seq, 0),
                     ),
