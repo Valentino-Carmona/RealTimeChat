@@ -704,6 +704,21 @@ class ConversationsService:
             raise ConversationUnavailableError()
         return summary
 
+    async def get_group_detail(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+    ) -> GroupDetail:
+        conversation_id = parse_identifier(raw_conversation_id)
+        detail = await self._repo.get_group_detail(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+        )
+        if detail is None:
+            raise ConversationUnavailableError()
+        return detail
+
     async def require_participant(
         self,
         *,
