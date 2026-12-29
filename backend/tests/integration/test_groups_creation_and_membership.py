@@ -14,6 +14,7 @@ from app.core.config import Settings
 from app.core.rate_limit import (
     GROUP_CREATE_USER_RULE,
     GROUP_MEMBERS_ADD_USER_RULE,
+    GROUP_UPDATE_USER_RULE,
     InMemoryRateLimiter,
 )
 from app.main import create_app
@@ -1461,3 +1462,329 @@ def test_shared_group_live_ws_message_created_under_active_blocks(
         assert ev_alice["payload"]["message"]["body"] == "live under mutual block"
         assert ev_bob["type"] == "message_created"
         assert ev_bob["payload"]["message"]["body"] == "live under mutual block"
+
+
+@pytest.mark.asyncio
+async def test_update_group_rename_description_noop_and_auth(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    admin_id, admin_headers = await _register_and_login(
+        client,
+        username="upd_admin",
+        display_name="Elena",
+        email="upd_admin@example.com",
+    )
+    member_id, member_headers = await _register_and_login(
+        client,
+        username="upd_member",
+        display_name="Marco",
+        email="upd_member@example.com",
+    )
+    _, outsider_headers = await _register_and_login(
+        client,
+        username="upd_outsider",
+        display_name="Outsider",
+        email="upd_outsider@example.com",
+    )
+
+    create_res = await client.post(
+        "/api/v1/conversations/groups",
+        headers=admin_headers,
+        json={
+            "name": "Study Group",
+            "description": "Initial description",
+            "member_ids": [member_id],
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    group_id = create_res.json()["conversation"]["id"]
+    initial_last_msg_at = create_res.json()["conversation"]["last_message_at"]
+
+    # Also open a DM to verify PATCH /{dm_id}/group returns 404
+    dm_res = await client.post(
+        "/api/v1/conversations/dm",
+        headers=admin_headers,
+        json={"recipient_id": member_id},
+    )
+    assert dm_res.status_code == 201
+    dm_id = dm_res.json()["conversation"]["id"]
+
+    # Non-member, DM, and unknown ID return 404 conversation_unavailable
+    for target_id, headers in [
+        (group_id, outsider_headers),
+        (dm_id, admin_headers),
+        (str(uuid4()), admin_headers),
+    ]:
+        res = await client.patch(
+            f"/api/v1/conversations/{target_id}/group",
+            headers=headers,
+            json={"name": "Blocked Rename"},
+        )
+        assert res.status_code == 404, res.text
+        assert res.json()["error"]["code"] == "conversation_unavailable"
+
+    # Regular Member gets 403 group_admin_required and values stay intact
+    forbidden_res = await client.patch(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=member_headers,
+        json={"name": "Member Rename", "description": "Member desc"},
+    )
+    assert forbidden_res.status_code == 403, forbidden_res.text
+    assert forbidden_res.json()["error"]["code"] == "group_admin_required"
+
+    # 422 validation errors leave previous values intact
+    for bad_payload in [
+        {"name": "   "},
+        {"name": "A" * 101},
+        {"name": "Line\nBreak"},
+        {"name": "Study Group", "description": "D" * 501},
+        {"name": "Study Group", "description": "Bad\x00Desc"},
+    ]:
+        bad_res = await client.patch(
+            f"/api/v1/conversations/{group_id}/group",
+            headers=admin_headers,
+            json=bad_payload,
+        )
+        assert bad_res.status_code == 422, bad_res.text
+
+    # Confirm prior values are completely intact
+    conv_check = await client.get(f"/api/v1/conversations/{group_id}", headers=admin_headers)
+    assert conv_check.status_code == 200
+    assert conv_check.json()["title"] == "Study Group"
+    assert conv_check.json()["group_description"] == "Initial description"
+
+    # Identical name and description -> no-op (0 notices)
+    noop_res = await client.patch(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=admin_headers,
+        json={"name": "  Study Group  ", "description": "  Initial description  "},
+    )
+    assert noop_res.status_code == 200, noop_res.text
+    noop_data = noop_res.json()
+    assert noop_data["renamed"] is False
+    assert noop_data["description_changed"] is False
+    assert noop_data["system_notice"] is None
+
+    # Description-only update: 0 notices, unchanged last_message_at
+    desc_res = await client.patch(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=admin_headers,
+        json={"name": "Study Group", "description": "Line 1\nLine 2"},
+    )
+    assert desc_res.status_code == 200, desc_res.text
+    desc_data = desc_res.json()
+    assert desc_data["renamed"] is False
+    assert desc_data["description_changed"] is True
+    assert desc_data["system_notice"] is None
+    assert desc_data["group"]["description"] == "Line 1\nLine 2"
+
+    after_desc = await client.get(f"/api/v1/conversations/{group_id}", headers=member_headers)
+    assert after_desc.status_code == 200
+    assert after_desc.json()["group_description"] == "Line 1\nLine 2"
+    assert after_desc.json()["last_message_at"] == initial_last_msg_at
+
+    # Description clear to empty -> null, 0 notices, unchanged last_message_at
+    clear_res = await client.patch(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=admin_headers,
+        json={"name": "Study Group", "description": "   "},
+    )
+    assert clear_res.status_code == 200, clear_res.text
+    clear_data = clear_res.json()
+    assert clear_data["renamed"] is False
+    assert clear_data["description_changed"] is True
+    assert clear_data["system_notice"] is None
+    assert clear_data["group"]["description"] is None
+
+    # Omitting description preserves existing description during rename
+    await client.patch(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=admin_headers,
+        json={"name": "Study Group", "description": "Keep me"},
+    )
+    rename_res = await client.patch(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=admin_headers,
+        json={"name": "Algorithms Study"},
+    )
+    assert rename_res.status_code == 200, rename_res.text
+    rename_data = rename_res.json()
+    assert rename_data["renamed"] is True
+    assert rename_data["description_changed"] is False
+    assert rename_data["group"]["name"] == "Algorithms Study"
+    assert rename_data["group"]["description"] == "Keep me"
+    notice = rename_data["system_notice"]
+    assert notice is not None
+    assert notice["kind"] == "system_notice"
+    assert notice["system_notice_type"] == "group_renamed"
+    assert notice["sender_id"] == admin_id
+    assert notice["body"] == "Elena renamed the group to Algorithms Study"
+
+    # Member sees updated title, last_message_preview, and unread_count == 0
+    member_conv = await client.get(f"/api/v1/conversations/{group_id}", headers=member_headers)
+    assert member_conv.status_code == 200
+    assert member_conv.json()["title"] == "Algorithms Study"
+    assert member_conv.json()["last_message_preview"] == "Elena renamed the group to Algorithms Study"
+    assert member_conv.json()["last_message_kind"] == "system_notice"
+    assert member_conv.json()["unread_count"] == 0
+
+    # Verify DB holds exactly 2 notices (group_created + group_renamed)
+    notice_count = (
+        await db_session.execute(
+            text(
+                "SELECT COUNT(*)::int FROM messages "
+                "WHERE conversation_id = :cid AND kind = 'system_notice'"
+            ),
+            {"cid": group_id},
+        )
+    ).scalar_one()
+    assert notice_count == 2
+
+
+@pytest.mark.asyncio
+async def test_update_group_rate_limit(client: httpx.AsyncClient) -> None:
+    _, admin_headers = await _register_and_login(
+        client,
+        username="upd_rl_admin",
+        display_name="Rate Admin",
+        email="upd_rl_admin@example.com",
+    )
+    member_id, _ = await _register_and_login(
+        client,
+        username="upd_rl_member",
+        display_name="Rate Member",
+        email="upd_rl_member@example.com",
+    )
+
+    create_res = await client.post(
+        "/api/v1/conversations/groups",
+        headers=admin_headers,
+        json={"name": "Rate Group", "member_ids": [member_id]},
+    )
+    assert create_res.status_code == 201
+    group_id = create_res.json()["conversation"]["id"]
+
+    for idx in range(GROUP_UPDATE_USER_RULE.max_attempts):
+        res = await client.patch(
+            f"/api/v1/conversations/{group_id}/group",
+            headers=admin_headers,
+            json={"name": f"Rate Group {idx}"},
+        )
+        assert res.status_code == 200, res.text
+
+    limited = await client.patch(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=admin_headers,
+        json={"name": "Rate Group Blocked"},
+    )
+    assert limited.status_code == 429, limited.text
+    assert limited.json()["error"]["code"] == "rate_limited"
+    assert "Retry-After" in limited.headers
+
+
+def test_update_group_websocket_events(
+    group_ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = group_ws_env
+    admin = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Elena",
+            "username": "updws_admin",
+            "email": "updws_admin@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+    member = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Marco",
+            "username": "updws_member",
+            "email": "updws_member@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+    admin_headers = {"Authorization": f"Bearer {admin['access_token']}"}
+    member_headers = {"Authorization": f"Bearer {member['access_token']}"}
+
+    create_res = tc.post(
+        "/api/v1/conversations/groups",
+        headers=admin_headers,
+        json={
+            "name": "WS Initial",
+            "description": "Old desc",
+            "member_ids": [member["user"]["id"]],
+        },
+    )
+    assert create_res.status_code == 201
+    group_id = create_res.json()["conversation"]["id"]
+
+    admin_ticket = tc.post("/api/v1/auth/ws-ticket", headers=admin_headers).json()["ticket"]
+    member_ticket = tc.post("/api/v1/auth/ws-ticket", headers=member_headers).json()["ticket"]
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={admin_ticket}",
+            headers={"origin": _ALLOWED_ORIGIN},
+        ) as ws_admin,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={member_ticket}",
+            headers={"origin": _ALLOWED_ORIGIN},
+        ) as ws_member,
+    ):
+        assert ws_admin.receive_json()["type"] == "connected"
+        assert ws_member.receive_json()["type"] == "connected"
+
+        # 1. Description-only update emits group_updated with action="description_updated"
+        desc_res = tc.patch(
+            f"/api/v1/conversations/{group_id}/group",
+            headers=admin_headers,
+            json={"name": "WS Initial", "description": "New desc"},
+        )
+        assert desc_res.status_code == 200, desc_res.text
+
+        for ws in (ws_admin, ws_member):
+            ev = ws.receive_json()
+            assert ev["type"] == "group_updated"
+            assert ev["payload"]["conversation_id"] == group_id
+            assert ev["payload"]["action"] == "description_updated"
+            assert ev["payload"]["group_name"] == "WS Initial"
+            assert ev["payload"]["group_description"] == "New desc"
+            assert ev["payload"]["system_notice"] is None
+
+        # 2. Rename emits group_updated with action="renamed" and system_notice
+        ren_res = tc.patch(
+            f"/api/v1/conversations/{group_id}/group",
+            headers=admin_headers,
+            json={"name": "WS Renamed"},
+        )
+        assert ren_res.status_code == 200, ren_res.text
+
+        for ws in (ws_admin, ws_member):
+            ev = ws.receive_json()
+            assert ev["type"] == "group_updated"
+            assert ev["payload"]["conversation_id"] == group_id
+            assert ev["payload"]["action"] == "renamed"
+            assert ev["payload"]["group_name"] == "WS Renamed"
+            assert ev["payload"]["group_description"] == "New desc"
+            assert ev["payload"]["system_notice"] is not None
+            assert ev["payload"]["system_notice"]["system_notice_type"] == "group_renamed"
+            assert ev["payload"]["system_notice"]["body"] == "Elena renamed the group to WS Renamed"
+
+        # 3. No-op emits zero WS events; verify by sending a message and reading it immediately
+        noop_res = tc.patch(
+            f"/api/v1/conversations/{group_id}/group",
+            headers=admin_headers,
+            json={"name": "WS Renamed", "description": "New desc"},
+        )
+        assert noop_res.status_code == 200
+        send_res = tc.post(
+            f"/api/v1/conversations/{group_id}/messages",
+            headers=admin_headers,
+            json={"body": "sentinel"},
+        )
+        assert send_res.status_code == 201
+        for ws in (ws_admin, ws_member):
+            ev = ws.receive_json()
+            assert ev["type"] == "message_created"
+            assert ev["payload"]["message"]["body"] == "sentinel"
