@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -1874,3 +1875,306 @@ async def test_readdition_kept_in_sidebar_multi_cycle_gap_exclusion_and_quotes(
         assert blocked_readd.json()["error"]["code"] == "group_member_not_allowed"
     finally:
         app.dependency_overrides.pop(get_realtime_broker, None)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_admins_removing_each_other_preserves_one_admin(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    alice_id, alice_tok = await _register_and_login(
+        client, email="conc_rm_a@example.com", username="conc_rm_a", display_name="Alice"
+    )
+    bob_id, bob_tok = await _register_and_login(
+        client, email="conc_rm_b@example.com", username="conc_rm_b", display_name="Bob"
+    )
+    create_resp = await client.post(
+        "/api/v1/conversations/groups",
+        headers=_auth(alice_tok),
+        json={"name": "Concurrent Remove", "member_ids": [str(bob_id)]},
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    cid = create_resp.json()["conversation"]["id"]
+    promote_resp = await client.patch(
+        f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+        headers=_auth(alice_tok),
+        json={"role": "admin"},
+    )
+    assert promote_resp.status_code == 200, promote_resp.text
+
+    res_a, res_b = await asyncio.gather(
+        client.delete(
+            f"/api/v1/conversations/{cid}/members/{bob_id}",
+            headers=_auth(alice_tok),
+        ),
+        client.delete(
+            f"/api/v1/conversations/{cid}/members/{alice_id}",
+            headers=_auth(bob_tok),
+        ),
+    )
+
+    statuses = sorted([res_a.status_code, res_b.status_code])
+    assert statuses in ([200, 404], [200, 409]), (
+        f"Unexpected statuses: {res_a.status_code} ({res_a.text}) / "
+        f"{res_b.status_code} ({res_b.text})"
+    )
+    loser = res_a if res_a.status_code != 200 else res_b
+    assert loser.json()["error"]["code"] in ("group_member_not_active", "conversation_unavailable")
+
+    rows = (
+        await db_session.execute(
+            text(
+                """
+                SELECT user_id, role, left_at
+                FROM conversation_members
+                WHERE conversation_id = :cid
+                """
+            ),
+            {"cid": UUID(cid)},
+        )
+    ).all()
+    active = [r for r in rows if r.left_at is None]
+    active_admins = [r for r in active if r.role == "admin"]
+    assert len(active) == 1
+    assert len(active_admins) == 1
+
+    notices = (
+        await db_session.execute(
+            text(
+                """
+                SELECT system_notice_type
+                FROM messages
+                WHERE conversation_id = :cid
+                  AND system_notice_type = 'member_removed'
+                """
+            ),
+            {"cid": UUID(cid)},
+        )
+    ).all()
+    assert len(notices) == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_admins_demoting_each_other_preserves_one_admin(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    alice_id, alice_tok = await _register_and_login(
+        client, email="conc_dm_a@example.com", username="conc_dm_a", display_name="Alice"
+    )
+    bob_id, bob_tok = await _register_and_login(
+        client, email="conc_dm_b@example.com", username="conc_dm_b", display_name="Bob"
+    )
+    create_resp = await client.post(
+        "/api/v1/conversations/groups",
+        headers=_auth(alice_tok),
+        json={"name": "Concurrent Demote", "member_ids": [str(bob_id)]},
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    cid = create_resp.json()["conversation"]["id"]
+    promote_resp = await client.patch(
+        f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+        headers=_auth(alice_tok),
+        json={"role": "admin"},
+    )
+    assert promote_resp.status_code == 200, promote_resp.text
+
+    res_a, res_b = await asyncio.gather(
+        client.patch(
+            f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+            headers=_auth(alice_tok),
+            json={"role": "member"},
+        ),
+        client.patch(
+            f"/api/v1/conversations/{cid}/members/{alice_id}/role",
+            headers=_auth(bob_tok),
+            json={"role": "member"},
+        ),
+    )
+
+    statuses = sorted([res_a.status_code, res_b.status_code])
+    assert statuses == [200, 403], (
+        f"Unexpected statuses: {res_a.status_code} ({res_a.text}) / "
+        f"{res_b.status_code} ({res_b.text})"
+    )
+    loser = res_a if res_a.status_code != 200 else res_b
+    assert loser.json()["error"]["code"] == "group_admin_required"
+
+    rows = (
+        await db_session.execute(
+            text(
+                """
+                SELECT user_id, role, left_at
+                FROM conversation_members
+                WHERE conversation_id = :cid
+                """
+            ),
+            {"cid": UUID(cid)},
+        )
+    ).all()
+    active = [r for r in rows if r.left_at is None]
+    active_admins = [r for r in active if r.role == "admin"]
+    assert len(active) == 2
+    assert len(active_admins) == 1
+
+    notices = (
+        await db_session.execute(
+            text(
+                """
+                SELECT system_notice_type
+                FROM messages
+                WHERE conversation_id = :cid
+                  AND system_notice_type = 'member_demoted'
+                """
+            ),
+            {"cid": UUID(cid)},
+        )
+    ).all()
+    assert len(notices) == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_remove_and_leave_yields_single_departure_notice(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    _alice_id, alice_tok = await _register_and_login(
+        client, email="conc_rl_a@example.com", username="conc_rl_a", display_name="Alice"
+    )
+    bob_id, bob_tok = await _register_and_login(
+        client, email="conc_rl_b@example.com", username="conc_rl_b", display_name="Bob"
+    )
+    create_resp = await client.post(
+        "/api/v1/conversations/groups",
+        headers=_auth(alice_tok),
+        json={"name": "Concurrent Remove Leave", "member_ids": [str(bob_id)]},
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    cid = create_resp.json()["conversation"]["id"]
+
+    res_remove, res_leave = await asyncio.gather(
+        client.delete(
+            f"/api/v1/conversations/{cid}/members/{bob_id}",
+            headers=_auth(alice_tok),
+        ),
+        client.post(
+            f"/api/v1/conversations/{cid}/leave",
+            headers=_auth(bob_tok),
+        ),
+    )
+
+    statuses = sorted([res_remove.status_code, res_leave.status_code])
+    assert statuses == [200, 409], (
+        f"Unexpected statuses: remove={res_remove.status_code} ({res_remove.text}) / "
+        f"leave={res_leave.status_code} ({res_leave.text})"
+    )
+    loser = res_remove if res_remove.status_code != 200 else res_leave
+    assert loser.json()["error"]["code"] == "group_member_not_active"
+
+    notices = (
+        await db_session.execute(
+            text(
+                """
+                SELECT system_notice_type
+                FROM messages
+                WHERE conversation_id = :cid
+                  AND system_notice_type IN ('member_removed', 'member_left')
+                """
+            ),
+            {"cid": UUID(cid)},
+        )
+    ).all()
+    assert len(notices) == 1
+
+    active_rows = (
+        await db_session.execute(
+            text(
+                """
+                SELECT user_id, role
+                FROM conversation_members
+                WHERE conversation_id = :cid AND left_at IS NULL
+                """
+            ),
+            {"cid": UUID(cid)},
+        )
+    ).all()
+    assert len(active_rows) == 1
+    assert active_rows[0].role == "admin"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_demote_and_leave_preserves_admin_invariant(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    _alice_id, alice_tok = await _register_and_login(
+        client, email="conc_dl_a@example.com", username="conc_dl_a", display_name="Alice"
+    )
+    bob_id, bob_tok = await _register_and_login(
+        client, email="conc_dl_b@example.com", username="conc_dl_b", display_name="Bob"
+    )
+    charlie_id, _ = await _register_and_login(
+        client, email="conc_dl_c@example.com", username="conc_dl_c", display_name="Charlie"
+    )
+    create_resp = await client.post(
+        "/api/v1/conversations/groups",
+        headers=_auth(alice_tok),
+        json={"name": "Concurrent Demote Leave", "member_ids": [str(bob_id), str(charlie_id)]},
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    cid = create_resp.json()["conversation"]["id"]
+    promote_resp = await client.patch(
+        f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+        headers=_auth(alice_tok),
+        json={"role": "admin"},
+    )
+    assert promote_resp.status_code == 200, promote_resp.text
+
+    res_demote, res_leave = await asyncio.gather(
+        client.patch(
+            f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+            headers=_auth(alice_tok),
+            json={"role": "member"},
+        ),
+        client.post(
+            f"/api/v1/conversations/{cid}/leave",
+            headers=_auth(bob_tok),
+        ),
+    )
+
+    assert res_leave.status_code == 200, res_leave.text
+    assert res_demote.status_code in (200, 409), res_demote.text
+    if res_demote.status_code == 409:
+        assert res_demote.json()["error"]["code"] == "group_member_not_active"
+
+    rows = (
+        await db_session.execute(
+            text(
+                """
+                SELECT user_id, role, left_at
+                FROM conversation_members
+                WHERE conversation_id = :cid
+                """
+            ),
+            {"cid": UUID(cid)},
+        )
+    ).all()
+    active = [r for r in rows if r.left_at is None]
+    active_admins = [r for r in active if r.role == "admin"]
+    assert len(active) == 2
+    assert len(active_admins) >= 1
+
+    left_notices = (
+        await db_session.execute(
+            text(
+                """
+                SELECT system_notice_type
+                FROM messages
+                WHERE conversation_id = :cid
+                  AND system_notice_type = 'member_left'
+                """
+            ),
+            {"cid": UUID(cid)},
+        )
+    ).all()
+    assert len(left_notices) == 1
