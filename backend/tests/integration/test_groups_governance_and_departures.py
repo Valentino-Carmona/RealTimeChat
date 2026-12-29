@@ -712,4 +712,3 @@ async def test_remove_group_member_authorization_errors_and_rate_limit(
     assert throttled.status_code == 429
     assert throttled.json()["error"]["code"] == "rate_limited"
     assert "retry-after" in {k.lower() for k in throttled.headers}
-
