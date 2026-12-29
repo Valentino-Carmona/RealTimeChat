@@ -36,6 +36,8 @@ def format_system_notice_text(
     actor_display_name: str,
     target_display_name: str | None = None,
     new_group_name: str | None = None,
+    actor_user_id: UUID | None = None,
+    target_user_id: UUID | None = None,
     fallback_body: str = "",
 ) -> str:
     if notice_type == "group_created":
@@ -44,7 +46,27 @@ def format_system_notice_text(
         return f"{actor_display_name} renamed the group to {new_group_name}"
     if notice_type == "member_added" and target_display_name:
         return f"{actor_display_name} added {target_display_name}"
+    if notice_type == "member_removed" and target_display_name:
+        return f"{actor_display_name} removed {target_display_name}"
+    if notice_type == "member_left":
+        return f"{actor_display_name} left"
+    if notice_type == "member_promoted":
+        if target_display_name is not None:
+            return f"{actor_display_name} promoted {target_display_name} to Admin"
+        return f"{actor_display_name} became Admin"
+    if notice_type == "member_demoted":
+        if actor_user_id is not None and target_user_id == actor_user_id:
+            return f"{actor_display_name} stepped down as Admin"
+        if target_display_name is not None:
+            return f"{actor_display_name} removed {target_display_name} as Admin"
     return fallback_body
+
+
+@dataclass(frozen=True, slots=True)
+class VisibilityInterval:
+    start_seq: int
+    start_at: datetime
+    end_seq: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +113,7 @@ class ConversationSummary:
     group_description: str | None = None
     active_member_count: int | None = None
     viewer_role: GroupRole | None = None
+    membership_status: MembershipStatus | None = None
 
     @property
     def resolved_title(self) -> str:
@@ -145,6 +168,7 @@ class ParticipantVisibility:
     joined_at: datetime | None = None
     joined_after_seq: int | None = None
     is_read_only: bool = False
+    visibility_intervals: tuple[VisibilityInterval, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +205,60 @@ class AddGroupMembersResult:
     effective_activity_at: datetime
     active_member_ids: list[UUID]
     actor_display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveGroupMemberResult:
+    group: GroupDetail
+    removed_user_id: UUID
+    effective_activity_at: datetime
+    remaining_active_member_ids: list[UUID]
+    removed_user_summary: ConversationSummary
+    system_notice_id: UUID
+    system_notice_seq: int
+    system_notice_body: str
+    system_notice_created_at: datetime
+    actor_display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateGroupMemberRoleResult:
+    group: GroupDetail
+    member: GroupMemberEntry
+    changed: bool
+    effective_activity_at: datetime
+    active_member_ids: list[UUID]
+    system_notice_id: UUID | None
+    system_notice_seq: int | None
+    system_notice_type: Literal["member_promoted", "member_demoted"] | None
+    system_notice_body: str | None
+    system_notice_created_at: datetime | None
+    actor_display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class LeaveGroupResult:
+    departed_summary: ConversationSummary
+    left_notice_id: UUID
+    left_notice_seq: int
+    left_notice_body: str
+    left_notice_created_at: datetime
+    effective_activity_at: datetime
+    remaining_active_member_ids: list[UUID]
+    remaining_active_member_count: int
+    promoted_user_id: UUID | None
+    promoted_display_name: str | None
+    promoted_notice_id: UUID | None
+    promoted_notice_seq: int | None
+    promoted_notice_body: str | None
+    promoted_notice_created_at: datetime | None
+    leaver_display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveDepartedGroupResult:
+    conversation_id: UUID
+    removed: bool
 
 
 @dataclass(frozen=True, slots=True)

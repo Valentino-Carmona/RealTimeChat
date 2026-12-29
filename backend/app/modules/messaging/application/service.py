@@ -37,7 +37,10 @@ from app.modules.messaging.domain.validators import (
     MAX_SEARCH_QUERY_LENGTH,
     validate_message_body,
 )
-from app.modules.messaging.infrastructure.repository import MessagingRepository
+from app.modules.messaging.infrastructure.repository import (
+    MessagingRepository,
+    is_message_row_visible_to_viewer,
+)
 from app.modules.realtime.domain.events import (
     ConversationSnapshotPayload,
     MessageCreatedPayload,
@@ -194,28 +197,23 @@ class MessagingService:
                                 is_visible = False
                             elif viewer_id != current_user_id:
                                 viewer_vis = viewer_visibilities.get(viewer_id)
-                                if viewer_vis is not None and viewer_vis.cleared_at is not None:
-                                    cleared_seq = (
-                                        viewer_vis.cleared_before_seq
-                                        if viewer_vis.cleared_before_seq is not None
-                                        else 0
-                                    )
-                                    if (quoted_created_at_for_ws, record.quoted_message.seq) <= (
-                                        viewer_vis.cleared_at,
-                                        cleared_seq,
-                                    ):
-                                        is_visible = False
-                                if (
-                                    is_visible
-                                    and viewer_vis is not None
-                                    and viewer_vis.joined_after_seq is not None
-                                    and viewer_vis.joined_at is not None
-                                    and (
-                                        record.quoted_message.seq <= viewer_vis.joined_after_seq
-                                        or quoted_created_at_for_ws < viewer_vis.joined_at
-                                    )
-                                ):
-                                    is_visible = False
+                                is_visible = is_message_row_visible_to_viewer(
+                                    viewer_id=viewer_id,
+                                    message_seq=record.quoted_message.seq,
+                                    message_created_at=quoted_created_at_for_ws,
+                                    visible_only_to_user_id=quoted_visible_only_to,
+                                    cleared_at=viewer_vis.cleared_at if viewer_vis else None,
+                                    cleared_before_seq=(
+                                        viewer_vis.cleared_before_seq if viewer_vis else None
+                                    ),
+                                    joined_at=viewer_vis.joined_at if viewer_vis else None,
+                                    joined_after_seq=(
+                                        viewer_vis.joined_after_seq if viewer_vis else None
+                                    ),
+                                    visibility_intervals=(
+                                        viewer_vis.visibility_intervals if viewer_vis else None
+                                    ),
+                                )
                         quoted_payload = QuotedMessagePayload(
                             id=record.quoted_message.id,
                             seq=record.quoted_message.seq,

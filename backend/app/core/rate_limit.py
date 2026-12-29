@@ -47,6 +47,10 @@ MESSAGE_SEARCH_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
 GROUP_CREATE_USER_RULE = RateLimitRule(max_attempts=10, window_seconds=60)
 GROUP_UPDATE_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
 GROUP_MEMBERS_ADD_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
+GROUP_MEMBER_REMOVE_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
+GROUP_MEMBER_ROLE_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
+GROUP_LEAVE_USER_RULE = RateLimitRule(max_attempts=15, window_seconds=60)
+GROUP_SIDEBAR_REMOVE_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
 
 
 class RateLimiter(Protocol):

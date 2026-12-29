@@ -9,6 +9,8 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
+    Identity,
     Index,
     String,
     UniqueConstraint,
@@ -136,10 +138,6 @@ class ConversationMemberModel(Base):
             name="ck_conversation_members_last_read_at_requires_seq",
         ),
         CheckConstraint(
-            "last_read_at IS NULL OR last_read_at >= joined_at",
-            name="ck_conversation_members_last_read_after_join",
-        ),
-        CheckConstraint(
             "cleared_before_seq IS NULL OR cleared_before_seq >= 0",
             name="ck_conversation_members_cleared_before_seq_nonneg",
         ),
@@ -172,6 +170,26 @@ class ConversationMemberModel(Base):
         CheckConstraint(
             "joined_after_seq IS NULL OR joined_after_seq >= 0",
             name="ck_conversation_members_joined_after_seq_nonneg",
+        ),
+        CheckConstraint(
+            "joined_order_seq > 0",
+            name="ck_conversation_members_joined_order_seq_pos",
+        ),
+        CheckConstraint(
+            "(status = 'active' "
+            "AND departed_group_name_snapshot IS NULL "
+            "AND departed_last_activity_at IS NULL "
+            "AND sidebar_removed_at IS NULL) "
+            "OR (status IN ('left', 'removed'))",
+            name="ck_conversation_members_departed_snapshot_status",
+        ),
+        CheckConstraint(
+            "sidebar_removed_at IS NULL OR (left_at IS NOT NULL AND sidebar_removed_at >= left_at)",
+            name="ck_conversation_members_sidebar_removed_after_left",
+        ),
+        CheckConstraint(
+            "departed_last_activity_at IS NULL OR departed_last_activity_at >= joined_at",
+            name="ck_conversation_members_departed_activity_after_join",
         ),
     )
 
@@ -236,4 +254,90 @@ class ConversationMemberModel(Base):
     joined_after_seq: Mapped[int | None] = mapped_column(
         BigInteger,
         nullable=True,
+    )
+    joined_order_seq: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default=text("nextval('conversation_members_joined_order_seq')"),
+    )
+    departed_group_name_snapshot: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    departed_last_activity_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    sidebar_removed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+
+class GroupMembershipIntervalModel(Base):
+    __tablename__ = "group_membership_intervals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["conversation_id", "user_id"],
+            ["conversation_members.conversation_id", "conversation_members.user_id"],
+            ondelete="CASCADE",
+            name="fk_gmi_conversation_member",
+        ),
+        CheckConstraint("start_seq >= 0", name="ck_gmi_start_seq_nonneg"),
+        CheckConstraint(
+            "(end_seq IS NULL AND end_at IS NULL) "
+            "OR (end_seq IS NOT NULL AND end_at IS NOT NULL "
+            "AND end_seq >= start_seq AND end_at >= start_at)",
+            name="ck_gmi_end_pair",
+        ),
+        Index(
+            "uq_gmi_one_open_interval",
+            "conversation_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("end_seq IS NULL AND is_discarded = FALSE"),
+        ),
+        Index(
+            "idx_gmi_conv_user_visible",
+            "conversation_id",
+            "user_id",
+            "start_seq",
+            postgresql_where=text("is_discarded = FALSE"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(always=True),
+        primary_key=True,
+    )
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        nullable=False,
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        nullable=False,
+    )
+    start_seq: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default=text("0"),
+    )
+    start_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+    end_seq: Mapped[int | None] = mapped_column(
+        BigInteger,
+        nullable=True,
+    )
+    end_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    is_discarded: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("false"),
     )

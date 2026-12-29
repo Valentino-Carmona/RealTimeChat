@@ -1,5 +1,10 @@
 import type { BlockedUserEntry } from "../blocking/types";
-import type { DirectoryUserEntry, GroupMemberResponse, GroupRole } from "../conversations/types";
+import type {
+  DirectoryUserEntry,
+  GroupMemberResponse,
+  GroupRole,
+  MembershipStatus,
+} from "../conversations/types";
 
 export interface EventEnvelope<TType extends string, TPayload> {
   v: 1;
@@ -35,6 +40,7 @@ export interface RealtimeConversationSummary {
   group_description?: string | null;
   active_member_count?: number | null;
   viewer_role?: GroupRole | null;
+  membership_status?: MembershipStatus | null;
 }
 
 export interface RealtimeQuotedMessage {
@@ -156,9 +162,16 @@ export interface GroupUpdatedPayload {
   group_name: string;
   group_description?: string | null;
   read_only_for_viewer: boolean;
+  active_member_count?: number | null;
+  viewer_role?: GroupRole | null;
+  membership_status?: MembershipStatus | null;
   system_notice: RealtimeMessagePayload | GroupSystemNotice | null;
   effective_activity_at: string;
   affected_user_ids: string[];
+}
+
+export interface GroupSidebarRemovedPayload {
+  conversation_id: string;
 }
 
 export interface GroupMembersAddedPayload {
@@ -183,6 +196,7 @@ export type MessageDeletedEvent = EventEnvelope<"message_deleted", MessageDelete
 export type GroupCreatedEvent = EventEnvelope<"group_created", GroupCreatedPayload>;
 export type GroupUpdatedEvent = EventEnvelope<"group_updated", GroupUpdatedPayload>;
 export type GroupMembersAddedEvent = EventEnvelope<"group_members_added", GroupMembersAddedPayload>;
+export type GroupSidebarRemovedEvent = EventEnvelope<"group_sidebar_removed", GroupSidebarRemovedPayload>;
 
 export type ActiveRealtimeServerEvent =
   | ConnectedEvent
@@ -196,7 +210,8 @@ export type ActiveRealtimeServerEvent =
   | UserUnblockedEvent
   | GroupCreatedEvent
   | GroupUpdatedEvent
-  | GroupMembersAddedEvent;
+  | GroupMembersAddedEvent
+  | GroupSidebarRemovedEvent;
 
 export type SeamRealtimeServerEvent = MessageEditedEvent | MessageDeletedEvent;
 

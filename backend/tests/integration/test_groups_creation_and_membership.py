@@ -164,6 +164,17 @@ async def test_unified_sidebar_search_dm_guards_and_system_notice_rules(
         ),
         {"cid": str(group_id), "alice": alice_id, "bob": bob_id},
     )
+    await db_session.execute(
+        text(
+            """
+            INSERT INTO group_membership_intervals (conversation_id, user_id, start_seq, start_at)
+            SELECT conversation_id, user_id, 0, joined_at
+            FROM conversation_members
+            WHERE conversation_id = :cid
+            """
+        ),
+        {"cid": str(group_id)},
+    )
     notice_id = uuid4()
     await db_session.execute(
         text(

@@ -1,5 +1,6 @@
 export type SidebarFilter = "all" | "dm" | "groups" | "unread";
 export type GroupRole = "admin" | "member";
+export type MembershipStatus = "active" | "left" | "removed";
 
 export interface DirectoryUserEntry {
   id: string;
@@ -76,6 +77,33 @@ export interface AddGroupMembersResponse {
   system_notices: GroupSystemNoticeResponse[];
 }
 
+export interface RemoveGroupMemberResponse {
+  group: GroupDetailResponse;
+  removed_user_id: string;
+  system_notice: GroupSystemNoticeResponse;
+}
+
+export interface UpdateGroupMemberRoleRequest {
+  role: GroupRole;
+}
+
+export interface UpdateGroupMemberRoleResponse {
+  group: GroupDetailResponse;
+  member: GroupMemberResponse;
+  changed: boolean;
+  system_notice: GroupSystemNoticeResponse | null;
+}
+
+export interface LeaveGroupResponse {
+  conversation: ConversationSummaryResponse;
+  system_notice: GroupSystemNoticeResponse;
+}
+
+export interface RemoveDepartedGroupResponse {
+  conversation_id: string;
+  removed: boolean;
+}
+
 export interface DirectorySearchResponse {
   items: DirectoryUserEntry[];
 }
@@ -107,6 +135,7 @@ export interface ConversationSummaryResponse {
   group_description?: string | null;
   active_member_count?: number | null;
   viewer_role?: GroupRole | null;
+  membership_status?: MembershipStatus | null;
 }
 
 export interface ConversationListResponse {

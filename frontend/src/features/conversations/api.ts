@@ -58,6 +58,7 @@ export function toConversationSummary(dto: ConversationSummaryResponse): Convers
     groupDescription: dto.group_description ?? null,
     activeMemberCount: dto.active_member_count ?? null,
     viewerRole: dto.viewer_role ?? null,
+    membershipStatus: dto.membership_status ?? null,
   };
 }
 
