@@ -162,6 +162,10 @@ async function openConversationByTitle(page: Page, title: string): Promise<void>
   await page.getByRole("button", { name: new RegExp(title, "i") }).first().click();
 }
 
+function feed(page: Page) {
+  return page.getByRole("log", { name: "Messages" });
+}
+
 async function assertNoHorizontalOverflow(page: Page, contextLabel: string): Promise<void> {
   const metrics = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -263,7 +267,7 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
 
       // Charlie sees zero member action menus
       await pageCharlie.getByRole("button", { name: `Open group details for ${groupName}` }).click();
-      await expect(pageCharlie.getByRole("region", { name: "Group details" })).toBeVisible();
+      await expect(pageCharlie.getByRole("dialog", { name: "Group details" })).toBeVisible();
       await expect(pageCharlie.getByRole("button", { name: /Member actions for/i })).toHaveCount(0);
       await pageCharlie.getByRole("button", { name: "Close group details" }).click();
 
@@ -275,7 +279,7 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
       await expect(cancelDialog).toBeVisible();
       await cancelDialog.getByRole("button", { name: "Cancel" }).click();
       await expect(cancelDialog).toBeHidden();
-      await expect(pageAlice.getByText("Charlie")).toBeVisible();
+      await expect(pageAlice.getByText("Charlie", { exact: true })).toBeVisible();
 
       // Alice confirms removal of Charlie
       await pageAlice.getByRole("button", { name: "Member actions for Charlie" }).click();
@@ -284,8 +288,8 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
       await expect(pageAlice.getByRole("alertdialog")).toBeHidden();
 
       // Notice appears for both; Charlie switches live to read-only departed notice
-      await expect(pageAlice.getByText("Alice removed Charlie")).toBeVisible();
-      await expect(pageCharlie.getByText("Alice removed Charlie")).toBeVisible();
+      await expect(feed(pageAlice).getByText("Alice removed Charlie")).toBeVisible();
+      await expect(feed(pageCharlie).getByText("Alice removed Charlie")).toBeVisible();
       await expect(
         pageCharlie.getByText("You are no longer a member of this group."),
       ).toBeVisible();
@@ -299,16 +303,18 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
       await pageAlice.getByRole("button", { name: "Member actions for Bob" }).click();
       await pageAlice.getByRole("menuitem", { name: "Remove from group" }).click();
       await pageAlice.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
-      await expect(pageAlice.getByText("Alice removed Bob")).toBeVisible();
-      await expect(pageAlice.getByText("1 member")).toBeVisible();
+      await expect(feed(pageAlice).getByText("Alice removed Bob")).toBeVisible();
+      await expect(
+        pageAlice.getByRole("dialog", { name: "Group details" }).getByText("1 / 100 members"),
+      ).toBeVisible();
 
       // Sole Admin Alice can still send messages in the 1-member open group
       await pageAlice.getByRole("button", { name: "Close group details" }).click();
-      await pageAlice.getByLabel("Message").fill("Still open solo");
+      await pageAlice.getByRole("textbox", { name: "Message" }).fill("Still open solo");
       await pageAlice.getByRole("button", { name: "Send" }).click();
-      await expect(pageAlice.getByText("Still open solo")).toBeVisible();
+      await expect(feed(pageAlice).getByText("Still open solo")).toBeVisible();
       // Charlie receives zero post-removal messages
-      await expect(pageCharlie.getByText("Still open solo")).toHaveCount(0);
+      await expect(feed(pageCharlie).getByText("Still open solo")).toHaveCount(0);
     } finally {
       await ctxAlice.close();
       await ctxCharlie.close();
@@ -384,13 +390,13 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
       await pageAlice.getByRole("button", { name: "Member actions for Bob" }).click();
       await pageAlice.getByRole("menuitem", { name: "Make Admin" }).click();
       await expect(pageAlice.getByRole("alertdialog")).toHaveCount(0);
-      await expect(pageAlice.getByText("Alice made Bob Admin")).toBeVisible();
+      await expect(feed(pageAlice).getByText("Alice promoted Bob to Admin")).toBeVisible();
       await expect(pageBob.getByRole("button", { name: "Member actions for Alice" })).toBeVisible();
 
       // Demote Bob back -> Bob loses Admin controls live
       await pageAlice.getByRole("button", { name: "Member actions for Bob" }).click();
       await pageAlice.getByRole("menuitem", { name: "Remove as Admin" }).click();
-      await expect(pageAlice.getByText("Alice removed Bob as Admin")).toBeVisible();
+      await expect(feed(pageAlice).getByText("Alice removed Bob as Admin")).toBeVisible();
       await expect(pageBob.getByRole("button", { name: /Member actions for/i })).toHaveCount(0);
 
       // Re-promote Bob and Alice steps down cleanly
@@ -399,7 +405,7 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
       await expect(pageBob.getByRole("button", { name: "Member actions for Alice" })).toBeVisible();
       await pageAlice.getByRole("button", { name: "Member actions for Alice" }).click();
       await pageAlice.getByRole("menuitem", { name: "Step down as Admin" }).click();
-      await expect(pageAlice.getByText("Alice stepped down as Admin")).toBeVisible();
+      await expect(feed(pageAlice).getByText("Alice stepped down as Admin")).toBeVisible();
       await expect(pageAlice.getByRole("button", { name: /Member actions for/i })).toHaveCount(0);
     } finally {
       await ctxAlice.close();
@@ -457,14 +463,14 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
       await pageAlice.getByRole("button", { name: "Leave group" }).click();
       await pageAlice.getByRole("alertdialog").getByRole("button", { name: "Leave group" }).click();
 
-      await expect(pageAlice.getByText("Alice left the group")).toBeVisible();
+      await expect(feed(pageAlice).getByText("Alice left")).toBeVisible();
       await expect(pageAlice.getByText("You are no longer a member of this group.")).toBeVisible();
       // Promotion notice is strictly excluded from leaver's view
       await expect(pageAlice.getByText("Bob became Admin")).toHaveCount(0);
 
       // Bob sees promotion notice and immediately gains Admin controls
-      await expect(pageBob.getByText("Alice left the group")).toBeVisible();
-      await expect(pageBob.getByText("Bob became Admin")).toBeVisible();
+      await expect(feed(pageBob).getByText("Alice left")).toBeVisible();
+      await expect(feed(pageBob).getByText("Bob became Admin")).toBeVisible();
       await pageBob.getByRole("button", { name: `Open group details for ${groupName}` }).click();
       await expect(pageBob.getByRole("button", { name: "Member actions for Charlie" })).toBeVisible();
     } finally {
@@ -538,7 +544,7 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
       // Reload verifies frozen name persists
       await pageBob.reload();
       await openConversationByTitle(pageBob, initialName);
-      await expect(pageBob.getByText(initialName)).toBeVisible();
+      await expect(pageBob.getByRole("heading", { name: initialName })).toBeVisible();
       await expect(pageBob.getByText(renamedName)).toHaveCount(0);
 
       // Re-add Bob (kept in sidebar) -> gap message excluded, post-readd message visible
@@ -550,9 +556,9 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
         "after readd quoting gap",
         gapMsg.id,
       );
-      await expect(pageBob.getByText("after readd quoting gap")).toBeVisible();
-      await expect(pageBob.getByText("pre-dep visible")).toBeVisible();
-      await expect(pageBob.getByText("gap secret never visible")).toHaveCount(0);
+      await expect(feed(pageBob).getByText("after readd quoting gap")).toBeVisible();
+      await expect(feed(pageBob).getByText("pre-dep visible")).toBeVisible();
+      await expect(feed(pageBob).getByText("gap secret never visible")).toHaveCount(0);
 
       // Bob leaves and confirms "Remove from sidebar" -> clean navigation without unavailable notice
       await pageBob.getByRole("button", { name: `Open group details for ${renamedName}` }).click();
@@ -621,7 +627,7 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
       await assertTouchTargetsAtLeast44px(page, "320px active group");
 
       await page.getByRole("button", { name: `Open group details for ${groupName}` }).click();
-      await expect(page.getByRole("region", { name: "Group details" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Group details" })).toBeVisible();
       await assertNoHorizontalOverflow(page, "320px group details drawer");
       await assertTouchTargetsAtLeast44px(page, "320px group details drawer");
 
@@ -633,7 +639,7 @@ test.describe("Groups governance and departures E2E (V-01..V-09)", () => {
 
       await page.keyboard.press("Escape");
       await expect(page.getByRole("alertdialog")).toBeHidden();
-      await expect(page.getByRole("region", { name: "Group details" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Group details" })).toBeVisible();
 
       const bodyText = await page.evaluate(() => document.body.innerText);
       expect(bodyText).not.toMatch(SPANISH_COPY_PATTERN);
