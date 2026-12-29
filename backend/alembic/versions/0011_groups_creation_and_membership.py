@@ -10,8 +10,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
+
+from alembic import op
 
 revision: str = "0011_groups_creation_membership"
 down_revision: str | None = "0010_qa_integrity_search"
@@ -157,7 +158,8 @@ def upgrade() -> None:
         "ck_messages_system_notice_rename",
         "messages",
         "(system_notice_type <> 'group_renamed') OR "
-        "(system_new_group_name IS NOT NULL AND char_length(system_new_group_name) BETWEEN 1 AND 100)",
+        "(system_new_group_name IS NOT NULL "
+        "AND char_length(system_new_group_name) BETWEEN 1 AND 100)",
     )
 
     with op.get_context().autocommit_block():
