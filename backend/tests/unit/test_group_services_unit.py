@@ -90,7 +90,15 @@ def test_format_system_notice_text_variants_and_fallback() -> None:
             actor_display_name="Bob",
             fallback_body="Bob left the group",
         )
-        == "Bob left the group"
+        == "Bob left"
+    )
+    assert (
+        format_system_notice_text(
+            notice_type="unknown_notice_type",
+            actor_display_name="Bob",
+            fallback_body="Fallback notice",
+        )
+        == "Fallback notice"
     )
     assert (
         format_system_notice_text(
