@@ -164,6 +164,21 @@ class MessagingRepository:
             )
         ).one()
 
+        # Revalidate active membership under the conversation lock to prevent TOCTOU
+        # when a concurrent removal or departure completes between service pre-check and lock.
+        member_status = (
+            await self._session.execute(
+                select(ConversationMemberModel.status)
+                .where(
+                    ConversationMemberModel.conversation_id == conversation_id,
+                    ConversationMemberModel.user_id == sender_id,
+                )
+                .with_for_update(read=True)
+            )
+        ).scalar_one_or_none()
+        if member_status != "active":
+            raise MessageModificationForbiddenError()
+
         quoted_record: QuotedMessageRecord | None = None
         if quoted_message_id is not None:
             quoted_row = (
@@ -717,6 +732,33 @@ class MessagingRepository:
         visibility: ParticipantVisibility,
         server_now_utc: datetime,
     ) -> tuple[UUID, int, UUID, str, datetime, datetime | None, str, bool, UUID | None]:
+        # Canonical lock order: conversations -> conversation_members -> messages.
+        # FOR SHARE serializes against concurrent removal/departure (FOR UPDATE) without
+        # unnecessarily serializing independent message edits/deletes.
+        conv_row = (
+            await self._session.execute(
+                select(
+                    ConversationModel.dm_user_low_id,
+                    ConversationModel.dm_user_high_id,
+                )
+                .where(ConversationModel.id == conversation_id)
+                .with_for_update(read=True)
+            )
+        ).one()
+
+        member_status = (
+            await self._session.execute(
+                select(ConversationMemberModel.status)
+                .where(
+                    ConversationMemberModel.conversation_id == conversation_id,
+                    ConversationMemberModel.user_id == viewer_id,
+                )
+                .with_for_update(read=True)
+            )
+        ).scalar_one_or_none()
+        if member_status != "active":
+            raise MessageModificationForbiddenError()
+
         row = (
             await self._session.execute(
                 select(
@@ -763,14 +805,6 @@ class MessagingRepository:
         if row.sender_id != viewer_id:
             raise MessageModificationForbiddenError()
 
-        conv_row = (
-            await self._session.execute(
-                select(
-                    ConversationModel.dm_user_low_id,
-                    ConversationModel.dm_user_high_id,
-                ).where(ConversationModel.id == conversation_id)
-            )
-        ).one()
         if conv_row.dm_user_low_id is not None and conv_row.dm_user_high_id is not None:
             partner_id = (
                 conv_row.dm_user_high_id
