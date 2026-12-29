@@ -30,6 +30,8 @@ from app.modules.conversations.api.schemas import (
     OpenDmRequest,
     OpenDmResponse,
     RemoveGroupMemberResponse,
+    UpdateGroupMemberRoleRequest,
+    UpdateGroupMemberRoleResponse,
     UpdateGroupRequest,
     UpdateGroupResponse,
 )
@@ -240,6 +242,35 @@ async def remove_group_member(
         raw_member_user_id=member_user_id,
     )
     return RemoveGroupMemberResponse.from_result(result, actor_id=current_user.id)
+
+
+@conversations_router.patch(
+    "/{conversation_id}/members/{member_user_id}/role",
+    response_model=UpdateGroupMemberRoleResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def update_group_member_role(
+    conversation_id: str,
+    member_user_id: str,
+    payload: UpdateGroupMemberRoleRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> UpdateGroupMemberRoleResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.update_group_member_role(
+        current_user_id=current_user.id,
+        actor_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+        raw_member_user_id=member_user_id,
+        new_role=payload.role,
+    )
+    return UpdateGroupMemberRoleResponse.from_result(result, actor_id=current_user.id)
 
 
 @conversations_router.post(
