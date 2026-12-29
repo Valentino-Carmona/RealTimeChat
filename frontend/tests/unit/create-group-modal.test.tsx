@@ -413,7 +413,8 @@ describe("AppShell shared group continuity under blocks", () => {
       status: "authenticated",
     });
     vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(min-width: 768px)",
+      matches:
+        query === "(min-width: 768px)" || query === "(hover: hover) and (pointer: fine)",
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
@@ -490,6 +491,9 @@ describe("AppShell shared group continuity under blocks", () => {
     expect(screen.queryByRole("button", { name: "Unblock" })).toBeNull();
     expect(screen.queryByText(/You blocked/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Message actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Reply" })).toBeTruthy();
   });
 });
