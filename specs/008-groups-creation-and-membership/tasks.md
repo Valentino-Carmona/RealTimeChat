@@ -21,7 +21,7 @@
 
 **Purpose**: Confirm clean schema head and existing test harness readiness before modifying models or adding migrations.
 
-- [ ] T001 Verify local PostgreSQL and Alembic head (`0010_qa_integrity_search`) plus clean baseline test execution via `backend/alembic/versions/0010_qa_integrity_and_search_indexes.py` and `backend/tests/conftest.py` (covers `plan.md` Technical Context)
+- [X] T001 Verify local PostgreSQL and Alembic head (`0010_qa_integrity_search`) plus clean baseline test execution via `backend/alembic/versions/0010_qa_integrity_and_search_indexes.py` and `backend/tests/conftest.py` (covers `plan.md` Technical Context)
 
 ---
 
