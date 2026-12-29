@@ -1442,13 +1442,13 @@ async def test_departed_group_read_only_frozen_metadata_and_sidebar_removal(
     spy = _SpyRealtimeBroker()
     app.dependency_overrides[get_realtime_broker] = lambda: spy
     try:
-        alice_id, alice_tok = await _register_and_login(
+        _alice_id, alice_tok = await _register_and_login(
             client, email="dep_alice@example.com", username="dep_alice", display_name="Alice"
         )
         bob_id, bob_tok = await _register_and_login(
             client, email="dep_bob@example.com", username="dep_bob", display_name="Bob"
         )
-        outsider_id, outsider_tok = await _register_and_login(
+        _outsider_id, outsider_tok = await _register_and_login(
             client, email="dep_out@example.com", username="dep_out", display_name="Outsider"
         )
 
@@ -1490,9 +1490,7 @@ async def test_departed_group_read_only_frozen_metadata_and_sidebar_removal(
         assert active_rm.json()["error"]["code"] == "group_must_leave_before_removing"
 
         # Bob leaves while m2 is still unread
-        leave_resp = await client.post(
-            f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok)
-        )
+        leave_resp = await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
         assert leave_resp.status_code == 200, leave_resp.text
         left_data = leave_resp.json()
         assert left_data["conversation"]["membership_status"] == "left"
@@ -1554,13 +1552,13 @@ async def test_departed_group_read_only_frozen_metadata_and_sidebar_removal(
             f"/api/v1/conversations/{cid}/messages/search?q=beta", headers=_auth(bob_tok)
         )
         assert in_search_pre.status_code == 200
-        assert len(in_search_pre.json()["items"]) == 1
+        assert in_search_pre.json()["total_matches"] == 1
 
         in_search_post = await client.get(
             f"/api/v1/conversations/{cid}/messages/search?q=gamma", headers=_auth(bob_tok)
         )
         assert in_search_post.status_code == 200
-        assert in_search_post.json()["items"] == []
+        assert in_search_post.json()["matches"] == []
 
         # Bob clears pre-departure unread count via POST /read
         read_resp = await client.post(
@@ -1611,14 +1609,18 @@ async def test_departed_group_read_only_frozen_metadata_and_sidebar_removal(
         assert ws_event["payload"]["conversation_id"] == cid
 
         discarded_rows = (
-            await db_session.execute(
-                text(
-                    "SELECT is_discarded FROM group_membership_intervals "
-                    "WHERE conversation_id = :cid AND user_id = :uid"
-                ),
-                {"cid": UUID(cid), "uid": bob_id},
+            (
+                await db_session.execute(
+                    text(
+                        "SELECT is_discarded FROM group_membership_intervals "
+                        "WHERE conversation_id = :cid AND user_id = :uid"
+                    ),
+                    {"cid": UUID(cid), "uid": bob_id},
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert discarded_rows and all(discarded_rows)
 
         # After sidebar removal: 404 everywhere for Bob
@@ -1807,7 +1809,7 @@ async def test_readdition_kept_in_sidebar_multi_cycle_gap_exclusion_and_quotes(
         quote_gap1 = await client.post(
             f"/api/v1/conversations/{cid}/messages",
             headers=_auth(alice_tok),
-            json={"body": "cycle2 quoting gap1", "quoted_message_id": m2_gap1["id"]},
+            json={"body": "cycle2 quoting hidden", "quoted_message_id": m2_gap1["id"]},
         )
         assert quote_gap1.status_code == 201, quote_gap1.text
         bob_ws_msg = next(
@@ -1838,7 +1840,7 @@ async def test_readdition_kept_in_sidebar_multi_cycle_gap_exclusion_and_quotes(
         bodies = [i["body"] for i in feed.json()["items"]]
         assert "cycle1 visible one" in bodies
         assert "cycle2 quoting m1" in bodies
-        assert "cycle2 quoting gap1" in bodies
+        assert "cycle2 quoting hidden" in bodies
         assert "gap1 secret message" not in bodies
         assert "gap2 secret message" not in bodies
 
@@ -1846,22 +1848,21 @@ async def test_readdition_kept_in_sidebar_multi_cycle_gap_exclusion_and_quotes(
             f"/api/v1/conversations/{cid}/messages/search?q=gap1", headers=_auth(bob_tok)
         )
         assert search_gap1.status_code == 200
-        assert search_gap1.json()["items"] == []
+        assert search_gap1.json()["matches"] == []
 
         search_gap2 = await client.get(
             f"/api/v1/conversations/{cid}/messages/search?q=gap2", headers=_auth(bob_tok)
         )
         assert search_gap2.status_code == 200
-        assert search_gap2.json()["items"] == []
+        assert search_gap2.json()["matches"] == []
 
         # Bob blocks Alice -> Alice cannot re-add Bob after he leaves again
         assert (
             await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
         ).status_code == 200
-        block_resp = await client.post(
-            "/api/v1/blocks",
+        block_resp = await client.put(
+            f"/api/v1/blocks/{alice_id}",
             headers=_auth(bob_tok),
-            json={"user_id": str(alice_id)},
         )
         assert block_resp.status_code in (200, 201), block_resp.text
         blocked_readd = await client.post(

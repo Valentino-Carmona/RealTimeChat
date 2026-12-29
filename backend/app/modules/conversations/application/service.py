@@ -18,6 +18,7 @@ from app.core.rate_limit import (
     GROUP_MEMBER_REMOVE_USER_RULE,
     GROUP_MEMBER_ROLE_USER_RULE,
     GROUP_MEMBERS_ADD_USER_RULE,
+    GROUP_SIDEBAR_REMOVE_USER_RULE,
     GROUP_UPDATE_USER_RULE,
     SIDEBAR_SEARCH_USER_RULE,
     RateLimiter,
@@ -45,6 +46,7 @@ from app.modules.conversations.domain.entities import (
     OpenDmResult,
     ParticipantVisibility,
     ReadStateResult,
+    RemoveDepartedGroupResult,
     RemoveGroupMemberResult,
     SidebarFilter,
     UpdateGroupMemberRoleResult,
@@ -62,6 +64,7 @@ from app.modules.conversations.domain.errors import (
     GroupMemberLimitReachedError,
     GroupMemberNotActiveError,
     GroupMemberNotAllowedError,
+    GroupMustLeaveBeforeRemovingError,
     GroupSelfRemoveNotAllowedError,
 )
 from app.modules.conversations.domain.validators import (
@@ -83,6 +86,7 @@ from app.modules.realtime.domain.events import (
     GroupCreatedPayload,
     GroupMemberPayload,
     GroupMembersAddedPayload,
+    GroupSidebarRemovedPayload,
     GroupUpdatedPayload,
     MessageItemPayload,
     PartnerPayload,
@@ -755,6 +759,61 @@ class ConversationsService:
             system_notice_created_at=effective_now,
             actor_display_name=actor_display_name,
         )
+
+    async def remove_departed_group_from_sidebar(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+    ) -> RemoveDepartedGroupResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"group_sidebar_remove:user:{current_user_id}",
+                GROUP_SIDEBAR_REMOVE_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        locked = await self._repo.lock_group_and_get_active_members(conversation_id=conversation_id)
+        if locked is None:
+            raise ConversationUnavailableError()
+
+        member_state = await self._repo.get_group_member_leave_state(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+        )
+        if member_state is None or member_state[1] is not None:
+            raise ConversationUnavailableError()
+        if member_state[0] == "active":
+            raise GroupMustLeaveBeforeRemovingError()
+
+        now_utc = datetime.now(UTC)
+        await self._repo.remove_departed_group_from_sidebar(
+            conversation_id=conversation_id,
+            caller_id=current_user_id,
+            now_utc=now_utc,
+        )
+        await self._session.commit()
+
+        if self._realtime_broker is not None:
+            try:
+                event = build_event_envelope(
+                    "group_sidebar_removed",
+                    GroupSidebarRemovedPayload(conversation_id=conversation_id),
+                )
+                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for group_sidebar_removed",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "group_sidebar_removed",
+                        "conversation_id": str(conversation_id),
+                    },
+                )
+
+        return RemoveDepartedGroupResult(conversation_id=conversation_id, removed=True)
 
     async def leave_group(
         self,

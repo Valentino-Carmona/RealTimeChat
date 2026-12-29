@@ -29,6 +29,7 @@ from app.modules.conversations.api.schemas import (
     MarkReadResponse,
     OpenDmRequest,
     OpenDmResponse,
+    RemoveDepartedGroupResponse,
     RemoveGroupMemberResponse,
     UpdateGroupMemberRoleRequest,
     UpdateGroupMemberRoleResponse,
@@ -296,6 +297,30 @@ async def leave_group(
         raw_conversation_id=conversation_id,
     )
     return LeaveGroupResponse.from_result(result, actor_id=current_user.id)
+
+
+@conversations_router.post(
+    "/{conversation_id}/remove-from-sidebar",
+    response_model=RemoveDepartedGroupResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def remove_departed_group_from_sidebar(
+    conversation_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> RemoveDepartedGroupResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.remove_departed_group_from_sidebar(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+    )
+    return RemoveDepartedGroupResponse.from_result(result)
 
 
 @conversations_router.post(
