@@ -46,6 +46,32 @@ from app.modules.messaging.infrastructure.models import MessageModel
 MAX_AFFECTED_REPLY_IDS = 500
 
 
+def is_message_row_visible_to_viewer(
+    *,
+    viewer_id: UUID,
+    message_seq: int,
+    message_created_at: datetime,
+    visible_only_to_user_id: UUID | None,
+    cleared_at: datetime | None,
+    cleared_before_seq: int | None,
+    joined_at: datetime | None,
+    joined_after_seq: int | None,
+) -> bool:
+    if visible_only_to_user_id is not None and visible_only_to_user_id != viewer_id:
+        return False
+    if cleared_at is not None:
+        cleared_seq = cleared_before_seq if cleared_before_seq is not None else 0
+        if (message_created_at, message_seq) <= (cleared_at, cleared_seq):
+            return False
+    if (
+        joined_after_seq is not None
+        and joined_at is not None
+        and (message_seq <= joined_after_seq or message_created_at < joined_at)
+    ):
+        return False
+    return True
+
+
 def apply_message_visibility_cutoff[*Ts](
     stmt: Select[*Ts],
     visibility: ParticipantVisibility | None,
@@ -568,16 +594,16 @@ class MessagingRepository:
         if quoted_row is None:
             return None
         is_quoted_deleted = quoted_row.deleted_at is not None
-        is_visible = (
-            quoted_row.visible_only_to_user_id is None
-            or quoted_row.visible_only_to_user_id == viewer_id
+        is_visible = is_message_row_visible_to_viewer(
+            viewer_id=viewer_id,
+            message_seq=quoted_row.seq,
+            message_created_at=quoted_row.created_at,
+            visible_only_to_user_id=quoted_row.visible_only_to_user_id,
+            cleared_at=visibility.cleared_at,
+            cleared_before_seq=visibility.cleared_before_seq,
+            joined_at=visibility.joined_at,
+            joined_after_seq=visibility.joined_after_seq,
         )
-        if is_visible and visibility.cleared_at is not None:
-            cleared_seq = (
-                visibility.cleared_before_seq if visibility.cleared_before_seq is not None else 0
-            )
-            if (quoted_row.created_at, quoted_row.seq) <= (visibility.cleared_at, cleared_seq):
-                is_visible = False
         quoted_snippet = (
             None
             if (is_quoted_deleted or not is_visible)
@@ -706,6 +732,8 @@ class MessagingRepository:
                     ConversationMemberModel.user_id,
                     ConversationMemberModel.cleared_at,
                     ConversationMemberModel.cleared_before_seq,
+                    ConversationMemberModel.joined_at,
+                    ConversationMemberModel.joined_after_seq,
                 ).where(
                     ConversationMemberModel.conversation_id == conversation_id,
                     ConversationMemberModel.user_id.in_(recipient_ids),
@@ -733,21 +761,20 @@ class MessagingRepository:
         for viewer_id in recipient_ids:
             member = member_by_id.get(viewer_id)
             cleared_at = member.cleared_at if member is not None else None
-            cleared_seq = (
-                member.cleared_before_seq
-                if member is not None and member.cleared_before_seq is not None
-                else 0
-            )
+            cleared_before_seq = member.cleared_before_seq if member is not None else None
+            joined_at = member.joined_at if member is not None else None
+            joined_after_seq = member.joined_after_seq if member is not None else None
             visible_ids: list[UUID] = []
             for reply in reply_rows:
-                if (
-                    reply.visible_only_to_user_id is not None
-                    and reply.visible_only_to_user_id != viewer_id
-                ):
-                    continue
-                if cleared_at is not None and (reply.created_at, reply.seq) <= (
-                    cleared_at,
-                    cleared_seq,
+                if not is_message_row_visible_to_viewer(
+                    viewer_id=viewer_id,
+                    message_seq=reply.seq,
+                    message_created_at=reply.created_at,
+                    visible_only_to_user_id=reply.visible_only_to_user_id,
+                    cleared_at=cleared_at,
+                    cleared_before_seq=cleared_before_seq,
+                    joined_at=joined_at,
+                    joined_after_seq=joined_after_seq,
                 ):
                     continue
                 visible_ids.append(reply.id)
