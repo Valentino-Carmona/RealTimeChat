@@ -11,6 +11,9 @@ from app.modules.conversations.domain.entities import (
     ClearConversationResult,
     CombinedSearchResult,
     ConversationSummary,
+    CreateGroupResult,
+    GroupDetail,
+    GroupMemberEntry,
     GroupRole,
     HideConversationResult,
     OpenDmResult,
@@ -163,4 +166,93 @@ class CombinedSearchResponse(BaseModel):
                 ConversationSummaryResponse.from_entity(item) for item in result.conversations
             ],
             users=[DirectoryUserEntryResponse.from_entity(user) for user in result.users],
+        )
+
+
+class GroupMemberResponse(BaseModel):
+    id: UUID
+    display_name: str
+    username: str
+    role: GroupRole
+    joined_at: datetime
+
+    @classmethod
+    def from_entity(cls, entity: GroupMemberEntry) -> GroupMemberResponse:
+        return cls(
+            id=entity.id,
+            display_name=entity.display_name,
+            username=entity.username,
+            role=entity.role,
+            joined_at=entity.joined_at,
+        )
+
+
+class GroupDetailResponse(BaseModel):
+    id: UUID
+    name: str
+    description: str | None
+    created_at: datetime
+    active_member_count: int
+    max_members: int
+    viewer_role: GroupRole
+    members: list[GroupMemberResponse]
+
+    @classmethod
+    def from_entity(cls, entity: GroupDetail) -> GroupDetailResponse:
+        return cls(
+            id=entity.id,
+            name=entity.name,
+            description=entity.description,
+            created_at=entity.created_at,
+            active_member_count=entity.active_member_count,
+            max_members=entity.max_members,
+            viewer_role=entity.viewer_role,
+            members=[GroupMemberResponse.from_entity(m) for m in entity.members],
+        )
+
+
+class GroupSystemNoticeResponse(BaseModel):
+    id: UUID
+    seq: int
+    conversation_id: UUID
+    kind: Literal["system_notice"] = "system_notice"
+    system_notice_type: str
+    sender_id: UUID
+    sender_display_name: str
+    body: str
+    created_at: datetime
+    edited_at: datetime | None = None
+    is_deleted: bool = False
+    deleted_at: datetime | None = None
+    quoted_message: None = None
+
+
+class CreateGroupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str | None = None
+    member_ids: list[str]
+
+
+class CreateGroupResponse(BaseModel):
+    conversation: ConversationSummaryResponse
+    group: GroupDetailResponse
+    system_notice: GroupSystemNoticeResponse
+
+    @classmethod
+    def from_result(cls, result: CreateGroupResult) -> CreateGroupResponse:
+        return cls(
+            conversation=ConversationSummaryResponse.from_entity(result.conversation),
+            group=GroupDetailResponse.from_entity(result.group),
+            system_notice=GroupSystemNoticeResponse(
+                id=result.system_notice_id,
+                seq=result.system_notice_seq,
+                conversation_id=result.group.id,
+                system_notice_type="group_created",
+                sender_id=result.member_ids[0],
+                sender_display_name=result.creator_display_name,
+                body=result.system_notice_body,
+                created_at=result.system_notice_created_at,
+            ),
         )

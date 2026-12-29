@@ -19,6 +19,7 @@ from app.modules.conversations.domain.entities import (
     CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
+    GroupMemberEntry,
     GroupRole,
     HideConversationResult,
     ParticipantVisibility,
@@ -1117,3 +1118,118 @@ class ConversationsRepository:
             for row in user_rows
         ]
         return CombinedSearchResult(conversations=conversations, users=users)
+
+    async def get_group_members_sorted(
+        self,
+        *,
+        conversation_id: UUID,
+    ) -> list[GroupMemberEntry]:
+        stmt = text(
+            """
+            SELECT
+                cm.user_id AS id,
+                u.display_name AS display_name,
+                u.username AS username,
+                cm.role AS role,
+                cm.joined_at AS joined_at
+            FROM conversation_members cm
+            JOIN users u ON u.id = cm.user_id
+            WHERE cm.conversation_id = :conversation_id
+              AND cm.status = 'active'
+            ORDER BY
+                CASE WHEN cm.role = 'admin' THEN 0 ELSE 1 END ASC,
+                lower(u.display_name) ASC,
+                u.username_normalized ASC,
+                u.id ASC
+            """
+        )
+        rows = (await self._session.execute(stmt, {"conversation_id": conversation_id})).all()
+        return [
+            GroupMemberEntry(
+                id=row.id,
+                display_name=row.display_name,
+                username=row.username,
+                role=row.role,
+                joined_at=row.joined_at,
+            )
+            for row in rows
+        ]
+
+    async def create_group(
+        self,
+        *,
+        creator_id: UUID,
+        creator_display_name: str,
+        target_member_ids: list[UUID],
+        group_name: str,
+        group_description: str | None,
+        now_utc: datetime,
+    ) -> tuple[UUID, UUID, int, str]:
+        insert_conv_stmt = (
+            pg_insert(ConversationModel)
+            .values(
+                type="group",
+                dm_user_low_id=None,
+                dm_user_high_id=None,
+                group_name=group_name,
+                group_description=group_description,
+                created_by_user_id=creator_id,
+                created_at=now_utc,
+                last_message_at=now_utc,
+            )
+            .returning(ConversationModel.id)
+        )
+        conversation_id: UUID = (await self._session.execute(insert_conv_stmt)).scalar_one()
+
+        all_member_ids = sorted([creator_id, *target_member_ids])
+        for member_id in all_member_ids:
+            role: GroupRole = "admin" if member_id == creator_id else "member"
+            await self._session.execute(
+                pg_insert(ConversationMemberModel).values(
+                    conversation_id=conversation_id,
+                    user_id=member_id,
+                    role=role,
+                    status="active",
+                    joined_at=now_utc,
+                    opened_at=now_utc if member_id == creator_id else None,
+                    joined_after_seq=None,
+                )
+            )
+
+        notice_body = format_system_notice_text(
+            notice_type="group_created",
+            actor_display_name=creator_display_name,
+        )
+        notice_row = (
+            await self._session.execute(
+                text(
+                    """
+                    INSERT INTO messages (
+                        conversation_id,
+                        sender_id,
+                        body,
+                        kind,
+                        system_notice_type,
+                        created_at
+                    )
+                    VALUES (
+                        :conversation_id,
+                        :sender_id,
+                        :body,
+                        'system_notice',
+                        'group_created',
+                        :created_at
+                    )
+                    RETURNING id, seq
+                    """
+                ),
+                {
+                    "conversation_id": conversation_id,
+                    "sender_id": creator_id,
+                    "body": notice_body,
+                    "created_at": now_utc,
+                },
+            )
+        ).one()
+
+        return conversation_id, notice_row.id, int(notice_row.seq), notice_body

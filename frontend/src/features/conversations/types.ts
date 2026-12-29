@@ -32,6 +32,28 @@ export interface CreateGroupRequest {
   member_ids: string[];
 }
 
+export interface GroupSystemNoticeResponse {
+  id: string;
+  seq: number;
+  conversation_id: string;
+  kind: "system_notice";
+  system_notice_type: string;
+  sender_id: string;
+  sender_display_name: string;
+  body: string;
+  created_at: string;
+  edited_at?: string | null;
+  is_deleted?: boolean;
+  deleted_at?: string | null;
+  quoted_message?: null;
+}
+
+export interface CreateGroupResponse {
+  conversation: ConversationSummaryResponse;
+  group: GroupDetailResponse;
+  system_notice: GroupSystemNoticeResponse;
+}
+
 export interface UpdateGroupRequest {
   name: string;
   description?: string | null;

@@ -18,6 +18,8 @@ from app.modules.conversations.api.schemas import (
     CombinedSearchResponse,
     ConversationListResponse,
     ConversationSummaryResponse,
+    CreateGroupRequest,
+    CreateGroupResponse,
     HideConversationResponse,
     MarkReadRequest,
     MarkReadResponse,
@@ -85,6 +87,33 @@ async def open_or_create_dm(
     )
     response.status_code = status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
     return OpenDmResponse.from_result(result)
+
+
+@conversations_router.post(
+    "/groups",
+    response_model=CreateGroupResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_group(
+    payload: CreateGroupRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> CreateGroupResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.create_group(
+        current_user_id=current_user.id,
+        creator_display_name=current_user.display_name,
+        raw_name=payload.name,
+        raw_description=payload.description,
+        raw_member_ids=payload.member_ids,
+    )
+    return CreateGroupResponse.from_result(result)
 
 
 @conversations_router.get(
