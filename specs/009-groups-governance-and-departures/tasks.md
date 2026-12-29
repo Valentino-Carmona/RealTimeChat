@@ -197,3 +197,12 @@
 4. Phase 5 (`US3` / `US-19`) -> Admin promotion, demotion, and sole-Admin self-demotion guard live.
 5. Phase 6 (`US4` / `US-21`) -> Departed read-only view, sidebar removal, and exact re-addition visibility boundaries live.
 6. Phase 7 (`T032`–`T036`) -> Concurrency hardening, full Playwright E2E (`V-01`–`V-09`), WCAG 2.2 AA verification, and CI parity green.
+
+
+---
+
+## Phase 8: Convergence
+
+**GitHub Issue**: [#153](https://github.com/Valentino-Carmona/RealTimeChat/issues/153)
+
+- [X] T037 Populate `membership_status` on `ConversationSnapshotPayload` in `MessagingService.send_message` (`backend/app/modules/messaging/application/service.py`) and `ConversationsService.create_group` (`backend/app/modules/conversations/application/service.py`) so `message_created` and `group_created` WebSocket snapshots emit `"active"` for active groups instead of `null`, with unit/integration test coverage per `contracts/websocket-protocol.md` §1 (`partial`)

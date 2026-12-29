@@ -271,6 +271,7 @@ class MessagingService:
                                 group_description=summary.group_description,
                                 active_member_count=summary.active_member_count,
                                 viewer_role=summary.viewer_role,
+                                membership_status=summary.membership_status,
                             ),
                             message=message_payload,
                         ),
