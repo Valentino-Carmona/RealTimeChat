@@ -376,7 +376,9 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
       expect(blockerSendBody.error?.code).toBe("conversation_blocked");
 
       // Partner receives zero WS events and zero error UI
-      await bobPage.waitForTimeout(300);
+      await bobPage.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
       const newBobFrames = bobFrames.slice(bobFramesBeforeBlock);
       expect(newBobFrames.some((f) => f.includes("user_blocked") || f.includes("block"))).toBe(
         false,
@@ -446,7 +448,9 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
       await expect(bobPage.getByRole("main").getByText("Blocked send two")).toBeVisible();
 
       // Alice receives zero updates in feed, sidebar, and WS stream
-      await alicePage.waitForTimeout(300);
+      await alicePage.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
       expect(aliceFrames.slice(aliceFramesBefore).some((f) => f.includes("Blocked send"))).toBe(
         false,
       );
@@ -761,7 +765,9 @@ test.describe("Blocking and privacy E2E journeys (V-01..V-09)", () => {
       await expect(tab2.getByText("No blocked users")).toBeVisible();
       await expect(tab1.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
 
-      await bobPage.waitForTimeout(300);
+      await bobPage.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
       expect(
         bobFrames
           .slice(bobFramesBefore)
