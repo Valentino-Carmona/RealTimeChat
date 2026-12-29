@@ -17,6 +17,8 @@
 
 ## Phase 1: Setup (Baseline & Migration Readiness)
 
+**GitHub Issue**: [#121](https://github.com/Valentino-Carmona/RealTimeChat/issues/121)
+
 **Purpose**: Confirm clean schema head and existing test harness readiness before modifying models or adding migrations.
 
 - [ ] T001 Verify local PostgreSQL and Alembic head (`0010_qa_integrity_search`) plus clean baseline test execution via `backend/alembic/versions/0010_qa_integrity_and_search_indexes.py` and `backend/tests/conftest.py` (covers `plan.md` Technical Context)
@@ -24,6 +26,8 @@
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
+
+**GitHub Issue**: [#122](https://github.com/Valentino-Carmona/RealTimeChat/issues/122)
 
 **Purpose**: Core database schema, domain validators/errors/entities, batch blocking port, rate limits, `v: 1` WebSocket event contracts, unified DM+group message/conversation repository primitives, and shared frontend types/validation that MUST be complete before User Story implementation begins.
 
@@ -63,6 +67,8 @@
 
 ## Phase 3: User Story 1 - Create a new group conversation (Priority: P1) 🎯 MVP
 
+**GitHub Issue**: [#123](https://github.com/Valentino-Carmona/RealTimeChat/issues/123)
+
 **Goal**: Signed-in users can create a group (1–100 char name, optional <=500 char description, 2–100 total participants) with creator assigned as `Admin`, selected users as `Regular Member`, a centered `group_created` system notice, immediate opening for the creator, and live unified sidebar appearance for all initial members.
 
 **Independent Test**: Verify invalid names/descriptions, 0 or >99 selected users, self-selection, and non-existent targets fail cleanly with 0 groups created; verify valid creation persists creator as `Admin` and others as `Regular Member`, records `"<Creator> created the group"`, opens the group for the creator, appears live in every member's unified sidebar and `Groups` filter (`unread_count == 0`), and supports plain-text group messaging with sender display names on others' left-aligned bubbles only (`V-01`, `V-08`).
@@ -79,6 +85,8 @@
 ---
 
 ## Phase 4: User Story 2 - Add members to a group (Priority: P1)
+
+**GitHub Issue**: [#124](https://github.com/Valentino-Carmona/RealTimeChat/issues/124)
 
 **Goal**: Group `Admin`s can add registered users (1 to remaining capacity up to 100) as `Regular Member` with microsecond-safe WhatsApp-style post-join history boundaries across feed, pagination, quotes, and in-conversation search, recording one centered `member_added` system notice per added user and updating all active members live.
 
@@ -97,6 +105,8 @@
 
 ## Phase 5: User Story 3 - Enforce blocking rules in groups (Priority: P1)
 
+**GitHub Issue**: [#125](https://github.com/Valentino-Carmona/RealTimeChat/issues/125)
+
 **Goal**: Users who blocked someone cannot be pulled into new or existing groups by the blocked user (atomic discreet rejection with 0% block disclosure), unblock immediately restores eligibility, and already-shared groups continue working 100% normally for both participants.
 
 **Independent Test**: Have Alice block Bob (`US-06`): verify Bob cannot create a group with `{Alice}` or `{Alice, Charlie}` (`403 group_member_not_allowed`, 0 groups created, neutral notice); verify Admin Bob cannot add `{Alice}` or `{Alice, Charlie}` to an existing group (`403`, 0 added, 0 notices); verify inside an already-shared group both send, receive, edit (within 15 min), delete (within 15 min), quote, search, and view notices normally; verify Alice unblocking Bob (`US-09`) restores group creation/addition (`V-02`, `V-06`).
@@ -113,6 +123,8 @@
 ---
 
 ## Phase 6: User Story 4 - Edit group name and description (Priority: P2)
+
+**GitHub Issue**: [#126](https://github.com/Valentino-Carmona/RealTimeChat/issues/126)
 
 **Goal**: Group `Admin`s can rename the group (live header/sidebar/search/details update + centered `group_renamed` notice) and update or clear the optional description (live open-details update with 0 notice and unchanged sidebar position/timestamp), while `Regular Member`s cannot edit and invalid inputs preserve previous values.
 
@@ -131,6 +143,8 @@
 
 ## Phase 7: User Story 5 - Inspect group details and member list (Priority: P2)
 
+**GitHub Issue**: [#127](https://github.com/Valentino-Carmona/RealTimeChat/issues/127)
+
 **Goal**: Active group members click/tap the interactive group name in the conversation header (no separate info icon) to open a slide-over `GroupDetailsDrawer` showing the group name, description (or `"No description set."`), `"X / 100 members"`, and deterministically sorted active member list (`Admin` / `Regular Member` badges, live `display_name`, immutable `@username`), updating live without reload and excluding inactive/former members from live WS delivery for Sprint 7 readiness.
 
 **Independent Test**: Verify `GET /api/v1/conversations/{id}/group` returns deterministic Admins-first sorted active members and `404` for non-members; verify clicking header group name opens right-anchored drawer (full-width mobile) closing via Close or `Escape` without deselecting conversation; verify live rename, description update, member addition, and `US-04` display-name update reflect live in open drawer; verify member with `status != 'active'` receives `0` WS group events (`V-07`).
@@ -147,6 +161,8 @@
 ---
 
 ## Phase 8: Polish & Cross-Cutting Concerns
+
+**GitHub Issue**: [#128](https://github.com/Valentino-Carmona/RealTimeChat/issues/128)
 
 **Purpose**: Backward-compatibility test delta, comprehensive Playwright end-to-end suite covering `V-01`–`V-09`, and full `quickstart.md` CI quality gate verification.
 
