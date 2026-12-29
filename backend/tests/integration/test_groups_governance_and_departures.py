@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import pytest
+from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import GROUP_MEMBER_REMOVE_USER_RULE
+from app.modules.accounts.api.dependencies import get_realtime_broker
 from app.modules.accounts.domain.entities import normalize_directory_query
 from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.conversations.infrastructure.repository import ConversationsRepository
@@ -402,3 +406,309 @@ async def test_departed_group_projections_and_sidebar_removed_404(
     await db_session.commit()
     get_removed = await client.get(f"/api/v1/conversations/{cid}", headers=_auth(bob_tok))
     assert get_removed.status_code == 404
+
+
+class _SpyRealtimeBroker:
+    def __init__(self) -> None:
+        self.events: list[tuple[UUID, dict[str, Any]]] = []
+
+    async def publish_to_user(self, user_id: UUID, event: dict[str, Any]) -> None:
+        self.events.append((user_id, event))
+
+    def clear(self) -> None:
+        self.events.clear()
+
+
+@pytest.mark.asyncio
+async def test_remove_group_member_admin_removes_regular_and_another_admin_and_ws_scoping(
+    app: FastAPI,
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    spy = _SpyRealtimeBroker()
+    app.dependency_overrides[get_realtime_broker] = lambda: spy
+    try:
+        alice_id, alice_tok = await _register_and_login(
+            client, email="rm_alice@example.com", username="rm_alice", display_name="Alice"
+        )
+        bob_id, bob_tok = await _register_and_login(
+            client, email="rm_bob@example.com", username="rm_bob", display_name="Bob"
+        )
+        carol_id, carol_tok = await _register_and_login(
+            client, email="rm_carol@example.com", username="rm_carol", display_name="Carol"
+        )
+        create_resp = await client.post(
+            "/api/v1/conversations/groups",
+            headers=_auth(alice_tok),
+            json={
+                "name": "Gov Removal Group",
+                "description": "Team chat",
+                "member_ids": [str(bob_id), str(carol_id)],
+            },
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        cid = UUID(create_resp.json()["conversation"]["id"])
+
+        # Promote Bob to admin directly in DB (PATCH .../role is implemented in Phase 5)
+        await db_session.execute(
+            text(
+                "UPDATE conversation_members SET role = 'admin' "
+                "WHERE conversation_id = :cid AND user_id = :uid"
+            ),
+            {"cid": cid, "uid": bob_id},
+        )
+        await db_session.commit()
+
+        # Alice sends a message so Bob & Carol have unread_count == 1
+        msg_resp = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "hello before removal"},
+        )
+        assert msg_resp.status_code == 201, msg_resp.text
+        spy.clear()
+
+        # Admin Alice removes Regular Member Carol
+        rm_carol = await client.delete(
+            f"/api/v1/conversations/{cid}/members/{carol_id}",
+            headers=_auth(alice_tok),
+        )
+        assert rm_carol.status_code == 200, rm_carol.text
+        body = rm_carol.json()
+        assert body["removed_user_id"] == str(carol_id)
+        assert body["group"]["active_member_count"] == 2
+        assert body["group"]["viewer_role"] == "admin"
+        assert {m["id"] for m in body["group"]["members"]} == {str(alice_id), str(bob_id)}
+        notice = body["system_notice"]
+        assert notice["kind"] == "system_notice"
+        assert notice["system_notice_type"] == "member_removed"
+        assert notice["sender_id"] == str(alice_id)
+        assert notice["body"] == "Alice removed Carol"
+        notice_seq = int(notice["seq"])
+
+        # DB state: Carol's interval closed at notice_seq + frozen snapshot persisted
+        carol_cm = (
+            await db_session.execute(
+                text(
+                    "SELECT status, role, left_at, departed_group_name_snapshot, "
+                    "departed_last_activity_at "
+                    "FROM conversation_members "
+                    "WHERE conversation_id = :cid AND user_id = :uid"
+                ),
+                {"cid": cid, "uid": carol_id},
+            )
+        ).one()
+        assert carol_cm.status == "removed"
+        assert carol_cm.role == "member"
+        assert carol_cm.left_at is not None
+        assert carol_cm.departed_group_name_snapshot == "Gov Removal Group"
+        assert carol_cm.departed_last_activity_at is not None
+
+        carol_iv = (
+            await db_session.execute(
+                text(
+                    "SELECT end_seq, end_at, is_discarded "
+                    "FROM group_membership_intervals "
+                    "WHERE conversation_id = :cid AND user_id = :uid"
+                ),
+                {"cid": cid, "uid": carol_id},
+            )
+        ).one()
+        assert carol_iv.end_seq == notice_seq
+        assert carol_iv.end_at is not None
+        assert carol_iv.is_discarded is False
+
+        # System notice did NOT increment unread_count for active Bob or departed Carol
+        bob_conv = await client.get(f"/api/v1/conversations/{cid}", headers=_auth(bob_tok))
+        assert bob_conv.status_code == 200
+        assert bob_conv.json()["unread_count"] == 1
+        assert bob_conv.json()["last_message_preview"] == "Alice removed Carol"
+        assert bob_conv.json()["last_message_kind"] == "system_notice"
+        assert bob_conv.json()["active_member_count"] == 2
+        assert bob_conv.json()["membership_status"] == "active"
+
+        carol_conv = await client.get(f"/api/v1/conversations/{cid}", headers=_auth(carol_tok))
+        assert carol_conv.status_code == 200
+        assert carol_conv.json()["unread_count"] == 1
+        assert carol_conv.json()["title"] == "Gov Removal Group"
+        assert carol_conv.json()["group_description"] is None
+        assert carol_conv.json()["active_member_count"] is None
+        assert carol_conv.json()["viewer_role"] is None
+        assert carol_conv.json()["can_modify_messages"] is False
+        assert carol_conv.json()["membership_status"] == "removed"
+
+        # WS event scoping: active Alice & Bob get read_only_for_viewer=False,
+        # removed Carol gets read_only_for_viewer=True & membership_status='removed'
+        events_by_user = {uid: ev for uid, ev in spy.events}
+        assert set(events_by_user.keys()) == {alice_id, bob_id, carol_id}
+        for active_uid in (alice_id, bob_id):
+            ev = events_by_user[active_uid]
+            assert ev["type"] == "group_updated"
+            payload = ev["payload"]
+            assert payload["action"] == "member_removed"
+            assert payload["read_only_for_viewer"] is False
+            assert payload["active_member_count"] == 2
+            assert payload["viewer_role"] == "admin"
+            assert payload["membership_status"] == "active"
+            assert payload["affected_user_ids"] == [str(carol_id)]
+            assert payload["system_notice"]["body"] == "Alice removed Carol"
+
+        carol_ev = events_by_user[carol_id]
+        assert carol_ev["type"] == "group_updated"
+        carol_payload = carol_ev["payload"]
+        assert carol_payload["action"] == "member_removed"
+        assert carol_payload["read_only_for_viewer"] is True
+        assert carol_payload["active_member_count"] is None
+        assert carol_payload["viewer_role"] is None
+        assert carol_payload["membership_status"] == "removed"
+        assert carol_payload["group_name"] == "Gov Removal Group"
+        assert carol_payload["group_description"] is None
+
+        # Zero post-removal WS updates to Carol when Alice sends a message or removes Bob
+        spy.clear()
+        post_msg = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "after carol left"},
+        )
+        assert post_msg.status_code == 201
+        assert all(uid != carol_id for uid, _ in spy.events)
+
+        # Admin Alice removes Admin Bob -> valid open 1-member group with Alice as sole Admin
+        spy.clear()
+        rm_bob = await client.delete(
+            f"/api/v1/conversations/{cid}/members/{bob_id}",
+            headers=_auth(alice_tok),
+        )
+        assert rm_bob.status_code == 200, rm_bob.text
+        bob_body = rm_bob.json()
+        assert bob_body["removed_user_id"] == str(bob_id)
+        assert bob_body["group"]["active_member_count"] == 1
+        assert bob_body["group"]["viewer_role"] == "admin"
+        assert [m["id"] for m in bob_body["group"]["members"]] == [str(alice_id)]
+        assert bob_body["system_notice"]["body"] == "Alice removed Bob"
+        assert all(uid != carol_id for uid, _ in spy.events)
+
+        # Sole remaining Admin Alice can still send messages in the open 1-member group
+        solo_msg = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "still open with 1 member"},
+        )
+        assert solo_msg.status_code == 201
+    finally:
+        app.dependency_overrides.pop(get_realtime_broker, None)
+
+
+@pytest.mark.asyncio
+async def test_remove_group_member_authorization_errors_and_rate_limit(
+    client: AsyncClient,
+    rate_limiter: Any,
+) -> None:
+    alice_id, alice_tok = await _register_and_login(
+        client, email="rm_err_alice@example.com", username="rm_err_alice", display_name="Alice"
+    )
+    bob_id, bob_tok = await _register_and_login(
+        client, email="rm_err_bob@example.com", username="rm_err_bob", display_name="Bob"
+    )
+    carol_id, carol_tok = await _register_and_login(
+        client, email="rm_err_carol@example.com", username="rm_err_carol", display_name="Carol"
+    )
+    outsider_id, outsider_tok = await _register_and_login(
+        client, email="rm_err_out@example.com", username="rm_err_out", display_name="Outsider"
+    )
+    create_resp = await client.post(
+        "/api/v1/conversations/groups",
+        headers=_auth(alice_tok),
+        json={"name": "Auth Check Group", "member_ids": [str(bob_id), str(carol_id)]},
+    )
+    assert create_resp.status_code == 201
+    cid = UUID(create_resp.json()["conversation"]["id"])
+
+    dm_resp = await client.post(
+        "/api/v1/conversations/dm",
+        headers=_auth(alice_tok),
+        json={"recipient_id": str(outsider_id)},
+    )
+    assert dm_resp.status_code in (200, 201)
+    dm_id = UUID(dm_resp.json()["conversation"]["id"])
+
+    # 401 unauthenticated
+    unauth = await client.delete(f"/api/v1/conversations/{cid}/members/{carol_id}")
+    assert unauth.status_code == 401
+
+    # 403 group_admin_required for Regular Member Bob
+    bob_attempt = await client.delete(
+        f"/api/v1/conversations/{cid}/members/{carol_id}",
+        headers=_auth(bob_tok),
+    )
+    assert bob_attempt.status_code == 403
+    assert bob_attempt.json()["error"]["code"] == "group_admin_required"
+
+    # 400 group_self_remove_not_allowed for Admin Alice targeting herself
+    self_attempt = await client.delete(
+        f"/api/v1/conversations/{cid}/members/{alice_id}",
+        headers=_auth(alice_tok),
+    )
+    assert self_attempt.status_code == 400
+    assert self_attempt.json()["error"]["code"] == "group_self_remove_not_allowed"
+
+    # 404 conversation_unavailable for outsider and DM
+    out_attempt = await client.delete(
+        f"/api/v1/conversations/{cid}/members/{carol_id}",
+        headers=_auth(outsider_tok),
+    )
+    assert out_attempt.status_code == 404
+    assert out_attempt.json()["error"]["code"] == "conversation_unavailable"
+
+    dm_attempt = await client.delete(
+        f"/api/v1/conversations/{dm_id}/members/{outsider_id}",
+        headers=_auth(alice_tok),
+    )
+    assert dm_attempt.status_code == 404
+    assert dm_attempt.json()["error"]["code"] == "conversation_unavailable"
+
+    # 409 group_member_not_active for outsider target
+    non_member_target = await client.delete(
+        f"/api/v1/conversations/{cid}/members/{outsider_id}",
+        headers=_auth(alice_tok),
+    )
+    assert non_member_target.status_code == 409
+    assert non_member_target.json()["error"]["code"] == "group_member_not_active"
+
+    # Remove Carol, then confirm 409 for already-removed target and 404 for departed caller
+    ok_rm = await client.delete(
+        f"/api/v1/conversations/{cid}/members/{carol_id}",
+        headers=_auth(alice_tok),
+    )
+    assert ok_rm.status_code == 200
+
+    dup_rm = await client.delete(
+        f"/api/v1/conversations/{cid}/members/{carol_id}",
+        headers=_auth(alice_tok),
+    )
+    assert dup_rm.status_code == 409
+    assert dup_rm.json()["error"]["code"] == "group_member_not_active"
+
+    dep_caller = await client.delete(
+        f"/api/v1/conversations/{cid}/members/{bob_id}",
+        headers=_auth(carol_tok),
+    )
+    assert dep_caller.status_code == 404
+    assert dep_caller.json()["error"]["code"] == "conversation_unavailable"
+
+    # Exhaust GROUP_MEMBER_REMOVE_USER_RULE (20/60s) -> 429 rate_limited
+    rate_limiter.reset_all()
+    for _ in range(GROUP_MEMBER_REMOVE_USER_RULE.max_attempts):
+        resp = await client.delete(
+            f"/api/v1/conversations/{cid}/members/{outsider_id}",
+            headers=_auth(alice_tok),
+        )
+        assert resp.status_code == 409
+    throttled = await client.delete(
+        f"/api/v1/conversations/{cid}/members/{outsider_id}",
+        headers=_auth(alice_tok),
+    )
+    assert throttled.status_code == 429
+    assert throttled.json()["error"]["code"] == "rate_limited"
+    assert "retry-after" in {k.lower() for k in throttled.headers}

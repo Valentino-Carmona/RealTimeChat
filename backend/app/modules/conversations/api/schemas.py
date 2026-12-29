@@ -20,6 +20,7 @@ from app.modules.conversations.domain.entities import (
     MembershipStatus,
     OpenDmResult,
     ReadStateResult,
+    RemoveGroupMemberResult,
     UpdateGroupResult,
 )
 
@@ -343,4 +344,32 @@ class AddGroupMembersResponse(BaseModel):
                 )
                 for n_id, n_seq, n_body, n_created_at, _ in result.system_notices
             ],
+        )
+
+
+class RemoveGroupMemberResponse(BaseModel):
+    group: GroupDetailResponse
+    removed_user_id: UUID
+    system_notice: GroupSystemNoticeResponse
+
+    @classmethod
+    def from_result(
+        cls,
+        result: RemoveGroupMemberResult,
+        *,
+        actor_id: UUID,
+    ) -> RemoveGroupMemberResponse:
+        return cls(
+            group=GroupDetailResponse.from_entity(result.group),
+            removed_user_id=result.removed_user_id,
+            system_notice=GroupSystemNoticeResponse(
+                id=result.system_notice_id,
+                seq=result.system_notice_seq,
+                conversation_id=result.group.id,
+                system_notice_type="member_removed",
+                sender_id=actor_id,
+                sender_display_name=result.actor_display_name,
+                body=result.system_notice_body,
+                created_at=result.system_notice_created_at,
+            ),
         )

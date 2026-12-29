@@ -19,6 +19,7 @@ import type {
   HideConversationResponse,
   MarkReadResponse,
   OpenDmResponse,
+  RemoveGroupMemberResponse,
   SidebarFilter,
   UpdateGroupRequest,
   UpdateGroupResponse,
@@ -424,6 +425,37 @@ export function useAddGroupMembers(conversationId: string) {
             }
           : conversation,
       );
+    },
+  });
+}
+
+export function useRemoveGroupMember(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (memberUserId: string) =>
+      apiRequest<RemoveGroupMemberResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(memberUserId)}`,
+        {
+          method: "DELETE",
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
+      mapCachedConversations(queryClient, (conversation) => {
+        if (conversation.id !== data.group.id) {
+          return conversation;
+        }
+        return {
+          ...conversation,
+          active_member_count: data.group.active_member_count,
+          last_message_preview: data.system_notice.body,
+          last_message_kind: "system_notice",
+          last_message_is_deleted: false,
+          last_message_at: data.system_notice.created_at,
+          effective_activity_at: data.system_notice.created_at,
+        };
+      });
     },
   });
 }
