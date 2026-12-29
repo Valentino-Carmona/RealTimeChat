@@ -41,28 +41,47 @@ def upgrade() -> None:
 
     op.drop_constraint("ck_conversations_type_dm", "conversations", type_="check")
     op.drop_constraint("ck_conversations_dm_pair_ordered", "conversations", type_="check")
-    op.create_check_constraint(
-        "ck_conversations_type_valid",
-        "conversations",
-        "type IN ('dm', 'group')",
+    op.execute(
+        """
+        ALTER TABLE conversations
+        ADD CONSTRAINT ck_conversations_type_valid
+        CHECK (type IN ('dm', 'group'))
+        NOT VALID
+        """
     )
-    op.create_check_constraint(
-        "ck_conversations_dm_fields",
-        "conversations",
-        "(type <> 'dm') OR ("
-        "dm_user_low_id IS NOT NULL AND dm_user_high_id IS NOT NULL "
-        "AND dm_user_low_id < dm_user_high_id "
-        "AND group_name IS NULL AND group_description IS NULL)",
+    op.execute(
+        """
+        ALTER TABLE conversations
+        ADD CONSTRAINT ck_conversations_dm_fields
+        CHECK (
+            (type <> 'dm') OR (
+                dm_user_low_id IS NOT NULL AND dm_user_high_id IS NOT NULL
+                AND dm_user_low_id < dm_user_high_id
+                AND group_name IS NULL AND group_description IS NULL
+            )
+        )
+        NOT VALID
+        """
     )
-    op.create_check_constraint(
-        "ck_conversations_group_fields",
-        "conversations",
-        "(type <> 'group') OR ("
-        "dm_user_low_id IS NULL AND dm_user_high_id IS NULL "
-        "AND group_name IS NOT NULL AND char_length(group_name) BETWEEN 1 AND 100 "
-        "AND btrim(group_name) <> '' "
-        "AND (group_description IS NULL OR "
-        "(char_length(group_description) BETWEEN 1 AND 500 AND btrim(group_description) <> '')))",
+    op.execute(
+        """
+        ALTER TABLE conversations
+        ADD CONSTRAINT ck_conversations_group_fields
+        CHECK (
+            (type <> 'group') OR (
+                dm_user_low_id IS NULL AND dm_user_high_id IS NULL
+                AND group_name IS NOT NULL AND char_length(group_name) BETWEEN 1 AND 100
+                AND btrim(group_name) <> ''
+                AND (
+                    group_description IS NULL OR (
+                        char_length(group_description) BETWEEN 1 AND 500
+                        AND btrim(group_description) <> ''
+                    )
+                )
+            )
+        )
+        NOT VALID
+        """
     )
 
     # 2. conversation_members table extensions
@@ -84,26 +103,40 @@ def upgrade() -> None:
         "conversation_members",
         sa.Column("joined_after_seq", sa.BigInteger(), nullable=True),
     )
-    op.create_check_constraint(
-        "ck_conversation_members_role_valid",
-        "conversation_members",
-        "role IN ('admin', 'member')",
+    op.execute(
+        """
+        ALTER TABLE conversation_members
+        ADD CONSTRAINT ck_conversation_members_role_valid
+        CHECK (role IN ('admin', 'member'))
+        NOT VALID
+        """
     )
-    op.create_check_constraint(
-        "ck_conversation_members_status_valid",
-        "conversation_members",
-        "status IN ('active', 'left', 'removed')",
+    op.execute(
+        """
+        ALTER TABLE conversation_members
+        ADD CONSTRAINT ck_conversation_members_status_valid
+        CHECK (status IN ('active', 'left', 'removed'))
+        NOT VALID
+        """
     )
-    op.create_check_constraint(
-        "ck_conversation_members_left_at_status",
-        "conversation_members",
-        "(status = 'active' AND left_at IS NULL) "
-        "OR (status IN ('left', 'removed') AND left_at IS NOT NULL AND left_at >= joined_at)",
+    op.execute(
+        """
+        ALTER TABLE conversation_members
+        ADD CONSTRAINT ck_conversation_members_left_at_status
+        CHECK (
+            (status = 'active' AND left_at IS NULL)
+            OR (status IN ('left', 'removed') AND left_at IS NOT NULL AND left_at >= joined_at)
+        )
+        NOT VALID
+        """
     )
-    op.create_check_constraint(
-        "ck_conversation_members_joined_after_seq_nonneg",
-        "conversation_members",
-        "joined_after_seq IS NULL OR joined_after_seq >= 0",
+    op.execute(
+        """
+        ALTER TABLE conversation_members
+        ADD CONSTRAINT ck_conversation_members_joined_after_seq_nonneg
+        CHECK (joined_after_seq IS NULL OR joined_after_seq >= 0)
+        NOT VALID
+        """
     )
 
     # 3. messages table extensions (chronological group system notices)
@@ -133,36 +166,81 @@ def upgrade() -> None:
         "messages",
         sa.Column("system_new_group_name", sa.String(length=100), nullable=True),
     )
-    op.create_check_constraint(
-        "ck_messages_kind_valid",
-        "messages",
-        "kind IN ('user_message', 'system_notice')",
+    op.execute(
+        """
+        ALTER TABLE messages
+        ADD CONSTRAINT ck_messages_kind_valid
+        CHECK (kind IN ('user_message', 'system_notice'))
+        NOT VALID
+        """
     )
-    op.create_check_constraint(
-        "ck_messages_kind_fields",
-        "messages",
-        "(kind = 'user_message' AND system_notice_type IS NULL "
-        "AND system_target_user_id IS NULL AND system_new_group_name IS NULL) "
-        "OR (kind = 'system_notice' AND system_notice_type IN ("
-        "'group_created', 'group_renamed', 'member_added', 'member_left', "
-        "'member_removed', 'member_promoted', 'member_demoted') "
-        "AND edited_at IS NULL AND deleted_at IS NULL "
-        "AND quoted_message_id IS NULL AND visible_only_to_user_id IS NULL)",
+    op.execute(
+        """
+        ALTER TABLE messages
+        ADD CONSTRAINT ck_messages_kind_fields
+        CHECK (
+            (
+                kind = 'user_message' AND system_notice_type IS NULL
+                AND system_target_user_id IS NULL AND system_new_group_name IS NULL
+            )
+            OR (
+                kind = 'system_notice' AND system_notice_type IN (
+                    'group_created', 'group_renamed', 'member_added', 'member_left',
+                    'member_removed', 'member_promoted', 'member_demoted'
+                )
+                AND edited_at IS NULL AND deleted_at IS NULL
+                AND quoted_message_id IS NULL AND visible_only_to_user_id IS NULL
+            )
+        )
+        NOT VALID
+        """
     )
-    op.create_check_constraint(
-        "ck_messages_system_notice_target",
-        "messages",
-        "(system_notice_type <> 'member_added') OR (system_target_user_id IS NOT NULL)",
+    op.execute(
+        """
+        ALTER TABLE messages
+        ADD CONSTRAINT ck_messages_system_notice_target
+        CHECK ((system_notice_type <> 'member_added') OR (system_target_user_id IS NOT NULL))
+        NOT VALID
+        """
     )
-    op.create_check_constraint(
-        "ck_messages_system_notice_rename",
-        "messages",
-        "(system_notice_type <> 'group_renamed') OR "
-        "(system_new_group_name IS NOT NULL "
-        "AND char_length(system_new_group_name) BETWEEN 1 AND 100)",
+    op.execute(
+        """
+        ALTER TABLE messages
+        ADD CONSTRAINT ck_messages_system_notice_rename
+        CHECK (
+            (system_notice_type <> 'group_renamed') OR (
+                system_new_group_name IS NOT NULL
+                AND char_length(system_new_group_name) BETWEEN 1 AND 100
+            )
+        )
+        NOT VALID
+        """
     )
 
     with op.get_context().autocommit_block():
+        op.execute("ALTER TABLE conversations VALIDATE CONSTRAINT ck_conversations_type_valid")
+        op.execute("ALTER TABLE conversations VALIDATE CONSTRAINT ck_conversations_dm_fields")
+        op.execute("ALTER TABLE conversations VALIDATE CONSTRAINT ck_conversations_group_fields")
+        op.execute(
+            "ALTER TABLE conversation_members VALIDATE CONSTRAINT "
+            "ck_conversation_members_role_valid"
+        )
+        op.execute(
+            "ALTER TABLE conversation_members VALIDATE CONSTRAINT "
+            "ck_conversation_members_status_valid"
+        )
+        op.execute(
+            "ALTER TABLE conversation_members VALIDATE CONSTRAINT "
+            "ck_conversation_members_left_at_status"
+        )
+        op.execute(
+            "ALTER TABLE conversation_members VALIDATE CONSTRAINT "
+            "ck_conversation_members_joined_after_seq_nonneg"
+        )
+        op.execute("ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_kind_valid")
+        op.execute("ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_kind_fields")
+        op.execute("ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_system_notice_target")
+        op.execute("ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_system_notice_rename")
         op.execute(
             """
             CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conversations_group_name_lower_trgm
@@ -184,6 +262,8 @@ def downgrade() -> None:
         op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_conversation_members_active_conv")
         op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_conversations_group_name_lower_trgm")
 
+    op.execute("DELETE FROM messages WHERE kind = 'system_notice'")
+    op.execute("DELETE FROM conversations WHERE type = 'group'")
     op.drop_constraint("ck_messages_system_notice_rename", "messages", type_="check")
     op.drop_constraint("ck_messages_system_notice_target", "messages", type_="check")
     op.drop_constraint("ck_messages_kind_fields", "messages", type_="check")
@@ -235,9 +315,24 @@ def downgrade() -> None:
         existing_type=postgresql.UUID(as_uuid=True),
         nullable=False,
     )
-    op.create_check_constraint("ck_conversations_type_dm", "conversations", "type = 'dm'")
-    op.create_check_constraint(
-        "ck_conversations_dm_pair_ordered",
-        "conversations",
-        "dm_user_low_id < dm_user_high_id",
+    op.execute(
+        """
+        ALTER TABLE conversations
+        ADD CONSTRAINT ck_conversations_type_dm
+        CHECK (type = 'dm')
+        NOT VALID
+        """
     )
+    op.execute(
+        """
+        ALTER TABLE conversations
+        ADD CONSTRAINT ck_conversations_dm_pair_ordered
+        CHECK (dm_user_low_id < dm_user_high_id)
+        NOT VALID
+        """
+    )
+    with op.get_context().autocommit_block():
+        op.execute("ALTER TABLE conversations VALIDATE CONSTRAINT ck_conversations_type_dm")
+        op.execute(
+            "ALTER TABLE conversations VALIDATE CONSTRAINT ck_conversations_dm_pair_ordered"
+        )
