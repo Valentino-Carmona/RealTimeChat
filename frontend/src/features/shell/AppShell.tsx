@@ -22,6 +22,7 @@ import {
   ConversationActionMenu,
   type ConversationActionMenuItem,
 } from "@/features/conversations/components/ConversationActionMenu";
+import { CreateGroupModal } from "@/features/conversations/components/CreateGroupModal";
 import type { DirectoryUserEntry, SidebarFilter } from "@/features/conversations/types";
 import {
   flattenMessagePages,
@@ -36,7 +37,7 @@ import { DeleteMessageDialog } from "@/features/messaging/components/DeleteMessa
 import { MessageComposer } from "@/features/messaging/components/MessageComposer";
 import { MessageFeed } from "@/features/messaging/components/MessageFeed";
 import { useDraftStore } from "@/features/messaging/draft-store";
-import { toUserMessageFeedItem, type UserMessageFeedItem } from "@/features/messaging/types";
+import { toFeedItem, type UserMessageFeedItem } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
 import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
 import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
@@ -136,6 +137,7 @@ export function AppShell({
   const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isSidebarMenuOpen, setIsSidebarMenuOpen] = useState(false);
+  const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [deleteDialogMessageId, setDeleteDialogMessageId] = useState<string | null>(null);
   const [deleteDialogError, setDeleteDialogError] = useState<string | null>(null);
@@ -151,6 +153,7 @@ export function AppShell({
   const loadingSearchMessageIdRef = useRef<string | null>(null);
   const [internalFilter, setInternalFilter] = useState<SidebarFilter>("all");
   const headerMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const createGroupButtonRef = useRef<HTMLButtonElement | null>(null);
   const searchToggleRef = useRef<HTMLButtonElement | null>(null);
   const identityTriggerRef = useRef<HTMLButtonElement | null>(null);
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
@@ -162,6 +165,7 @@ export function AppShell({
     isProfilePopoverOpen ||
     isActionMenuOpen ||
     isSidebarMenuOpen ||
+    isCreateGroupOpen ||
     isMessageMenuOpen ||
     editingMessageId !== null ||
     deleteDialogMessageId !== null ||
@@ -261,7 +265,7 @@ export function AppShell({
     };
   }, []);
 
-  const feedItems = flattenMessagePages(messagesQuery.data).map(toUserMessageFeedItem);
+  const feedItems = flattenMessagePages(messagesQuery.data).map(toFeedItem);
 
   const handleSendMessage = useCallback(
     async (body: string, quotedMessageId?: string | null) => {
@@ -1197,6 +1201,8 @@ export function AppShell({
             }}
             isHidingConversation={hideConversation.isPending}
             onMenuOpenChange={setIsSidebarMenuOpen}
+            onOpenCreateGroup={() => setIsCreateGroupOpen(true)}
+            createGroupButtonRef={createGroupButtonRef}
           />
 
           {activeConversation ? (
@@ -1277,8 +1283,19 @@ export function AppShell({
           }}
           isHidingConversation={hideConversation.isPending}
           onMenuOpenChange={setIsSidebarMenuOpen}
+          onOpenCreateGroup={() => setIsCreateGroupOpen(true)}
+          createGroupButtonRef={createGroupButtonRef}
         />
       )}
+
+      <CreateGroupModal
+        open={isCreateGroupOpen}
+        restoreFocusRef={createGroupButtonRef}
+        onClose={() => setIsCreateGroupOpen(false)}
+        onCreated={(conversation) => {
+          handleSelectConversation(conversation.id);
+        }}
+      />
 
       <ClearConversationDialog
         open={clearDialogConversation !== null}

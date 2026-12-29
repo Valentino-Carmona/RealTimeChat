@@ -10,6 +10,8 @@ import type {
   CombinedSearchResponse,
   ConversationListResponse,
   ConversationSummaryResponse,
+  CreateGroupRequest,
+  CreateGroupResponse,
   DirectorySearchResponse,
   HideConversationResponse,
   MarkReadResponse,
@@ -322,6 +324,22 @@ export function useOpenDm() {
       }),
     onSuccess: (data) => {
       upsertConversationInCachedQueries(queryClient, data.conversation);
+    },
+  });
+}
+
+export function useCreateGroup() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: CreateGroupRequest) =>
+      apiRequest<CreateGroupResponse>("/api/v1/conversations/groups", {
+        method: "POST",
+        body: payload,
+      }),
+    onSuccess: (data) => {
+      upsertConversationInCachedQueries(queryClient, data.conversation);
+      queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
     },
   });
 }
