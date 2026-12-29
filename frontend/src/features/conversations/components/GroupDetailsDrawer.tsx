@@ -1,4 +1,4 @@
-import { UserPlus, X } from "lucide-react";
+import { LogOut, UserPlus, X } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
@@ -10,9 +10,10 @@ import { createPortal } from "react-dom";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/lib/auth-store";
-import { useGroupDetailQuery } from "@/features/conversations/api";
+import { useGroupDetailQuery, useLeaveGroup } from "@/features/conversations/api";
 import { AddGroupMembersView } from "@/features/conversations/components/AddGroupMembersView";
 import { EditGroupForm } from "@/features/conversations/components/EditGroupForm";
+import { GroupConfirmDialog } from "@/features/conversations/components/GroupConfirmDialog";
 import { GroupMemberActionMenu } from "@/features/conversations/components/GroupMemberActionMenu";
 import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -38,20 +39,26 @@ export function GroupDetailsDrawer({
 }: GroupDetailsDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const leaveButtonRef = useRef<HTMLButtonElement>(null);
   const previousFocusedRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
   const currentUserId = useAuthStore((state) => state.user?.id ?? null);
   const [view, setView] = useState<DrawerView>("details");
   const [memberActionError, setMemberActionError] = useState<string | null>(null);
+  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
 
   const groupQuery = useGroupDetailQuery(conversationId, {
     enabled: open && conversationId !== null,
   });
+  const leaveGroupMutation = useLeaveGroup(conversationId ?? "");
 
   useEffect(() => {
     setView("details");
     setMemberActionError(null);
+    setLeaveDialogOpen(false);
+    setLeaveError(null);
   }, [conversationId, open]);
 
   useEffect(() => {
@@ -68,7 +75,7 @@ export function GroupDetailsDrawer({
   }, [open, restoreFocusRef]);
 
   useEffect(() => {
-    if (!open) {
+    if (!open || leaveDialogOpen) {
       return;
     }
 
@@ -89,7 +96,7 @@ export function GroupDetailsDrawer({
     return () => {
       window.removeEventListener("keydown", handleWindowKeyDown);
     };
-  }, [onClose, open, view]);
+  }, [leaveDialogOpen, onClose, open, view]);
 
   if (!open || !conversationId) {
     return null;
@@ -134,11 +141,31 @@ export function GroupDetailsDrawer({
       : "Could not load group details. Please check your connection and try again."
     : null;
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-foreground/25"
-      onClick={onClose}
-    >
+  const handleConfirmLeave = () => {
+    setLeaveError(null);
+    leaveGroupMutation.mutate(undefined, {
+      onSuccess: () => {
+        setLeaveDialogOpen(false);
+        onClose();
+      },
+      onError: (error) => {
+        setLeaveDialogOpen(false);
+        setLeaveError(
+          error instanceof ApiError
+            ? error.message
+            : "Could not leave group. Please check your connection and try again.",
+        );
+      },
+    });
+  };
+
+  return (
+    <>
+      {createPortal(
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-foreground/25"
+          onClick={onClose}
+        >
       <div
         ref={drawerRef}
         role="dialog"
@@ -291,8 +318,46 @@ export function GroupDetailsDrawer({
             )
           ) : null}
         </div>
+
+        {group && view === "details" && (
+          <div className="shrink-0 border-t border-border bg-card px-4 py-3">
+            {leaveError && (
+              <Alert variant="destructive" role="alert" className="mb-2.5">
+                {leaveError}
+              </Alert>
+            )}
+            <Button
+              ref={leaveButtonRef}
+              type="button"
+              variant="outline"
+              disabled={leaveGroupMutation.isPending}
+              onClick={() => {
+                setLeaveError(null);
+                setLeaveDialogOpen(true);
+              }}
+              className="min-h-11 w-full justify-center gap-2 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:ring-destructive"
+            >
+              <LogOut aria-hidden="true" className="h-4 w-4 shrink-0" />
+              Leave group
+            </Button>
+          </div>
+        )}
       </div>
-    </div>,
-    document.body,
+        </div>,
+        document.body,
+      )}
+
+      {group && (
+        <GroupConfirmDialog
+          open={leaveDialogOpen}
+          variant="leave_group"
+          groupName={group.name}
+          isPending={leaveGroupMutation.isPending}
+          restoreFocusRef={leaveButtonRef}
+          onCancel={() => setLeaveDialogOpen(false)}
+          onConfirm={handleConfirmLeave}
+        />
+      )}
+    </>
   );
 }

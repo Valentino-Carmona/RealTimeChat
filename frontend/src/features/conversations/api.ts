@@ -17,6 +17,7 @@ import type {
   DirectorySearchResponse,
   GroupDetailResponse,
   HideConversationResponse,
+  LeaveGroupResponse,
   MarkReadResponse,
   OpenDmResponse,
   RemoveGroupMemberResponse,
@@ -456,6 +457,37 @@ export function useRemoveGroupMember(conversationId: string) {
           effective_activity_at: data.system_notice.created_at,
         };
       });
+    },
+  });
+}
+
+export function useLeaveGroup(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<LeaveGroupResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/leave`,
+        {
+          method: "POST",
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.removeQueries({
+        queryKey: [...GROUP_DETAIL_QUERY_KEY, data.conversation.id],
+        exact: true,
+      });
+      mapCachedConversations(queryClient, (conversation) => {
+        if (conversation.id !== data.conversation.id) {
+          return conversation;
+        }
+        return {
+          ...conversation,
+          ...data.conversation,
+          unread_count: data.conversation.unread_count ?? conversation.unread_count,
+        };
+      });
+      useDraftStore.getState().clearDraft(data.conversation.id);
     },
   });
 }

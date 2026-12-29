@@ -7,7 +7,8 @@ import { CONVERSATIONS_QUERY_KEY, GROUP_DETAIL_QUERY_KEY } from "@/features/conv
 import { AddGroupMembersView } from "@/features/conversations/components/AddGroupMembersView";
 import { EditGroupForm } from "@/features/conversations/components/EditGroupForm";
 import { GroupDetailsDrawer } from "@/features/conversations/components/GroupDetailsDrawer";
-import type { GroupDetailResponse } from "@/features/conversations/types";
+import type { ConversationSummaryResponse, GroupDetailResponse } from "@/features/conversations/types";
+import { useDraftStore } from "@/features/messaging/draft-store";
 import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
 import type { ConversationSummary } from "@/features/shell/conversation-data";
 import { useAuthStore } from "@/lib/auth-store";
@@ -767,5 +768,210 @@ describe("GroupDetailsDrawer", () => {
 
     await user.click(trigger);
     expect(onOpenGroupDetails).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Leave group" })).toBeNull();
+  });
+
+  it("renders Leave group in drawer footer for both Admin and Regular Member", async () => {
+    const adminGroup = makeGroup({ viewer_role: "admin" });
+    const memberGroup = makeGroup({ viewer_role: "member" });
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+
+    fetchMock.mockResolvedValueOnce(mockJsonResponse(adminGroup));
+    const { unmount } = renderWithProviders(
+      <GroupDetailsDrawer open conversationId="grp-1" onClose={vi.fn()} />,
+    );
+    await screen.findByText("Study Group");
+    expect(screen.getByRole("button", { name: "Leave group" })).toBeTruthy();
+    unmount();
+
+    fetchMock.mockResolvedValueOnce(mockJsonResponse(memberGroup));
+    renderWithProviders(
+      <GroupDetailsDrawer open conversationId="grp-1" onClose={vi.fn()} />,
+    );
+    await screen.findByText("Study Group");
+    expect(screen.getByRole("button", { name: "Leave group" })).toBeTruthy();
+  });
+
+  it("opens Leave group confirmation dialog where Cancel and Escape are no-ops", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const qc = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+        mutations: { retry: false },
+      },
+    });
+    qc.setQueryData([...GROUP_DETAIL_QUERY_KEY, "grp-1"], makeGroup({ viewer_role: "member" }));
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+
+    renderWithProviders(
+      <GroupDetailsDrawer open conversationId="grp-1" onClose={onClose} />,
+      qc,
+    );
+
+    const leaveTrigger = screen.getByRole("button", { name: "Leave group" });
+    await user.click(leaveTrigger);
+
+    const confirmDialog = await screen.findByRole("alertdialog");
+    expect(confirmDialog.textContent).toContain("Leave group?");
+    expect(confirmDialog.textContent).toContain(
+      "Leave Study Group? You will no longer receive new messages, and you can still read past history until you remove it from your sidebar.",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await user.click(leaveTrigger);
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("confirms Leave group, updates caches preserving unread, clears draft/reply, and closes drawer", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const qc = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+        mutations: { retry: false },
+      },
+    });
+    qc.setQueryData([...GROUP_DETAIL_QUERY_KEY, "grp-1"], makeGroup({ viewer_role: "member" }));
+    qc.setQueryData([...CONVERSATIONS_QUERY_KEY, "all"], {
+      items: [
+        {
+          id: "grp-1",
+          type: "group",
+          title: "Study Group",
+          partner: null,
+          created_at: "2026-12-29T10:00:00Z",
+          last_message_at: "2026-12-29T10:00:00Z",
+          effective_activity_at: "2026-12-29T10:00:00Z",
+          unread_count: 3,
+          can_modify_messages: true,
+          active_member_count: 2,
+          viewer_role: "member",
+          membership_status: "active",
+        } satisfies ConversationSummaryResponse,
+      ],
+      has_more: false,
+      next_cursor: null,
+    });
+
+    useDraftStore.getState().setDraft("grp-1", "unsent draft");
+    useDraftStore.getState().setReplyTarget("grp-1", {
+      messageId: "m-1",
+      seq: 1,
+      senderId: "u-admin",
+      senderDisplayName: "Elena",
+      bodySnippet: "hello",
+    });
+
+    const departedSummary: ConversationSummaryResponse = {
+      id: "grp-1",
+      type: "group",
+      title: "Study Group",
+      partner: null,
+      created_at: "2026-12-29T10:00:00Z",
+      last_message_at: "2026-12-29T10:15:00Z",
+      effective_activity_at: "2026-12-29T10:15:00Z",
+      last_message_preview: "Elena left",
+      last_message_kind: "system_notice",
+      unread_count: 3,
+      can_modify_messages: false,
+      group_description: null,
+      active_member_count: null,
+      viewer_role: null,
+      membership_status: "left",
+    };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      mockJsonResponse({
+        conversation: departedSummary,
+        system_notice: {
+          id: "n-left",
+          seq: 5,
+          conversation_id: "grp-1",
+          kind: "system_notice",
+          system_notice_type: "member_left",
+          sender_id: "u-admin",
+          sender_display_name: "Elena",
+          body: "Elena left",
+          created_at: "2026-12-29T10:15:00Z",
+        },
+      }),
+    );
+
+    renderWithProviders(
+      <GroupDetailsDrawer open conversationId="grp-1" onClose={onClose} />,
+      qc,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Leave group" }));
+    const confirmButtons = screen.getAllByRole("button", { name: "Leave group" });
+    await user.click(confirmButtons[confirmButtons.length - 1]!);
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/conversations/grp-1/leave"),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(useDraftStore.getState().drafts["grp-1"]).toBeUndefined();
+    expect(useDraftStore.getState().replyTargets["grp-1"]).toBeUndefined();
+    expect(qc.getQueryData([...GROUP_DETAIL_QUERY_KEY, "grp-1"])).toBeUndefined();
+    const list = qc.getQueryData<{ items: ConversationSummaryResponse[] }>([
+      ...CONVERSATIONS_QUERY_KEY,
+      "all",
+    ]);
+    expect(list?.items[0]?.membership_status).toBe("left");
+    expect(list?.items[0]?.can_modify_messages).toBe(false);
+    expect(list?.items[0]?.active_member_count).toBeNull();
+    expect(list?.items[0]?.viewer_role).toBeNull();
+    expect(list?.items[0]?.unread_count).toBe(3);
+  });
+
+  it("surfaces honest alert error and keeps drawer open if Leave group fails", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const qc = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+        mutations: { retry: false },
+      },
+    });
+    qc.setQueryData([...GROUP_DETAIL_QUERY_KEY, "grp-1"], makeGroup({ viewer_role: "member" }));
+    useDraftStore.getState().setDraft("grp-1", "keep my draft");
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      mockJsonResponse(
+        {
+          error: {
+            code: "group_member_not_active",
+            message: "You are no longer an active member of this group.",
+          },
+        },
+        409,
+      ),
+    );
+
+    renderWithProviders(
+      <GroupDetailsDrawer open conversationId="grp-1" onClose={onClose} />,
+      qc,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Leave group" }));
+    const confirmButtons = screen.getAllByRole("button", { name: "Leave group" });
+    await user.click(confirmButtons[confirmButtons.length - 1]!);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("You are no longer an active member of this group.");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useDraftStore.getState().drafts["grp-1"]).toBe("keep my draft");
   });
 });

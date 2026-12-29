@@ -13,6 +13,7 @@ from app.core.rate_limit import (
     CONVERSATION_READ_USER_RULE,
     DM_OPEN_USER_RULE,
     GROUP_CREATE_USER_RULE,
+    GROUP_LEAVE_USER_RULE,
     GROUP_MEMBER_REMOVE_USER_RULE,
     GROUP_MEMBERS_ADD_USER_RULE,
     GROUP_UPDATE_USER_RULE,
@@ -38,6 +39,7 @@ from app.modules.conversations.domain.entities import (
     GroupDetail,
     GroupRole,
     HideConversationResult,
+    LeaveGroupResult,
     OpenDmResult,
     ParticipantVisibility,
     ReadStateResult,
@@ -748,6 +750,216 @@ class ConversationsService:
             system_notice_body=notice_body,
             system_notice_created_at=effective_now,
             actor_display_name=actor_display_name,
+        )
+
+    async def leave_group(
+        self,
+        *,
+        current_user_id: UUID,
+        actor_display_name: str,
+        raw_conversation_id: str,
+    ) -> LeaveGroupResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"group_leave:user:{current_user_id}",
+                GROUP_LEAVE_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        locked = await self._repo.lock_group_and_get_active_members(conversation_id=conversation_id)
+        if locked is None:
+            raise ConversationUnavailableError()
+        group_name, group_description, created_at, current_last_message_at, active_roles = locked
+
+        caller_role = active_roles.get(current_user_id)
+        if caller_role is None:
+            leave_state = await self._repo.get_group_member_leave_state(
+                conversation_id=conversation_id,
+                user_id=current_user_id,
+            )
+            if leave_state is None or leave_state[1] is not None:
+                raise ConversationUnavailableError()
+            raise GroupMemberNotActiveError("You are no longer an active member of this group.")
+
+        now_utc = datetime.now(UTC)
+        (
+            effective_now,
+            left_notice_id,
+            left_notice_seq,
+            left_notice_body,
+            promoted_user_id,
+            promoted_display_name,
+            promoted_notice_id,
+            promoted_notice_seq,
+            promoted_notice_body,
+        ) = await self._repo.leave_group(
+            conversation_id=conversation_id,
+            caller_id=current_user_id,
+            caller_display_name=actor_display_name,
+            caller_was_admin=caller_role == "admin",
+            group_name=group_name,
+            created_at=created_at,
+            current_last_message_at=current_last_message_at,
+            now_utc=now_utc,
+        )
+        await self._session.commit()
+
+        members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
+        remaining_active_ids = [member.id for member in members]
+        remaining_roles_after: dict[UUID, GroupRole] = {
+            member.id: member.role for member in members
+        }
+        departed_summary = await self._repo.get_conversation_for_member(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+        )
+        if departed_summary is None:
+            raise ConversationUnavailableError()
+
+        if self._realtime_broker is not None:
+            left_notice_payload = MessageItemPayload(
+                id=left_notice_id,
+                seq=left_notice_seq,
+                conversation_id=conversation_id,
+                sender_id=current_user_id,
+                sender_display_name=actor_display_name,
+                body=left_notice_body,
+                created_at=effective_now,
+                kind="system_notice",
+                system_notice_type="member_left",
+            )
+            # 1. Notify leaver with read_only_for_viewer=True (never exposing promotion)
+            try:
+                leaver_event = build_event_envelope(
+                    "group_updated",
+                    GroupUpdatedPayload(
+                        conversation_id=conversation_id,
+                        action="member_left",
+                        group_name=group_name,
+                        group_description=None,
+                        read_only_for_viewer=True,
+                        active_member_count=None,
+                        viewer_role=None,
+                        membership_status="left",
+                        system_notice=left_notice_payload,
+                        effective_activity_at=effective_now,
+                        affected_user_ids=[current_user_id],
+                    ),
+                )
+                await self._realtime_broker.publish_to_user(current_user_id, leaver_event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for group_updated",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "group_updated",
+                        "conversation_id": str(conversation_id),
+                    },
+                )
+
+            # 2. Notify remaining active members of member_left
+            for viewer_id in remaining_active_ids:
+                role_at_leave: GroupRole = (
+                    "member"
+                    if promoted_user_id is not None and viewer_id == promoted_user_id
+                    else remaining_roles_after[viewer_id]
+                )
+                try:
+                    event = build_event_envelope(
+                        "group_updated",
+                        GroupUpdatedPayload(
+                            conversation_id=conversation_id,
+                            action="member_left",
+                            group_name=group_name,
+                            group_description=group_description,
+                            read_only_for_viewer=False,
+                            active_member_count=len(members),
+                            viewer_role=role_at_leave,
+                            membership_status="active",
+                            system_notice=left_notice_payload,
+                            effective_activity_at=effective_now,
+                            affected_user_ids=[current_user_id],
+                        ),
+                    )
+                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
+                except Exception:
+                    logger.warning(
+                        "Post-commit realtime publish failed for group_updated",
+                        extra={
+                            "event": "realtime_publish_failed",
+                            "event_type": "group_updated",
+                            "conversation_id": str(conversation_id),
+                        },
+                    )
+
+            # 3. Notify remaining active members of automatic Admin promotion if it occurred
+            if (
+                promoted_user_id is not None
+                and promoted_display_name is not None
+                and promoted_notice_id is not None
+                and promoted_notice_seq is not None
+                and promoted_notice_body is not None
+            ):
+                promo_notice_payload = MessageItemPayload(
+                    id=promoted_notice_id,
+                    seq=promoted_notice_seq,
+                    conversation_id=conversation_id,
+                    sender_id=promoted_user_id,
+                    sender_display_name=promoted_display_name,
+                    body=promoted_notice_body,
+                    created_at=effective_now,
+                    kind="system_notice",
+                    system_notice_type="member_promoted",
+                )
+                for viewer_id in remaining_active_ids:
+                    try:
+                        promo_event = build_event_envelope(
+                            "group_updated",
+                            GroupUpdatedPayload(
+                                conversation_id=conversation_id,
+                                action="role_promoted",
+                                group_name=group_name,
+                                group_description=group_description,
+                                read_only_for_viewer=False,
+                                active_member_count=len(members),
+                                viewer_role=remaining_roles_after[viewer_id],
+                                membership_status="active",
+                                system_notice=promo_notice_payload,
+                                effective_activity_at=effective_now,
+                                affected_user_ids=[promoted_user_id],
+                            ),
+                        )
+                        await self._realtime_broker.publish_to_user(
+                            viewer_id, promo_event.to_dict()
+                        )
+                    except Exception:
+                        logger.warning(
+                            "Post-commit realtime publish failed for group_updated",
+                            extra={
+                                "event": "realtime_publish_failed",
+                                "event_type": "group_updated",
+                                "conversation_id": str(conversation_id),
+                            },
+                        )
+
+        return LeaveGroupResult(
+            departed_summary=departed_summary,
+            left_notice_id=left_notice_id,
+            left_notice_seq=left_notice_seq,
+            left_notice_body=left_notice_body,
+            left_notice_created_at=effective_now,
+            effective_activity_at=effective_now,
+            remaining_active_member_ids=remaining_active_ids,
+            remaining_active_member_count=len(members),
+            promoted_user_id=promoted_user_id,
+            promoted_display_name=promoted_display_name,
+            promoted_notice_id=promoted_notice_id,
+            promoted_notice_seq=promoted_notice_seq,
+            promoted_notice_body=promoted_notice_body,
+            promoted_notice_created_at=None if promoted_notice_id is None else effective_now,
+            leaver_display_name=actor_display_name,
         )
 
     async def list_visible_dms(

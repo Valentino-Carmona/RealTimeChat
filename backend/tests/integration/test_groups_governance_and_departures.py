@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import GROUP_MEMBER_REMOVE_USER_RULE
+from app.core.rate_limit import GROUP_LEAVE_USER_RULE, GROUP_MEMBER_REMOVE_USER_RULE
 from app.modules.accounts.api.dependencies import get_realtime_broker
 from app.modules.accounts.domain.entities import normalize_directory_query
 from app.modules.blocking.infrastructure.repository import BlockingRepository
@@ -712,3 +712,437 @@ async def test_remove_group_member_authorization_errors_and_rate_limit(
     assert throttled.status_code == 429
     assert throttled.json()["error"]["code"] == "rate_limited"
     assert "retry-after" in {k.lower() for k in throttled.headers}
+
+
+@pytest.mark.asyncio
+async def test_leave_group_regular_member_closes_interval_and_scopes_ws(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    app: FastAPI,
+) -> None:
+    spy = _SpyRealtimeBroker()
+    app.dependency_overrides[get_realtime_broker] = lambda: spy
+    try:
+        alice_id, alice_tok = await _register_and_login(
+            client, email="l_reg_alice@example.com", username="l_reg_alice", display_name="Alice"
+        )
+        bob_id, bob_tok = await _register_and_login(
+            client, email="l_reg_bob@example.com", username="l_reg_bob", display_name="Bob"
+        )
+        carol_id, carol_tok = await _register_and_login(
+            client, email="l_reg_carol@example.com", username="l_reg_carol", display_name="Carol"
+        )
+
+        create_resp = await client.post(
+            "/api/v1/conversations/groups",
+            headers=_auth(alice_tok),
+            json={
+                "name": "Alpha Crew",
+                "description": "Private team desc",
+                "member_ids": [str(bob_id), str(carol_id)],
+            },
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        cid = create_resp.json()["conversation"]["id"]
+
+        # Send one message from Alice so Bob has unread_count=1 before leaving
+        msg_resp = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "Pre-leave ping"},
+        )
+        assert msg_resp.status_code == 201, msg_resp.text
+
+        spy.clear()
+
+        leave_resp = await client.post(
+            f"/api/v1/conversations/{cid}/leave",
+            headers=_auth(bob_tok),
+        )
+        assert leave_resp.status_code == 200, leave_resp.text
+        data = leave_resp.json()
+
+        conv = data["conversation"]
+        assert conv["id"] == cid
+        assert conv["title"] == "Alpha Crew"
+        assert conv["group_description"] is None
+        assert conv["active_member_count"] is None
+        assert conv["viewer_role"] is None
+        assert conv["membership_status"] == "left"
+        assert conv["can_modify_messages"] is False
+        assert conv["unread_count"] == 1
+        assert conv["last_message_preview"] == "Bob left"
+        assert conv["last_message_kind"] == "system_notice"
+
+        notice = data["system_notice"]
+        assert notice["kind"] == "system_notice"
+        assert notice["system_notice_type"] == "member_left"
+        assert notice["sender_id"] == str(bob_id)
+        assert notice["body"] == "Bob left"
+        left_seq = int(notice["seq"])
+
+        # DB interval closed + frozen snapshot
+        iv_row = (
+            await db_session.execute(
+                text(
+                    """
+                    SELECT end_seq, end_at, is_discarded
+                    FROM group_membership_intervals
+                    WHERE conversation_id = :cid AND user_id = :uid
+                    """
+                ),
+                {"cid": UUID(cid), "uid": bob_id},
+            )
+        ).one()
+        assert iv_row.end_seq == left_seq
+        assert iv_row.end_at is not None
+        assert iv_row.is_discarded is False
+
+        cm_row = (
+            await db_session.execute(
+                text(
+                    """
+                    SELECT status, role, departed_group_name_snapshot, departed_last_activity_at
+                    FROM conversation_members
+                    WHERE conversation_id = :cid AND user_id = :uid
+                    """
+                ),
+                {"cid": UUID(cid), "uid": bob_id},
+            )
+        ).one()
+        assert cm_row.status == "left"
+        assert cm_row.role == "member"
+        assert cm_row.departed_group_name_snapshot == "Alpha Crew"
+        assert cm_row.departed_last_activity_at is not None
+
+        # WS scoping: Alice & Carol get active member_left; Bob gets read_only_for_viewer=True
+        alice_events = [e for uid, e in spy.events if uid == alice_id]
+        carol_events = [e for uid, e in spy.events if uid == carol_id]
+        bob_events = [e for uid, e in spy.events if uid == bob_id]
+        assert len(alice_events) == 1
+        assert alice_events[0]["type"] == "group_updated"
+        assert alice_events[0]["payload"]["action"] == "member_left"
+        assert alice_events[0]["payload"]["read_only_for_viewer"] is False
+        assert alice_events[0]["payload"]["active_member_count"] == 2
+        assert alice_events[0]["payload"]["viewer_role"] == "admin"
+        assert alice_events[0]["payload"]["membership_status"] == "active"
+
+        assert len(carol_events) == 1
+        assert carol_events[0]["payload"]["viewer_role"] == "member"
+        assert carol_events[0]["payload"]["active_member_count"] == 2
+
+        assert len(bob_events) == 1
+        assert bob_events[0]["type"] == "group_updated"
+        assert bob_events[0]["payload"]["action"] == "member_left"
+        assert bob_events[0]["payload"]["read_only_for_viewer"] is True
+        assert bob_events[0]["payload"]["active_member_count"] is None
+        assert bob_events[0]["payload"]["viewer_role"] is None
+        assert bob_events[0]["payload"]["membership_status"] == "left"
+        assert bob_events[0]["payload"]["group_description"] is None
+
+        # Post-departure messages never reach Bob
+        spy.clear()
+        post_msg = await client.post(
+            f"/api/v1/conversations/{cid}/messages",
+            headers=_auth(alice_tok),
+            json={"body": "Secret after Bob left"},
+        )
+        assert post_msg.status_code == 201
+        bob_post_events = [e for uid, e in spy.events if uid == bob_id]
+        assert bob_post_events == []
+
+        # Carol's feed shows Bob left; Bob's feed ends at Bob left
+        carol_feed = await client.get(
+            f"/api/v1/conversations/{cid}/messages", headers=_auth(carol_tok)
+        )
+        assert carol_feed.status_code == 200
+        assert any(m["body"] == "Secret after Bob left" for m in carol_feed.json()["items"])
+
+        bob_feed = await client.get(f"/api/v1/conversations/{cid}/messages", headers=_auth(bob_tok))
+        assert bob_feed.status_code == 200
+        bob_bodies = [m["body"] for m in bob_feed.json()["items"]]
+        assert "Bob left" in bob_bodies
+        assert "Secret after Bob left" not in bob_bodies
+    finally:
+        app.dependency_overrides.pop(get_realtime_broker, None)
+
+
+@pytest.mark.asyncio
+async def test_leave_group_sole_admin_auto_promotion_tie_breaker_and_isolation(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    app: FastAPI,
+) -> None:
+    spy = _SpyRealtimeBroker()
+    app.dependency_overrides[get_realtime_broker] = lambda: spy
+    try:
+        admin_id, admin_tok = await _register_and_login(
+            client, email="l_suc_admin@example.com", username="l_suc_admin", display_name="Alice"
+        )
+        bob_id, bob_tok = await _register_and_login(
+            client, email="l_suc_bob@example.com", username="l_suc_bob", display_name="Bob"
+        )
+        carol_id, carol_tok = await _register_and_login(
+            client, email="l_suc_carol@example.com", username="l_suc_carol", display_name="Carol"
+        )
+
+        # Case A: Same-batch joined_at tie-breaker uses joined_order_seq (Carol < Bob)
+        tie_resp = await client.post(
+            "/api/v1/conversations/groups",
+            headers=_auth(admin_tok),
+            json={"name": "Tie Breaker", "member_ids": [str(bob_id), str(carol_id)]},
+        )
+        assert tie_resp.status_code == 201, tie_resp.text
+        tie_cid = tie_resp.json()["conversation"]["id"]
+        same_ts = datetime.now(UTC) - timedelta(hours=2)
+        await db_session.execute(
+            text(
+                """
+                UPDATE conversation_members
+                SET joined_at = :ts,
+                    joined_order_seq = CASE WHEN user_id = :carol_id THEN 10 ELSE 20 END
+                WHERE conversation_id = :cid AND user_id IN (:bob_id, :carol_id)
+                """
+            ),
+            {"ts": same_ts, "cid": UUID(tie_cid), "bob_id": bob_id, "carol_id": carol_id},
+        )
+        await db_session.commit()
+        spy.clear()
+        tie_leave = await client.post(
+            f"/api/v1/conversations/{tie_cid}/leave", headers=_auth(admin_tok)
+        )
+        assert tie_leave.status_code == 200, tie_leave.text
+        tie_carol_events = [e for uid, e in spy.events if uid == carol_id]
+        assert [e["payload"]["action"] for e in tie_carol_events] == [
+            "member_left",
+            "role_promoted",
+        ]
+        assert tie_carol_events[1]["payload"]["viewer_role"] == "admin"
+        assert tie_carol_events[1]["payload"]["system_notice"]["body"] == "Carol became Admin"
+
+        # Case B: Re-added member uses current-membership seniority
+        create_resp = await client.post(
+            "/api/v1/conversations/groups",
+            headers=_auth(admin_tok),
+            json={"name": "Succession Lab", "member_ids": [str(bob_id), str(carol_id)]},
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        cid = create_resp.json()["conversation"]["id"]
+
+        # Force identical joined_at for Bob and Carol, with Bob having lower joined_order_seq
+        await db_session.execute(
+            text(
+                """
+                UPDATE conversation_members
+                SET joined_at = :ts,
+                    joined_order_seq = CASE WHEN user_id = :bob_id THEN 30 ELSE 40 END
+                WHERE conversation_id = :cid AND user_id IN (:bob_id, :carol_id)
+                """
+            ),
+            {"ts": same_ts, "cid": UUID(cid), "bob_id": bob_id, "carol_id": carol_id},
+        )
+        await db_session.commit()
+
+        # Bob leaves and gets re-added -> Carol now has older current-membership seniority
+        assert (
+            await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
+        ).status_code == 200
+        readd_resp = await client.post(
+            f"/api/v1/conversations/{cid}/members",
+            headers=_auth(admin_tok),
+            json={"user_ids": [str(bob_id)]},
+        )
+        assert readd_resp.status_code == 200, readd_resp.text
+
+        spy.clear()
+
+        # Sole Admin Alice leaves -> Carol MUST become Admin (not re-added Bob)
+        leave_resp = await client.post(
+            f"/api/v1/conversations/{cid}/leave",
+            headers=_auth(admin_tok),
+        )
+        assert leave_resp.status_code == 200, leave_resp.text
+        leave_data = leave_resp.json()
+        assert leave_data["system_notice"]["system_notice_type"] == "member_left"
+        assert leave_data["system_notice"]["body"] == "Alice left"
+        assert "became Admin" not in leave_data["conversation"]["last_message_preview"]
+
+        # Leaver WS stream MUST exclude promotion event/notice
+        alice_events = [e for uid, e in spy.events if uid == admin_id]
+        assert len(alice_events) == 1
+        assert alice_events[0]["payload"]["action"] == "member_left"
+        assert alice_events[0]["payload"]["read_only_for_viewer"] is True
+
+        # Remaining active members receive member_left then role_promoted in order
+        carol_events = [e for uid, e in spy.events if uid == carol_id]
+        assert [e["payload"]["action"] for e in carol_events] == ["member_left", "role_promoted"]
+        assert carol_events[0]["payload"]["viewer_role"] == "member"
+        assert carol_events[1]["payload"]["viewer_role"] == "admin"
+        assert (
+            carol_events[1]["payload"]["system_notice"]["system_notice_type"] == "member_promoted"
+        )
+        assert carol_events[1]["payload"]["system_notice"]["body"] == "Carol became Admin"
+        assert carol_events[1]["payload"]["active_member_count"] == 2
+
+        bob_events = [e for uid, e in spy.events if uid == bob_id]
+        assert [e["payload"]["action"] for e in bob_events] == ["member_left", "role_promoted"]
+        assert bob_events[1]["payload"]["viewer_role"] == "member"
+
+        # Leaver history excludes promotion notice (end_seq = left_notice_seq < promo_seq)
+        alice_feed = await client.get(
+            f"/api/v1/conversations/{cid}/messages", headers=_auth(admin_tok)
+        )
+        assert alice_feed.status_code == 200
+        alice_bodies = [m["body"] for m in alice_feed.json()["items"]]
+        assert "Alice left" in alice_bodies
+        assert "Carol became Admin" not in alice_bodies
+
+        # Carol immediately has Admin access via GET .../group
+        carol_detail = await client.get(
+            f"/api/v1/conversations/{cid}/group", headers=_auth(carol_tok)
+        )
+        assert carol_detail.status_code == 200
+        assert carol_detail.json()["viewer_role"] == "admin"
+
+        # Now Carol leaves 2->1 -> Bob automatically becomes sole Admin of open 1-member group
+        spy.clear()
+        c_leave = await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(carol_tok))
+        assert c_leave.status_code == 200
+        bob_detail = await client.get(f"/api/v1/conversations/{cid}/group", headers=_auth(bob_tok))
+        assert bob_detail.status_code == 200
+        assert bob_detail.json()["viewer_role"] == "admin"
+        assert bob_detail.json()["active_member_count"] == 1
+
+        # Now Bob leaves 1->0 -> clean exit with zero promotion notices after leaving
+        spy.clear()
+        b_leave = await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
+        assert b_leave.status_code == 200
+        b_left_seq = int(b_leave.json()["system_notice"]["seq"])
+        promo_after_zero_count = (
+            await db_session.execute(
+                text(
+                    """
+                    SELECT COUNT(*)::int
+                    FROM messages
+                    WHERE conversation_id = :cid
+                      AND system_notice_type = 'member_promoted'
+                      AND seq > :b_left_seq
+                    """
+                ),
+                {"cid": UUID(cid), "b_left_seq": b_left_seq},
+            )
+        ).scalar_one()
+        assert promo_after_zero_count == 0
+    finally:
+        app.dependency_overrides.pop(get_realtime_broker, None)
+
+
+@pytest.mark.asyncio
+async def test_leave_group_multi_admin_no_transfer_and_error_paths(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    app: FastAPI,
+    rate_limiter: Any,
+) -> None:
+    spy = _SpyRealtimeBroker()
+    app.dependency_overrides[get_realtime_broker] = lambda: spy
+    try:
+        alice_id, alice_tok = await _register_and_login(
+            client, email="l_err_alice@example.com", username="l_err_alice", display_name="Alice"
+        )
+        bob_id, _ = await _register_and_login(
+            client, email="l_err_bob@example.com", username="l_err_bob", display_name="Bob"
+        )
+        outsider_id, outsider_tok = await _register_and_login(
+            client, email="l_err_out@example.com", username="l_err_out", display_name="Out"
+        )
+
+        create_resp = await client.post(
+            "/api/v1/conversations/groups",
+            headers=_auth(alice_tok),
+            json={"name": "Multi Admin", "member_ids": [str(bob_id)]},
+        )
+        assert create_resp.status_code == 201
+        cid = create_resp.json()["conversation"]["id"]
+
+        # Promote Bob directly in DB to simulate coexisting Admins before US3 API exists
+        await db_session.execute(
+            text(
+                "UPDATE conversation_members SET role = 'admin' "
+                "WHERE conversation_id = :cid AND user_id = :bob_id"
+            ),
+            {"cid": UUID(cid), "bob_id": bob_id},
+        )
+        await db_session.commit()
+
+        # Open a DM for 404 verification
+        dm_resp = await client.post(
+            "/api/v1/conversations/dm",
+            headers=_auth(alice_tok),
+            json={"recipient_id": str(outsider_id)},
+        )
+        assert dm_resp.status_code in (200, 201)
+        dm_id = dm_resp.json()["conversation"]["id"]
+
+        # 401 unauthenticated
+        assert (await client.post(f"/api/v1/conversations/{cid}/leave")).status_code == 401
+
+        # 404 outsider and DM
+        out_leave = await client.post(
+            f"/api/v1/conversations/{cid}/leave", headers=_auth(outsider_tok)
+        )
+        assert out_leave.status_code == 404
+        assert out_leave.json()["error"]["code"] == "conversation_unavailable"
+
+        dm_leave = await client.post(
+            f"/api/v1/conversations/{dm_id}/leave", headers=_auth(alice_tok)
+        )
+        assert dm_leave.status_code == 404
+        assert dm_leave.json()["error"]["code"] == "conversation_unavailable"
+
+        # Multi-admin leave performs zero automatic promotion
+        spy.clear()
+        ok_leave = await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(alice_tok))
+        assert ok_leave.status_code == 200
+        bob_events = [e for uid, e in spy.events if uid == bob_id]
+        assert [e["payload"]["action"] for e in bob_events] == ["member_left"]
+        assert bob_events[0]["payload"]["viewer_role"] == "admin"
+
+        # 409 group_member_not_active on stale double-leave
+        dup_leave = await client.post(
+            f"/api/v1/conversations/{cid}/leave", headers=_auth(alice_tok)
+        )
+        assert dup_leave.status_code == 409
+        assert dup_leave.json()["error"]["code"] == "group_member_not_active"
+
+        # 404 after sidebar_removed_at is set
+        await db_session.execute(
+            text(
+                "UPDATE conversation_members "
+                "SET sidebar_removed_at = GREATEST(NOW(), left_at), is_hidden = TRUE "
+                "WHERE conversation_id = :cid AND user_id = :alice_id"
+            ),
+            {"cid": UUID(cid), "alice_id": alice_id},
+        )
+        await db_session.commit()
+        removed_leave = await client.post(
+            f"/api/v1/conversations/{cid}/leave", headers=_auth(alice_tok)
+        )
+        assert removed_leave.status_code == 404
+        assert removed_leave.json()["error"]["code"] == "conversation_unavailable"
+
+        # Exhaust GROUP_LEAVE_USER_RULE (15/60s) -> 429 rate_limited
+        rate_limiter.reset_all()
+        for _ in range(GROUP_LEAVE_USER_RULE.max_attempts):
+            resp = await client.post(
+                f"/api/v1/conversations/{cid}/leave", headers=_auth(outsider_tok)
+            )
+            assert resp.status_code == 404
+        throttled = await client.post(
+            f"/api/v1/conversations/{cid}/leave", headers=_auth(outsider_tok)
+        )
+        assert throttled.status_code == 429
+        assert throttled.json()["error"]["code"] == "rate_limited"
+        assert "retry-after" in {k.lower() for k in throttled.headers}
+    finally:
+        app.dependency_overrides.pop(get_realtime_broker, None)

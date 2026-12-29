@@ -17,6 +17,7 @@ from app.modules.conversations.domain.entities import (
     GroupMemberEntry,
     GroupRole,
     HideConversationResult,
+    LeaveGroupResult,
     MembershipStatus,
     OpenDmResult,
     ReadStateResult,
@@ -371,5 +372,31 @@ class RemoveGroupMemberResponse(BaseModel):
                 sender_display_name=result.actor_display_name,
                 body=result.system_notice_body,
                 created_at=result.system_notice_created_at,
+            ),
+        )
+
+
+class LeaveGroupResponse(BaseModel):
+    conversation: ConversationSummaryResponse
+    system_notice: GroupSystemNoticeResponse
+
+    @classmethod
+    def from_result(
+        cls,
+        result: LeaveGroupResult,
+        *,
+        actor_id: UUID,
+    ) -> LeaveGroupResponse:
+        return cls(
+            conversation=ConversationSummaryResponse.from_entity(result.departed_summary),
+            system_notice=GroupSystemNoticeResponse(
+                id=result.left_notice_id,
+                seq=result.left_notice_seq,
+                conversation_id=result.departed_summary.id,
+                system_notice_type="member_left",
+                sender_id=actor_id,
+                sender_display_name=result.leaver_display_name,
+                body=result.left_notice_body,
+                created_at=result.left_notice_created_at,
             ),
         )
