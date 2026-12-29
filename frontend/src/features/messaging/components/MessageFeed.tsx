@@ -318,7 +318,7 @@ export function MessageFeed({
       const prevIdx = items.findIndex((item) => item.id === prevLast);
       const newlyAppended = prevIdx >= 0 ? items.slice(prevIdx + 1) : lastItem ? [lastItem] : [];
       const incomingCount = newlyAppended.filter(
-        (item) => !(item.kind === "user_message" && item.senderId === currentUserId),
+        (item) => item.kind === "user_message" && item.senderId !== currentUserId,
       ).length;
 
       const distanceFromBottom =

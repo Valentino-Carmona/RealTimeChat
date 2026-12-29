@@ -44,6 +44,9 @@ USER_BLOCKS_LIST_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
 MESSAGE_EDIT_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
 MESSAGE_DELETE_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
 MESSAGE_SEARCH_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
+GROUP_CREATE_USER_RULE = RateLimitRule(max_attempts=10, window_seconds=60)
+GROUP_UPDATE_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
+GROUP_MEMBERS_ADD_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
 
 
 class RateLimiter(Protocol):

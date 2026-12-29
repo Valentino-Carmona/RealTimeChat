@@ -142,7 +142,10 @@ export function CombinedSidebarSearch({
                   </h3>
                   <ul className="flex min-w-0 flex-col gap-1">
                     {conversations.map((conversation) => {
-                      const title = conversation.title ?? conversation.partner.display_name;
+                      const title =
+                        conversation.title ??
+                        conversation.partner?.display_name ??
+                        "Group";
                       return (
                         <li key={conversation.id} className="min-w-0">
                           <button
@@ -154,7 +157,7 @@ export function CombinedSidebarSearch({
                             <span className="w-full truncate whitespace-pre text-sm font-medium leading-snug text-foreground">
                               {title}
                             </span>
-                            {conversation.type !== "group" && (
+                            {conversation.type !== "group" && conversation.partner && (
                               <span className="w-full truncate text-xs leading-snug text-muted-foreground">
                                 @{conversation.partner.username}
                               </span>

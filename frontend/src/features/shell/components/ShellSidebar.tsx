@@ -1,5 +1,5 @@
-import { EyeOff, LogOut, MessageSquare, Settings } from "lucide-react";
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { EyeOff, LogOut, MessageSquare, Settings, Users } from "lucide-react";
+import { useEffect, useRef, type ReactNode, type Ref, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import type { UserProfile } from "@/features/accounts/types";
@@ -33,6 +33,8 @@ export interface ShellSidebarProps {
   onHideConversation?: (conversationId: string) => void;
   isHidingConversation?: boolean;
   onMenuOpenChange?: (open: boolean) => void;
+  onOpenCreateGroup?: () => void;
+  createGroupButtonRef?: RefObject<HTMLButtonElement | null>;
 }
 
 const FILTER_EMPTY_STATE: Record<
@@ -45,7 +47,7 @@ const FILTER_EMPTY_STATE: Record<
   },
   groups: {
     heading: "No groups yet",
-    description: "Groups will appear here when you join one.",
+    description: "Create a group or wait to be added to one.",
   },
   unread: {
     heading: "You're all caught up",
@@ -74,6 +76,8 @@ export function ShellSidebar({
   onHideConversation,
   isHidingConversation = false,
   onMenuOpenChange,
+  onOpenCreateGroup,
+  createGroupButtonRef,
 }: ShellSidebarProps) {
   const isDesktop = viewportMode === "desktop";
   const Landmark = isDesktop ? "aside" : "main";
@@ -136,6 +140,19 @@ export function ShellSidebar({
           aria-label="Account actions"
           className="flex flex-wrap items-center gap-2"
         >
+          {onOpenCreateGroup && (
+            <Button
+              ref={createGroupButtonRef}
+              variant="outline"
+              size="sm"
+              type="button"
+              className="min-h-11 shrink-0 focus-visible:ring-offset-card"
+              onClick={onOpenCreateGroup}
+            >
+              <Users aria-hidden="true" className="h-4 w-4" />
+              <span>New group</span>
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -225,12 +242,27 @@ export function ShellSidebar({
                   ? formatSidebarActivityTime(conversation.effectiveActivityAt)
                   : "";
                 const rawPreview = conversation.lastMessagePreview ?? "";
-                const isOwnLatestDm =
-                  conversation.type !== "group" &&
-                  Boolean(rawPreview) &&
-                  !conversation.lastMessageIsDeleted &&
-                  conversation.lastMessageSenderId === user.id;
-                const previewText = isOwnLatestDm ? `You: ${rawPreview}` : rawPreview;
+                let previewText = rawPreview;
+                if (rawPreview) {
+                  if (conversation.type === "group") {
+                    if (conversation.lastMessageKind === "system_notice") {
+                      previewText = rawPreview;
+                    } else if (conversation.lastMessageIsDeleted) {
+                      previewText = "This message was deleted";
+                    } else if (conversation.lastMessageKind === "user_message") {
+                      if (conversation.lastMessageSenderId === user.id) {
+                        previewText = `You: ${rawPreview}`;
+                      } else if (conversation.lastMessageSenderDisplayName) {
+                        previewText = `${conversation.lastMessageSenderDisplayName}: ${rawPreview}`;
+                      }
+                    }
+                  } else if (
+                    !conversation.lastMessageIsDeleted &&
+                    conversation.lastMessageSenderId === user.id
+                  ) {
+                    previewText = `You: ${rawPreview}`;
+                  }
+                }
 
                 const showRowMenu = Boolean(onHideConversation) && conversation.type !== "group";
 

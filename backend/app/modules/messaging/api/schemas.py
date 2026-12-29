@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,14 +35,24 @@ class EditMessageRequest(BaseModel):
 class QuotedMessageResponse(BaseModel):
     id: UUID
     seq: int
-    sender_id: UUID
-    sender_display_name: str
+    sender_id: UUID | None
+    sender_display_name: str | None
     body_snippet: str | None
-    is_deleted: bool
+    is_deleted: bool | None
     is_visible_to_viewer: bool
 
     @classmethod
     def from_entity(cls, entity: QuotedMessageRecord) -> QuotedMessageResponse:
+        if not entity.is_visible_to_viewer:
+            return cls(
+                id=entity.id,
+                seq=entity.seq,
+                sender_id=None,
+                sender_display_name=None,
+                body_snippet=None,
+                is_deleted=None,
+                is_visible_to_viewer=False,
+            )
         return cls(
             id=entity.id,
             seq=entity.seq,
@@ -57,6 +68,8 @@ class MessageItemResponse(BaseModel):
     id: UUID
     seq: int
     conversation_id: UUID
+    kind: Literal["user_message", "system_notice"] = "user_message"
+    system_notice_type: str | None = None
     sender_id: UUID
     sender_display_name: str
     body: str
@@ -72,6 +85,8 @@ class MessageItemResponse(BaseModel):
             id=entity.id,
             seq=entity.seq,
             conversation_id=entity.conversation_id,
+            kind=entity.kind,
+            system_notice_type=entity.system_notice_type,
             sender_id=entity.sender_id,
             sender_display_name=entity.sender_display_name,
             body=entity.body,

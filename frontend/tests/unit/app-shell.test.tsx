@@ -311,7 +311,7 @@ describe("AppShell desktop split layout (T007)", () => {
       within(sidebar).getByRole("searchbox", { name: "Search conversations and users" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New group" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /manage display name/i })).not.toBeInTheDocument();
   });
@@ -1188,7 +1188,6 @@ describe("AppShell mobile focus, cold direct-link Back, and resize preservation 
 
 function assertNoFakeOrProhibitedControls(container: HTMLElement) {
   expect(within(container).queryByRole("textbox")).not.toBeInTheDocument();
-  expect(within(container).queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
   expect(within(container).queryByRole("button", { name: /send/i })).not.toBeInTheDocument();
   expect(
     within(container).queryByRole("button", { name: /attach|upload|image|photo|file|voice|audio|call|video|sticker|gif|emoji/i }),
@@ -2137,7 +2136,7 @@ describe("AppShell strict text-only media rejection (US5 - T054)", () => {
     await screen.findByRole("main", { name: "Active conversation" });
 
     expect(container.querySelector('input[type="file"]')).toBeNull();
-    expect(screen.queryByRole("button", { name: /new group/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New group" })).toBeInTheDocument();
     expect(
       screen.queryByRole("button", {
         name: /attach|upload|image|photo|\bfile\b|voice|record|audio|sticker|gif|call|video|reaction|emoji|pin|disappear|reply|thread|bold|italic|format/i,

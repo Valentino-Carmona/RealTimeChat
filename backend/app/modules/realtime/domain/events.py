@@ -20,11 +20,14 @@ EventType = Literal[
     "user_unblocked",
     "message_edited",
     "message_deleted",
+    "group_created",
     "group_updated",
+    "group_members_added",
 ]
 
 GroupAction = Literal[
     "renamed",
+    "description_updated",
     "member_added",
     "member_removed",
     "role_promoted",
@@ -108,7 +111,7 @@ class ConversationSnapshotPayload:
     id: UUID
     type: Literal["dm", "group"]
     title: str
-    partner: PartnerPayload
+    partner: PartnerPayload | None
     created_at: datetime
     last_message_at: datetime | None
     effective_activity_at: datetime
@@ -120,13 +123,18 @@ class ConversationSnapshotPayload:
     is_blocked_by_me: bool = False
     last_message_is_deleted: bool = False
     can_modify_messages: bool = True
+    group_description: str | None = None
+    active_member_count: int | None = None
+    viewer_role: Literal["admin", "member"] | None = None
+    last_message_sender_display_name: str | None = None
+    last_message_kind: Literal["user_message", "system_notice"] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": str(self.id),
             "type": self.type,
             "title": self.title,
-            "partner": self.partner.to_dict(),
+            "partner": None if self.partner is None else self.partner.to_dict(),
             "created_at": format_utc_timestamp(self.created_at),
             "last_message_at": (
                 None if self.last_message_at is None else format_utc_timestamp(self.last_message_at)
@@ -136,12 +144,17 @@ class ConversationSnapshotPayload:
             "last_message_sender_id": (
                 None if self.last_message_sender_id is None else str(self.last_message_sender_id)
             ),
+            "last_message_sender_display_name": self.last_message_sender_display_name,
+            "last_message_kind": self.last_message_kind,
             "unread_count": self.unread_count,
             "first_unread_seq": self.first_unread_seq,
             "last_read_seq": self.last_read_seq,
             "is_blocked_by_me": self.is_blocked_by_me,
             "last_message_is_deleted": self.last_message_is_deleted,
             "can_modify_messages": self.can_modify_messages,
+            "group_description": self.group_description,
+            "active_member_count": self.active_member_count,
+            "viewer_role": self.viewer_role,
         }
 
 
@@ -149,17 +162,17 @@ class ConversationSnapshotPayload:
 class QuotedMessagePayload:
     id: UUID
     seq: int
-    sender_id: UUID
-    sender_display_name: str
+    sender_id: UUID | None
+    sender_display_name: str | None
     body_snippet: str | None
-    is_deleted: bool
+    is_deleted: bool | None
     is_visible_to_viewer: bool
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": str(self.id),
             "seq": self.seq,
-            "sender_id": str(self.sender_id),
+            "sender_id": None if self.sender_id is None else str(self.sender_id),
             "sender_display_name": self.sender_display_name,
             "body_snippet": self.body_snippet,
             "is_deleted": self.is_deleted,
@@ -180,12 +193,16 @@ class MessageItemPayload:
     is_deleted: bool = False
     deleted_at: datetime | None = None
     quoted_message: QuotedMessagePayload | None = None
+    kind: Literal["user_message", "system_notice"] = "user_message"
+    system_notice_type: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": str(self.id),
             "seq": self.seq,
             "conversation_id": str(self.conversation_id),
+            "kind": self.kind,
+            "system_notice_type": self.system_notice_type,
             "sender_id": str(self.sender_id),
             "sender_display_name": self.sender_display_name,
             "body": self.body,
@@ -360,22 +377,72 @@ class SystemNoticePayload:
 
 
 @dataclass(frozen=True, slots=True)
+class GroupMemberPayload:
+    id: UUID
+    display_name: str
+    username: str
+    role: Literal["admin", "member"]
+    joined_at: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "display_name": self.display_name,
+            "username": self.username,
+            "role": self.role,
+            "joined_at": format_utc_timestamp(self.joined_at),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class GroupCreatedPayload:
+    conversation: ConversationSnapshotPayload
+    system_notice: MessageItemPayload
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation": self.conversation.to_dict(),
+            "system_notice": self.system_notice.to_dict(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class GroupUpdatedPayload:
     conversation_id: UUID
     action: GroupAction
     group_name: str
     read_only_for_viewer: bool
-    system_notice: SystemNoticePayload
+    system_notice: MessageItemPayload | SystemNoticePayload | None
     effective_activity_at: datetime
     affected_user_ids: Sequence[UUID]
+    group_description: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "conversation_id": str(self.conversation_id),
             "action": self.action,
             "group_name": self.group_name,
+            "group_description": self.group_description,
             "read_only_for_viewer": self.read_only_for_viewer,
-            "system_notice": self.system_notice.to_dict(),
+            "system_notice": (None if self.system_notice is None else self.system_notice.to_dict()),
             "effective_activity_at": format_utc_timestamp(self.effective_activity_at),
             "affected_user_ids": [str(user_id) for user_id in self.affected_user_ids],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class GroupMembersAddedPayload:
+    conversation: ConversationSnapshotPayload
+    active_member_count: int
+    added_members: Sequence[GroupMemberPayload]
+    system_notices: Sequence[MessageItemPayload]
+    effective_activity_at: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation": self.conversation.to_dict(),
+            "active_member_count": self.active_member_count,
+            "added_members": [member.to_dict() for member in self.added_members],
+            "system_notices": [notice.to_dict() for notice in self.system_notices],
+            "effective_activity_at": format_utc_timestamp(self.effective_activity_at),
         }

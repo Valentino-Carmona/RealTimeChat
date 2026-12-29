@@ -967,7 +967,8 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
 
     // Verify zero prohibited controls or synthetic groups in production DOM.
     await expect(page.locator('input[type="file"], select')).toHaveCount(0);
-    for (const label of ["New group", "Attach", "Record voice"]) {
+    // "New group" is intentionally present since 008 US-15; keep media controls prohibited.
+    for (const label of ["Attach", "Record voice"]) {
       await expect(page.getByRole("button", { name: label, exact: true })).toHaveCount(0);
     }
   });

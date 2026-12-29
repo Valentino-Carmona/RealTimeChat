@@ -35,3 +35,12 @@ class BlockingQueryPort(Protocol):
     ) -> set[UUID]:
         """Batch lookup of candidate_ids blocked by blocker_id (avoids N+1 queries)."""
         ...
+
+    async def has_any_blocker_among(
+        self,
+        *,
+        blocked_id: UUID,
+        candidate_blocker_ids: set[UUID],
+    ) -> bool:
+        """Return True iff any user in candidate_blocker_ids currently blocks blocked_id."""
+        ...

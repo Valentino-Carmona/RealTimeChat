@@ -148,7 +148,7 @@ describe("ShellSidebar tailored filter empty states and Groups seam", () => {
     {
       filter: "groups",
       heading: "No groups yet",
-      description: "Groups will appear here when you join one.",
+      description: "Create a group or wait to be added to one.",
     },
     {
       filter: "unread",

@@ -6,11 +6,15 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     CONVERSATION_CLEAR_USER_RULE,
     CONVERSATION_HIDE_USER_RULE,
     CONVERSATION_READ_USER_RULE,
     DM_OPEN_USER_RULE,
+    GROUP_CREATE_USER_RULE,
+    GROUP_MEMBERS_ADD_USER_RULE,
+    GROUP_UPDATE_USER_RULE,
     SIDEBAR_SEARCH_USER_RULE,
     RateLimiter,
 )
@@ -18,23 +22,44 @@ from app.modules.accounts.domain.entities import (
     MAX_DIRECTORY_RESULTS,
     normalize_directory_query,
 )
-from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
+from app.modules.blocking.domain.ports import BlockingQueryPort
+from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.conversations.application.cursor import decode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    GROUP_MAX_MEMBERS,
+    AddGroupMembersResult,
     ClearConversationResult,
     CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
+    CreateGroupResult,
+    GroupDetail,
+    GroupRole,
     HideConversationResult,
     OpenDmResult,
     ParticipantVisibility,
     ReadStateResult,
     SidebarFilter,
+    UpdateGroupResult,
     canonical_dm_pair,
     parse_identifier,
 )
-from app.modules.conversations.domain.errors import ConversationUnavailableError
+from app.modules.conversations.domain.errors import (
+    ConversationUnavailableError,
+    ConversationValidationError,
+    GroupAdminRequiredError,
+    GroupInvalidMembersError,
+    GroupMemberAlreadyExistsError,
+    GroupMemberLimitReachedError,
+    GroupMemberNotAllowedError,
+)
+from app.modules.conversations.domain.validators import (
+    GROUP_MAX_PARTICIPANTS,
+    GROUP_MIN_PARTICIPANTS,
+    validate_group_description,
+    validate_group_name,
+)
 from app.modules.conversations.infrastructure.repository import (
     DEFAULT_SIDEBAR_PAGE_SIZE,
     ConversationsRepository,
@@ -44,6 +69,12 @@ from app.modules.realtime.domain.events import (
     DmClearedPayload,
     DmHiddenPayload,
     DmUnhiddenPayload,
+    GroupAction,
+    GroupCreatedPayload,
+    GroupMemberPayload,
+    GroupMembersAddedPayload,
+    GroupUpdatedPayload,
+    MessageItemPayload,
     PartnerPayload,
     ReadStateUpdatedPayload,
     build_event_envelope,
@@ -61,6 +92,7 @@ class ConversationsService:
         rate_limiter: RateLimiter | None = None,
         repo: ConversationsRepository | None = None,
         accounts_repo: AccountsRepository | None = None,
+        blocking_queries: BlockingQueryPort | None = None,
         realtime_broker: RealtimeBroker | None = None,
     ) -> None:
         self._session = session
@@ -69,7 +101,490 @@ class ConversationsService:
         self._accounts_repo = (
             accounts_repo if accounts_repo is not None else AccountsRepository(session)
         )
+        self._blocking_queries = (
+            blocking_queries if blocking_queries is not None else BlockingRepository(session)
+        )
         self._realtime_broker = realtime_broker
+
+    def _to_snapshot_payload(self, summary: ConversationSummary) -> ConversationSnapshotPayload:
+        return ConversationSnapshotPayload(
+            id=summary.id,
+            type=summary.type,
+            title=summary.resolved_title,
+            partner=(
+                None
+                if summary.partner is None
+                else PartnerPayload(
+                    id=summary.partner.id,
+                    display_name=summary.partner.display_name,
+                    username=summary.partner.username,
+                )
+            ),
+            created_at=summary.created_at,
+            last_message_at=summary.last_message_at,
+            effective_activity_at=summary.resolved_effective_activity_at,
+            last_message_preview=summary.last_message_preview,
+            last_message_sender_id=summary.last_message_sender_id,
+            last_message_sender_display_name=summary.last_message_sender_display_name,
+            last_message_kind=summary.last_message_kind,
+            unread_count=summary.unread_count,
+            first_unread_seq=summary.first_unread_seq,
+            last_read_seq=summary.last_read_seq,
+            is_blocked_by_me=summary.is_blocked_by_me,
+            last_message_is_deleted=summary.last_message_is_deleted,
+            can_modify_messages=summary.can_modify_messages,
+            group_description=summary.group_description,
+            active_member_count=summary.active_member_count,
+            viewer_role=summary.viewer_role,
+        )
+
+    async def create_group(
+        self,
+        *,
+        current_user_id: UUID,
+        creator_display_name: str,
+        raw_name: str,
+        raw_description: str | None,
+        raw_member_ids: list[str],
+    ) -> CreateGroupResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"group_create:user:{current_user_id}",
+                GROUP_CREATE_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        field_errors: dict[str, list[str]] = {}
+        trimmed_name, name_errors = validate_group_name(raw_name)
+        if name_errors:
+            field_errors["name"] = name_errors
+
+        normalized_description, desc_errors = validate_group_description(raw_description)
+        if desc_errors:
+            field_errors["description"] = desc_errors
+
+        if field_errors:
+            raise ConversationValidationError(field_errors)
+
+        target_ids: list[UUID] = []
+        seen_ids: set[UUID] = set()
+        for raw_id in raw_member_ids:
+            try:
+                parsed = UUID(raw_id.strip())
+            except (ValueError, AttributeError) as exc:
+                raise GroupInvalidMembersError() from exc
+            if parsed == current_user_id:
+                raise ConversationValidationError(
+                    {"member_ids": ["A group requires between 2 and 100 participants."]}
+                )
+            if parsed not in seen_ids:
+                seen_ids.add(parsed)
+                target_ids.append(parsed)
+
+        total_participants = 1 + len(target_ids)
+        if (
+            total_participants < GROUP_MIN_PARTICIPANTS
+            or total_participants > GROUP_MAX_PARTICIPANTS
+        ):
+            raise ConversationValidationError(
+                {"member_ids": ["A group requires between 2 and 100 participants."]}
+            )
+
+        existing_users = await self._accounts_repo.get_users_by_ids(seen_ids)
+        if len(existing_users) != len(seen_ids):
+            raise GroupInvalidMembersError()
+
+        if await self._blocking_queries.has_any_blocker_among(
+            blocked_id=current_user_id,
+            candidate_blocker_ids=seen_ids,
+        ):
+            raise GroupMemberNotAllowedError()
+
+        now_utc = datetime.now(UTC)
+        conversation_id, notice_id, notice_seq, notice_body = await self._repo.create_group(
+            creator_id=current_user_id,
+            creator_display_name=creator_display_name,
+            target_member_ids=target_ids,
+            group_name=trimmed_name,
+            group_description=normalized_description,
+            now_utc=now_utc,
+        )
+        await self._session.commit()
+
+        summary = await self._repo.get_conversation_for_member(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+        )
+        if summary is None:
+            raise ConversationUnavailableError()
+
+        members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
+        group_detail = GroupDetail(
+            id=conversation_id,
+            name=trimmed_name,
+            description=normalized_description,
+            created_at=summary.created_at,
+            active_member_count=len(members),
+            max_members=GROUP_MAX_MEMBERS,
+            viewer_role="admin",
+            members=members,
+        )
+        all_member_ids = [current_user_id, *target_ids]
+
+        if self._realtime_broker is not None:
+            notice_payload = MessageItemPayload(
+                id=notice_id,
+                seq=notice_seq,
+                conversation_id=conversation_id,
+                sender_id=current_user_id,
+                sender_display_name=creator_display_name,
+                body=notice_body,
+                created_at=now_utc,
+                kind="system_notice",
+                system_notice_type="group_created",
+            )
+            for viewer_id in all_member_ids:
+                try:
+                    viewer_role: GroupRole = "admin" if viewer_id == current_user_id else "member"
+                    viewer_summary = ConversationSummary(
+                        id=summary.id,
+                        type="group",
+                        title=summary.resolved_title,
+                        partner=None,
+                        created_at=summary.created_at,
+                        last_message_at=summary.last_message_at,
+                        effective_activity_at=summary.resolved_effective_activity_at,
+                        last_message_preview=notice_body,
+                        last_message_sender_id=current_user_id,
+                        last_message_sender_display_name=creator_display_name,
+                        last_message_kind="system_notice",
+                        unread_count=0,
+                        first_unread_seq=None,
+                        last_read_seq=None,
+                        is_hidden=False,
+                        is_blocked_by_me=False,
+                        last_message_is_deleted=False,
+                        can_modify_messages=True,
+                        group_description=normalized_description,
+                        active_member_count=len(members),
+                        viewer_role=viewer_role,
+                    )
+                    event = build_event_envelope(
+                        "group_created",
+                        GroupCreatedPayload(
+                            conversation=self._to_snapshot_payload(viewer_summary),
+                            system_notice=notice_payload,
+                        ),
+                    )
+                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
+                except Exception:
+                    logger.warning(
+                        "Post-commit realtime publish failed for group_created",
+                        extra={
+                            "event": "realtime_publish_failed",
+                            "event_type": "group_created",
+                            "conversation_id": str(conversation_id),
+                        },
+                    )
+
+        return CreateGroupResult(
+            conversation=summary,
+            group=group_detail,
+            system_notice_id=notice_id,
+            system_notice_seq=notice_seq,
+            system_notice_body=notice_body,
+            system_notice_created_at=now_utc,
+            creator_display_name=creator_display_name,
+            member_ids=all_member_ids,
+        )
+
+    async def add_group_members(
+        self,
+        *,
+        current_user_id: UUID,
+        actor_display_name: str,
+        raw_conversation_id: str,
+        raw_user_ids: list[str],
+    ) -> AddGroupMembersResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"group_members_add:user:{current_user_id}",
+                GROUP_MEMBERS_ADD_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+
+        if not raw_user_ids:
+            raise ConversationValidationError(
+                {"user_ids": ["Select at least one user to add to this group."]}
+            )
+
+        target_ids: list[UUID] = []
+        seen_ids: set[UUID] = set()
+        for raw_id in raw_user_ids:
+            try:
+                parsed = UUID(raw_id.strip())
+            except (ValueError, AttributeError) as exc:
+                raise GroupInvalidMembersError() from exc
+            if parsed not in seen_ids:
+                seen_ids.add(parsed)
+                target_ids.append(parsed)
+
+        locked = await self._repo.lock_group_and_get_active_members(conversation_id=conversation_id)
+        if locked is None:
+            raise ConversationUnavailableError()
+        group_name, group_description, created_at, current_last_message_at, active_roles = locked
+
+        caller_role = active_roles.get(current_user_id)
+        if caller_role is None:
+            raise ConversationUnavailableError()
+        if caller_role != "admin":
+            raise GroupAdminRequiredError()
+
+        if seen_ids & active_roles.keys():
+            raise GroupMemberAlreadyExistsError()
+
+        if len(active_roles) + len(target_ids) > GROUP_MAX_MEMBERS:
+            raise GroupMemberLimitReachedError()
+
+        existing_users = await self._accounts_repo.get_users_by_ids(seen_ids)
+        if len(existing_users) != len(seen_ids):
+            raise GroupInvalidMembersError()
+
+        if await self._blocking_queries.has_any_blocker_among(
+            blocked_id=current_user_id,
+            candidate_blocker_ids=seen_ids,
+        ):
+            raise GroupMemberNotAllowedError()
+
+        now_utc = datetime.now(UTC)
+        effective_now, added_members, system_notices = await self._repo.add_group_members(
+            conversation_id=conversation_id,
+            actor_id=current_user_id,
+            actor_display_name=actor_display_name,
+            targets=list(existing_users.values()),
+            created_at=created_at,
+            current_last_message_at=current_last_message_at,
+            now_utc=now_utc,
+        )
+        await self._session.commit()
+
+        members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
+        active_member_ids = [member.id for member in members]
+        group_detail = GroupDetail(
+            id=conversation_id,
+            name=group_name,
+            description=group_description,
+            created_at=created_at,
+            active_member_count=len(members),
+            max_members=GROUP_MAX_MEMBERS,
+            viewer_role="admin",
+            members=members,
+        )
+
+        if self._realtime_broker is not None:
+            added_payloads = [
+                GroupMemberPayload(
+                    id=member.id,
+                    display_name=member.display_name,
+                    username=member.username,
+                    role=member.role,
+                    joined_at=member.joined_at,
+                )
+                for member in added_members
+            ]
+            notice_payloads = [
+                MessageItemPayload(
+                    id=n_id,
+                    seq=n_seq,
+                    conversation_id=conversation_id,
+                    sender_id=current_user_id,
+                    sender_display_name=actor_display_name,
+                    body=n_body,
+                    created_at=n_created_at,
+                    kind="system_notice",
+                    system_notice_type="member_added",
+                )
+                for n_id, n_seq, n_body, n_created_at, _ in system_notices
+            ]
+            summaries_by_user = await self._repo.get_conversations_for_members(
+                conversation_id=conversation_id,
+                user_ids=active_member_ids,
+            )
+            for viewer_id in active_member_ids:
+                try:
+                    viewer_summary = summaries_by_user.get(viewer_id)
+                    if viewer_summary is None:
+                        continue
+                    event = build_event_envelope(
+                        "group_members_added",
+                        GroupMembersAddedPayload(
+                            conversation=self._to_snapshot_payload(viewer_summary),
+                            active_member_count=len(members),
+                            added_members=added_payloads,
+                            system_notices=notice_payloads,
+                            effective_activity_at=effective_now,
+                        ),
+                    )
+                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
+                except Exception:
+                    logger.warning(
+                        "Post-commit realtime publish failed for group_members_added",
+                        extra={
+                            "event": "realtime_publish_failed",
+                            "event_type": "group_members_added",
+                            "conversation_id": str(conversation_id),
+                        },
+                    )
+
+        return AddGroupMembersResult(
+            group=group_detail,
+            added_members=added_members,
+            system_notices=system_notices,
+            effective_activity_at=effective_now,
+            active_member_ids=active_member_ids,
+            actor_display_name=actor_display_name,
+        )
+
+    async def update_group(
+        self,
+        *,
+        current_user_id: UUID,
+        actor_display_name: str,
+        raw_conversation_id: str,
+        raw_name: str,
+        raw_description: str | None,
+        description_provided: bool,
+    ) -> UpdateGroupResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"group_update:user:{current_user_id}",
+                GROUP_UPDATE_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        locked = await self._repo.lock_group_and_get_active_members(conversation_id=conversation_id)
+        if locked is None:
+            raise ConversationUnavailableError()
+        current_name, current_description, created_at, current_last_message_at, active_roles = (
+            locked
+        )
+
+        caller_role = active_roles.get(current_user_id)
+        if caller_role is None:
+            raise ConversationUnavailableError()
+        if caller_role != "admin":
+            raise GroupAdminRequiredError()
+
+        field_errors: dict[str, list[str]] = {}
+        trimmed_name, name_errors = validate_group_name(raw_name)
+        if name_errors:
+            field_errors["name"] = name_errors
+
+        if description_provided:
+            normalized_description, desc_errors = validate_group_description(raw_description)
+            if desc_errors:
+                field_errors["description"] = desc_errors
+        else:
+            normalized_description = current_description
+
+        if field_errors:
+            raise ConversationValidationError(field_errors)
+
+        renamed = trimmed_name != current_name
+        description_changed = description_provided and (
+            normalized_description != current_description
+        )
+
+        now_utc = datetime.now(UTC)
+        effective_now, notice_info = await self._repo.update_group(
+            conversation_id=conversation_id,
+            actor_id=current_user_id,
+            actor_display_name=actor_display_name,
+            new_name=trimmed_name,
+            new_description=normalized_description,
+            renamed=renamed,
+            description_changed=description_changed,
+            created_at=created_at,
+            current_last_message_at=current_last_message_at,
+            now_utc=now_utc,
+        )
+        await self._session.commit()
+
+        members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
+        active_member_ids = [member.id for member in members]
+        group_detail = GroupDetail(
+            id=conversation_id,
+            name=trimmed_name,
+            description=normalized_description,
+            created_at=created_at,
+            active_member_count=len(members),
+            max_members=GROUP_MAX_MEMBERS,
+            viewer_role="admin",
+            members=members,
+        )
+
+        if (renamed or description_changed) and self._realtime_broker is not None:
+            action: GroupAction = "renamed" if renamed else "description_updated"
+            notice_payload = (
+                None
+                if notice_info is None
+                else MessageItemPayload(
+                    id=notice_info[0],
+                    seq=notice_info[1],
+                    conversation_id=conversation_id,
+                    sender_id=current_user_id,
+                    sender_display_name=actor_display_name,
+                    body=notice_info[2],
+                    created_at=notice_info[3],
+                    kind="system_notice",
+                    system_notice_type="group_renamed",
+                )
+            )
+            event = build_event_envelope(
+                "group_updated",
+                GroupUpdatedPayload(
+                    conversation_id=conversation_id,
+                    action=action,
+                    group_name=trimmed_name,
+                    group_description=normalized_description,
+                    read_only_for_viewer=False,
+                    system_notice=notice_payload,
+                    effective_activity_at=effective_now,
+                    affected_user_ids=[current_user_id],
+                ),
+            )
+            event_dict = event.to_dict()
+            for viewer_id in active_member_ids:
+                try:
+                    await self._realtime_broker.publish_to_user(viewer_id, event_dict)
+                except Exception:
+                    logger.warning(
+                        "Post-commit realtime publish failed for group_updated",
+                        extra={
+                            "event": "realtime_publish_failed",
+                            "event_type": "group_updated",
+                            "conversation_id": str(conversation_id),
+                        },
+                    )
+
+        return UpdateGroupResult(
+            group=group_detail,
+            renamed=renamed,
+            description_changed=description_changed,
+            effective_activity_at=effective_now,
+            active_member_ids=active_member_ids,
+            system_notice_id=None if notice_info is None else notice_info[0],
+            system_notice_seq=None if notice_info is None else notice_info[1],
+            system_notice_body=None if notice_info is None else notice_info[2],
+            system_notice_created_at=None if notice_info is None else notice_info[3],
+            actor_display_name=None if notice_info is None else actor_display_name,
+        )
 
     async def list_visible_dms(
         self,
@@ -130,27 +645,7 @@ class ConversationsService:
                 event = build_event_envelope(
                     "dm_unhidden",
                     DmUnhiddenPayload(
-                        conversation=ConversationSnapshotPayload(
-                            id=summary.id,
-                            type=summary.type,
-                            title=summary.resolved_title,
-                            partner=PartnerPayload(
-                                id=summary.partner.id,
-                                display_name=summary.partner.display_name,
-                                username=summary.partner.username,
-                            ),
-                            created_at=summary.created_at,
-                            last_message_at=summary.last_message_at,
-                            effective_activity_at=summary.resolved_effective_activity_at,
-                            last_message_preview=summary.last_message_preview,
-                            last_message_sender_id=summary.last_message_sender_id,
-                            unread_count=summary.unread_count,
-                            first_unread_seq=summary.first_unread_seq,
-                            last_read_seq=summary.last_read_seq,
-                            is_blocked_by_me=summary.is_blocked_by_me,
-                            last_message_is_deleted=summary.last_message_is_deleted,
-                            can_modify_messages=summary.can_modify_messages,
-                        )
+                        conversation=self._to_snapshot_payload(summary),
                     ),
                 )
                 await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
@@ -181,6 +676,21 @@ class ConversationsService:
             raise ConversationUnavailableError()
         return summary
 
+    async def get_group_detail(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+    ) -> GroupDetail:
+        conversation_id = parse_identifier(raw_conversation_id)
+        detail = await self._repo.get_group_detail(
+            conversation_id=conversation_id,
+            user_id=current_user_id,
+        )
+        if detail is None:
+            raise ConversationUnavailableError()
+        return detail
+
     async def require_participant(
         self,
         *,
@@ -194,6 +704,17 @@ class ConversationsService:
         ):
             raise ConversationUnavailableError()
         return conversation_id
+
+    async def get_participant_visibilities(
+        self,
+        *,
+        conversation_id: UUID,
+        user_ids: list[UUID],
+    ) -> dict[UUID, ParticipantVisibility]:
+        return await self._repo.get_participant_visibilities(
+            conversation_id=conversation_id,
+            user_ids=user_ids,
+        )
 
     async def get_participant_visibility(
         self,
