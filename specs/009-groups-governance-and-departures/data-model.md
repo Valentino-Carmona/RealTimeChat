@@ -23,6 +23,7 @@ Extends `conversation_members` (composite PK `(conversation_id, user_id)`) with 
 | `sidebar_removed_at` *(new)* | `TIMESTAMPTZ` | `NULL` | `NULL` | Set to server UTC `now()` when a departed member removes the group from their sidebar (permanently discarding prior visibility intervals); cleared to `NULL` on re-addition |
 
 **New / Updated Constraints**:
+- Drop `ck_conversation_members_last_read_after_join` (`last_read_at IS NULL OR last_read_at >= joined_at`): a departed group member who kept the group in their sidebar and is later re-added legitimately retains their pre-departure `last_read_at` (`last_read_at < joined_at`) alongside their preserved `last_read_seq` (`US-21` S2, `R-02`). (Restore it on downgrade after clamping/nulling any incompatible rows.)
 - `ck_conversation_members_joined_order_seq_pos`: `joined_order_seq > 0`
 - `ck_conversation_members_departed_snapshot_status`: `(status = 'active' AND departed_group_name_snapshot IS NULL AND departed_last_activity_at IS NULL AND sidebar_removed_at IS NULL) OR (status IN ('left', 'removed'))`
 - `ck_conversation_members_sidebar_removed_after_left`: `sidebar_removed_at IS NULL OR (left_at IS NOT NULL AND sidebar_removed_at >= left_at)`
@@ -92,9 +93,11 @@ For any viewer `u` and conversation `C` with `ParticipantVisibility`:
 Applied identically across:
 1. `MessagingRepository.list_messages_page` (initial feed and older-history pagination — stale cursors can never cross into absence gaps or discarded intervals)
 2. `MessagingRepository.search_messages` (`US-34` in-conversation search, plus `m.kind = 'user_message' AND m.deleted_at IS NULL`)
-3. `quoted_message` visibility projection (both SQL on `list_messages_page` and Python on WS `message_created` — quotes targeting absence-gap or discarded messages return `is_visible_to_viewer = False`, `body_snippet = None`)
-4. Sidebar `latest` lateral join (`list_conversations`, `get_conversation_for_member`, `search_combined`)
-5. Sidebar `unread` lateral join & `mark_conversation_read` (`m.kind = 'user_message' AND m.sender_id <> :viewer_id AND m.seq > COALESCE(cm.last_read_seq, 0)` bounded by non-discarded intervals)
+3. `MessagingRepository.create_message_and_touch_conversation`: validate `quoted_message_id` via `is_message_row_visible_to_viewer` (allowing re-added members to quote visible kept pre-departure messages while rejecting absence-gap/discarded quotes), and restrict automatic `is_hidden = FALSE` un-hide strictly to DMs (`partner_id is not None`) so active group messages never flip `is_hidden` back to `FALSE` on sidebar-removed departed group members
+4. `MessagingRepository._resolve_latest_for_viewers` (used by `edit_message` and `delete_message` WS broadcasts): migrate from single-interval `joined_after_seq` to `group_membership_intervals` so re-added active members receive live edit/delete updates on visible kept pre-departure messages within 15 minutes
+5. `quoted_message` visibility projection (both SQL on `list_messages_page` and Python on WS `message_created` backed by `ConversationsRepository.get_participant_visibilities` — quotes targeting absence-gap or discarded messages return `is_visible_to_viewer = False`, `body_snippet = None`)
+6. Sidebar `latest` lateral join (`list_conversations`, `get_conversation_for_member`, `search_combined`)
+7. Sidebar `unread` lateral join (`list_conversations`, `get_conversation_for_member`, `get_participant_summaries_for_message`, `search_combined`) & `mark_conversation_read` (`m.kind = 'user_message' AND m.sender_id <> :viewer_id AND m.seq > COALESCE(cm.last_read_seq, 0)` bounded by non-discarded intervals)
 
 ### 2.2. Live Dynamic System Notice Formatting (`US-04` Continuity)
 
@@ -120,6 +123,7 @@ Extending `format_system_notice_text` (`JOIN users actor ON actor.id = m.sender_
   - Once `sidebar_removed_at IS NOT NULL`, all conversation/message/search endpoints return `404 conversation_unavailable` (`existence_leakage == 0`).
 - **Resolved group fields per viewer**:
   - `title`: `CASE WHEN cm.status = 'active' THEN c.group_name ELSE COALESCE(cm.departed_group_name_snapshot, c.group_name) END` (also used as the search target in `GET /api/v1/search` so post-departure renames never match for departed members)
+  - `group_description`: `CASE WHEN cm.status = 'active' THEN c.group_description ELSE NULL END` (so post-departure description edits never leak to departed members)
   - `last_message_at`: `CASE WHEN cm.status = 'active' THEN c.last_message_at ELSE cm.departed_last_activity_at END`
   - `effective_activity_at`: `COALESCE(resolved_last_message_at, c.created_at)`
   - `active_member_count`: live active count when `cm.status = 'active'`, `NULL` when departed
@@ -239,7 +243,7 @@ LIMIT 1
 
 Extends `008`'s `add_group_members`:
 1. For each target user, check if a prior `conversation_members` row exists and whether `sidebar_removed_at IS NOT NULL`.
-2. Upsert `conversation_members` with `role = 'member'`, `status = 'active'`, `left_at = NULL`, `joined_at = effective_now`, `joined_after_seq = current_max_seq`, `joined_order_seq = nextval('conversation_members_joined_order_seq')`, `departed_group_name_snapshot = NULL`, `departed_last_activity_at = NULL`, `sidebar_removed_at = NULL`, `is_hidden = FALSE`, and conditionally reset `last_read_seq = NULL, last_read_at = NULL` **only** when `sidebar_removed_at IS NOT NULL` (preserving `last_read_seq`/`last_read_at` when kept in sidebar).
+2. Upsert `conversation_members` with `role = 'member'`, `status = 'active'`, `left_at = NULL`, `joined_at = effective_now`, `opened_at = NULL` (preserving `ck_conversation_members_opened_after_join`), `joined_after_seq = current_max_seq`, `joined_order_seq = nextval('conversation_members_joined_order_seq')`, `departed_group_name_snapshot = NULL`, `departed_last_activity_at = NULL`, `sidebar_removed_at = NULL`, `is_hidden = FALSE`, and conditionally reset `last_read_seq = NULL, last_read_at = NULL` **only** when `sidebar_removed_at IS NOT NULL` (preserving `last_read_seq`/`last_read_at` when kept in sidebar, enabled by dropping `ck_conversation_members_last_read_after_join` in migration `0012`).
 3. Insert a new open `group_membership_intervals` row `(conversation_id, target.id, start_seq=current_max_seq, start_at=effective_now, end_seq=NULL, end_at=NULL, is_discarded=FALSE)` for each added/re-added user. (Also insert initial open intervals in `create_group` with `start_seq=0, start_at=now_utc`.)
 
 ---

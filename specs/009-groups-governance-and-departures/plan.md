@@ -186,7 +186,9 @@ RealTimeChat/
         ├── unit/
         │   ├── group-member-action-menu.test.tsx
         │   ├── group-confirm-dialog.test.tsx
+        │   ├── group-details-drawer.test.tsx
         │   ├── departed-group-composer-notice.test.tsx
+        │   ├── app-shell-departed-group.test.tsx
         │   └── realtime-group-governance-events.test.ts
         └── e2e/
             └── groups-governance-and-departures.spec.ts # V-01..V-09 Playwright E2E journeys (desktop, 320px mobile, multi-tab)

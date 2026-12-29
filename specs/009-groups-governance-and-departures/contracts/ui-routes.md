@@ -22,7 +22,7 @@ All UI copy is 100% English preserving exact upstream literals (`"Admin"`, `"Reg
     - `"Remove as Admin"` -> executes `PATCH .../role` (`{ role: "member" }`) directly without a confirmation modal.
     - `"Remove from group"` -> opens **Remove Member** confirmation dialog (`GroupConfirmDialog`).
   - **Admin's own row (`member.id === currentUser.id`)**:
-    - `"Step down as Admin"` (or `"Remove as Admin"`):
+    - `"Step down as Admin"`:
       - When `activeAdminCount >= 2`: executes `PATCH .../role` (`{ role: "member" }`) directly without a confirmation modal.
       - When `activeAdminCount === 1`: prevents self-demotion and displays a clear inline `role="alert"` explanation inside the drawer: `"A group must have at least one Admin. Promote another member or leave the group instead."` (also enforced authoritatively server-side with `409 group_last_admin_cannot_demote`).
     - Never exposes `"Remove from group"` on own row (self-exit always goes through `"Leave group"`).
