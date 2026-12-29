@@ -574,7 +574,9 @@ class ConversationsRepository:
                 ConversationMemberModel.status,
                 ConversationModel.type.label("conversation_type"),
             )
-            .join(ConversationModel, ConversationModel.id == ConversationMemberModel.conversation_id)
+            .join(
+                ConversationModel, ConversationModel.id == ConversationMemberModel.conversation_id
+            )
             .where(
                 ConversationMemberModel.conversation_id == conversation_id,
                 ConversationMemberModel.user_id.in_(user_ids),
@@ -781,7 +783,9 @@ class ConversationsRepository:
                 ConversationMemberModel.joined_after_seq,
                 ConversationModel.type.label("conversation_type"),
             )
-            .join(ConversationModel, ConversationModel.id == ConversationMemberModel.conversation_id)
+            .join(
+                ConversationModel, ConversationModel.id == ConversationMemberModel.conversation_id
+            )
             .where(
                 ConversationMemberModel.conversation_id == conversation_id,
                 ConversationMemberModel.user_id == user_id,

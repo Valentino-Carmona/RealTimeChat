@@ -184,8 +184,7 @@ class ConversationMemberModel(Base):
             name="ck_conversation_members_departed_snapshot_status",
         ),
         CheckConstraint(
-            "sidebar_removed_at IS NULL "
-            "OR (left_at IS NOT NULL AND sidebar_removed_at >= left_at)",
+            "sidebar_removed_at IS NULL OR (left_at IS NOT NULL AND sidebar_removed_at >= left_at)",
             name="ck_conversation_members_sidebar_removed_after_left",
         ),
         CheckConstraint(

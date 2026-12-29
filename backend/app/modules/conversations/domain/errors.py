@@ -86,7 +86,9 @@ class GroupSelfRemoveNotAllowedError(AppError):
 
 
 class GroupMemberNotActiveError(AppError):
-    def __init__(self, message: str = "That user is no longer an active member of this group.") -> None:
+    def __init__(
+        self, message: str = "That user is no longer an active member of this group."
+    ) -> None:
         super().__init__(
             status_code=409,
             code="group_member_not_active",

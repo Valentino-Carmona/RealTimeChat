@@ -258,7 +258,8 @@ async def test_conversation_members_0012_columns_and_checks(db_session: AsyncSes
             text(
                 """
                 INSERT INTO conversation_members
-                    (conversation_id, user_id, role, status, joined_at, departed_group_name_snapshot)
+                    (conversation_id, user_id, role, status, joined_at,
+                     departed_group_name_snapshot)
                 VALUES (:cid, :uid, 'member', 'active', :now, 'Frozen')
                 """
             ),
@@ -335,7 +336,9 @@ async def test_messages_system_notice_target_0012(db_session: AsyncSession) -> N
         await db_session.execute(
             text(
                 """
-                INSERT INTO messages (id, conversation_id, sender_id, body, kind, system_notice_type)
+                INSERT INTO messages (
+                    id, conversation_id, sender_id, body, kind, system_notice_type
+                )
                 VALUES (:id, :cid, :sender, 'Removed', 'system_notice', 'member_removed')
                 """
             ),
@@ -349,7 +352,9 @@ async def test_messages_system_notice_target_0012(db_session: AsyncSession) -> N
         await db_session.execute(
             text(
                 """
-                INSERT INTO messages (id, conversation_id, sender_id, body, kind, system_notice_type)
+                INSERT INTO messages (
+                    id, conversation_id, sender_id, body, kind, system_notice_type
+                )
                 VALUES (:id, :cid, :sender, 'Demoted', 'system_notice', 'member_demoted')
                 """
             ),

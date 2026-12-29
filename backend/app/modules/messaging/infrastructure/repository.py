@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import Select, exists, func, or_, select, true, tuple_, update
+from sqlalchemy import ColumnElement, Select, exists, func, or_, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -556,6 +556,7 @@ class MessagingRepository:
         ).scalar_one()
         is_group = conv_type == "group"
 
+        member_visibility_cond: ColumnElement[bool]
         if is_group:
             member_visibility_cond = exists(
                 select(1)

@@ -95,7 +95,11 @@ async def test_multi_interval_feed_search_quotes_and_dm_only_unhide(
     create_resp = await client.post(
         "/api/v1/conversations/groups",
         headers=_auth(alice_tok),
-        json={"name": "Multi Interval", "description": "Original Desc", "member_ids": [str(bob_id)]},
+        json={
+            "name": "Multi Interval",
+            "description": "Original Desc",
+            "member_ids": [str(bob_id)],
+        },
     )
     assert create_resp.status_code == 201, create_resp.text
     cid = UUID(create_resp.json()["conversation"]["id"])
@@ -136,7 +140,9 @@ async def test_multi_interval_feed_search_quotes_and_dm_only_unhide(
 
     # Set Bob's intervals directly to simulate departure after m1 and rejoin before m3
     await db_session.execute(
-        text("DELETE FROM group_membership_intervals WHERE conversation_id = :cid AND user_id = :uid"),
+        text(
+            "DELETE FROM group_membership_intervals WHERE conversation_id = :cid AND user_id = :uid"
+        ),
         {"cid": cid, "uid": bob_id},
     )
     await db_session.execute(
@@ -373,13 +379,13 @@ async def test_departed_group_projections_and_sidebar_removed_404(
     assert items[0]["unread_count"] == 1
 
     # Combined search matches frozen name, NOT post-departure renamed name
-    frozen_search = await conv_repo.search_combined(
-        user_id=bob_id, normalized=normalize_directory_query("Original Frozen")
-    )
+    frozen_q = normalize_directory_query("Original Frozen")
+    assert frozen_q is not None
+    frozen_search = await conv_repo.search_combined(user_id=bob_id, normalized=frozen_q)
     assert len(frozen_search.conversations) == 1
-    renamed_search = await conv_repo.search_combined(
-        user_id=bob_id, normalized=normalize_directory_query("Renamed After")
-    )
+    renamed_q = normalize_directory_query("Renamed After")
+    assert renamed_q is not None
+    renamed_search = await conv_repo.search_combined(user_id=bob_id, normalized=renamed_q)
     assert len(renamed_search.conversations) == 0
 
     # Mark sidebar_removed_at -> conversation returns 404
