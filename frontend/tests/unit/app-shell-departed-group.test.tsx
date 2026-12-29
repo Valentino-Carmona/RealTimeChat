@@ -193,7 +193,8 @@ describe("AppShell departed group read-only mode and sidebar removal", () => {
     const main = screen.getByRole("main", { name: "Active conversation" });
     const heading = within(main).getByRole("heading", { level: 1, name: "Frozen Alpha Group" });
     expect(within(heading).queryByRole("button")).toBeNull();
-    expect(within(main).queryByText(/member/i)).toBeNull();
+    const header = heading.closest("header")!;
+    expect(within(header).queryByText(/member/i)).toBeNull();
 
     expect(
       within(main).getByRole("region", { name: "Departed group notice" }),

@@ -15,6 +15,7 @@ import {
   useHideConversation,
   useMarkConversationRead,
   useOpenDm,
+  useRemoveDepartedGroupFromSidebar,
 } from "@/features/conversations/api";
 import { ClearConversationDialog } from "@/features/conversations/components/ClearConversationDialog";
 import { CombinedSidebarSearch } from "@/features/conversations/components/CombinedSidebarSearch";
@@ -23,6 +24,8 @@ import {
   type ConversationActionMenuItem,
 } from "@/features/conversations/components/ConversationActionMenu";
 import { CreateGroupModal } from "@/features/conversations/components/CreateGroupModal";
+import { DepartedGroupComposerNotice } from "@/features/conversations/components/DepartedGroupComposerNotice";
+import { GroupConfirmDialog } from "@/features/conversations/components/GroupConfirmDialog";
 import { GroupDetailsDrawer } from "@/features/conversations/components/GroupDetailsDrawer";
 import type { DirectoryUserEntry, SidebarFilter } from "@/features/conversations/types";
 import {
@@ -115,6 +118,7 @@ export function AppShell({
   const blockUser = useBlockUser();
   const unblockUser = useUnblockUser();
   const hideConversation = useHideConversation();
+  const removeDepartedGroup = useRemoveDepartedGroupFromSidebar();
   const clearConversation = useClearConversation();
   const markConversationRead = useMarkConversationRead();
   const viewportMode = useViewportMode();
@@ -129,6 +133,8 @@ export function AppShell({
   const [isDirectorySearchActive, setIsDirectorySearchActive] = useState(false);
   const [ownSendSignal, setOwnSendSignal] = useState(0);
   const [clearDialogConversation, setClearDialogConversation] =
+    useState<ConversationSummary | null>(null);
+  const [removeFromSidebarTarget, setRemoveFromSidebarTarget] =
     useState<ConversationSummary | null>(null);
   const [blockDialogTarget, setBlockDialogTarget] = useState<{
     userId: string;
@@ -160,9 +166,11 @@ export function AppShell({
   const identityTriggerRef = useRef<HTMLButtonElement | null>(null);
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
   const directLinkUnhiddenRef = useRef<string | null>(null);
+  const closingConversationIdRef = useRef<string | null>(null);
   const pendingFocusListRef = useRef(false);
   const isOverlayOpen =
     clearDialogConversation !== null ||
+    removeFromSidebarTarget !== null ||
     blockDialogTarget !== null ||
     isProfilePopoverOpen ||
     isGroupDetailsOpen ||
@@ -615,7 +623,11 @@ export function AppShell({
       ) {
         return;
       }
+      closingConversationIdRef.current = hiddenConversationId;
       setClearDialogConversation((current) =>
+        current?.id === hiddenConversationId ? null : current,
+      );
+      setRemoveFromSidebarTarget((current) =>
         current?.id === hiddenConversationId ? null : current,
       );
       setBlockDialogTarget((current) =>
@@ -638,6 +650,32 @@ export function AppShell({
       useRealtimeControlStore.getState().registerHiddenHandler(null);
     };
   }, [closeActiveConversationCleanly]);
+
+  const closeGroupDrawerForDeparture = useCallback(
+    (departedConversationId: string) => {
+      if (
+        activeConversationId !== departedConversationId &&
+        conversationId !== departedConversationId
+      ) {
+        return;
+      }
+      setIsGroupDetailsOpen(false);
+      setEditingMessageId(null);
+      setDeleteDialogMessageId(null);
+      setDeleteDialogError(null);
+      setIsMessageMenuOpen(false);
+    },
+    [activeConversationId, conversationId],
+  );
+
+  useEffect(() => {
+    useRealtimeControlStore
+      .getState()
+      .registerGroupDrawerCloseHandler(closeGroupDrawerForDeparture);
+    return () => {
+      useRealtimeControlStore.getState().registerGroupDrawerCloseHandler(null);
+    };
+  }, [closeGroupDrawerForDeparture]);
 
   useEffect(() => {
     if (
@@ -695,7 +733,14 @@ export function AppShell({
   }, [activeConversationId, isResolvingConversation, viewportMode]);
 
   useEffect(() => {
+    if (closingConversationIdRef.current !== null && conversationId !== closingConversationIdRef.current) {
+      closingConversationIdRef.current = null;
+    }
     if (!user || !conversationId || activeConversation !== null || isConversationsLoading) {
+      return;
+    }
+
+    if (closingConversationIdRef.current === conversationId) {
       return;
     }
 
@@ -772,6 +817,45 @@ export function AppShell({
     },
     [hideConversation],
   );
+
+  const handleOpenRemoveFromSidebarDialog = useCallback(
+    (targetId: string) => {
+      const target =
+        conversations.find((c) => c.id === targetId) ??
+        (activeConversation?.id === targetId ? activeConversation : null);
+      if (!target) {
+        return;
+      }
+      setActionError(null);
+      setRemoveFromSidebarTarget(target);
+    },
+    [activeConversation, conversations],
+  );
+
+  const handleCancelRemoveFromSidebarDialog = useCallback(() => {
+    if (!removeDepartedGroup.isPending) {
+      setRemoveFromSidebarTarget(null);
+    }
+  }, [removeDepartedGroup.isPending]);
+
+  const handleConfirmRemoveFromSidebarDialog = useCallback(async () => {
+    if (!removeFromSidebarTarget) {
+      return;
+    }
+    const targetId = removeFromSidebarTarget.id;
+    setActionError(null);
+    try {
+      await removeDepartedGroup.mutateAsync(targetId);
+      setRemoveFromSidebarTarget(null);
+    } catch (error) {
+      setRemoveFromSidebarTarget(null);
+      const message =
+        error instanceof ApiError
+          ? error.message
+          : "Could not remove this group from your sidebar. Please check your connection and try again.";
+      setActionError(message);
+    }
+  }, [removeDepartedGroup, removeFromSidebarTarget]);
 
   const handleOpenClearDialog = useCallback((conversation: ConversationSummary) => {
     setActionError(null);
@@ -960,6 +1044,24 @@ export function AppShell({
     unblockUser.isPending,
   ]);
 
+  const isDepartedGroup =
+    activeConversation !== null &&
+    activeConversation.type === "group" &&
+    (activeConversation.membershipStatus === "left" ||
+      activeConversation.membershipStatus === "removed");
+
+  useEffect(() => {
+    if (!isDepartedGroup || !activeConversationId) {
+      return;
+    }
+    setIsGroupDetailsOpen(false);
+    setEditingMessageId(null);
+    setDeleteDialogMessageId(null);
+    setDeleteDialogError(null);
+    setIsMessageMenuOpen(false);
+    useDraftStore.getState().clearDraft(activeConversationId);
+  }, [activeConversationId, isDepartedGroup]);
+
   if (!user) {
     return null;
   }
@@ -1124,8 +1226,8 @@ export function AppShell({
         initialUnreadCount={activeConversation.unreadCount ?? 0}
         ownSendSignal={ownSendSignal}
         onMarkRead={handleMarkRead}
-        canModifyMessages={activeConversation.canModifyMessages ?? true}
-        canReply={!isBlockedDm}
+        canModifyMessages={isDepartedGroup ? false : (activeConversation.canModifyMessages ?? true)}
+        canReply={!isBlockedDm && !isDepartedGroup}
         editingMessageId={editingMessageId}
         highlightedMessageId={highlightedMessageId}
         searchHighlightQuery={isSearchOpen ? searchDebouncedQuery : undefined}
@@ -1175,6 +1277,11 @@ export function AppShell({
           }
         }}
       />
+    ) : isDepartedGroup ? (
+      <DepartedGroupComposerNotice
+        isPending={removeDepartedGroup.isPending}
+        onRemoveFromSidebar={() => handleOpenRemoveFromSidebarDialog(activeConversation.id)}
+      />
     ) : (
       <MessageComposer
         conversationId={activeConversation.id}
@@ -1209,6 +1316,8 @@ export function AppShell({
               void handleHideConversation(id);
             }}
             isHidingConversation={hideConversation.isPending}
+            onRemoveDepartedGroup={handleOpenRemoveFromSidebarDialog}
+            isRemovingDepartedGroup={removeDepartedGroup.isPending}
             onMenuOpenChange={setIsSidebarMenuOpen}
             onOpenCreateGroup={() => setIsCreateGroupOpen(true)}
             createGroupButtonRef={createGroupButtonRef}
@@ -1224,7 +1333,7 @@ export function AppShell({
               }
               isGroupDetailsOpen={isGroupDetailsOpen}
               onOpenGroupDetails={
-                activeConversation.type === "group"
+                activeConversation.type === "group" && !isDepartedGroup
                   ? () => setIsGroupDetailsOpen(true)
                   : undefined
               }
@@ -1262,7 +1371,7 @@ export function AppShell({
           onOpenProfile={activeConversation.type !== "group" ? handleOpenProfile : undefined}
           isGroupDetailsOpen={isGroupDetailsOpen}
           onOpenGroupDetails={
-            activeConversation.type === "group"
+            activeConversation.type === "group" && !isDepartedGroup
               ? () => setIsGroupDetailsOpen(true)
               : undefined
           }
@@ -1303,6 +1412,8 @@ export function AppShell({
             void handleHideConversation(id);
           }}
           isHidingConversation={hideConversation.isPending}
+          onRemoveDepartedGroup={handleOpenRemoveFromSidebarDialog}
+          isRemovingDepartedGroup={removeDepartedGroup.isPending}
           onMenuOpenChange={setIsSidebarMenuOpen}
           onOpenCreateGroup={() => setIsCreateGroupOpen(true)}
           createGroupButtonRef={createGroupButtonRef}
@@ -1319,10 +1430,23 @@ export function AppShell({
       />
 
       <GroupDetailsDrawer
-        open={isGroupDetailsOpen && activeConversation?.type === "group"}
-        conversationId={activeConversation?.type === "group" ? activeConversation.id : null}
+        open={isGroupDetailsOpen && activeConversation?.type === "group" && !isDepartedGroup}
+        conversationId={
+          activeConversation?.type === "group" && !isDepartedGroup ? activeConversation.id : null
+        }
         restoreFocusRef={identityTriggerRef}
         onClose={() => setIsGroupDetailsOpen(false)}
+      />
+
+      <GroupConfirmDialog
+        open={removeFromSidebarTarget !== null}
+        variant="remove_from_sidebar"
+        groupName={removeFromSidebarTarget?.title ?? ""}
+        isPending={removeDepartedGroup.isPending}
+        onCancel={handleCancelRemoveFromSidebarDialog}
+        onConfirm={() => {
+          void handleConfirmRemoveFromSidebarDialog();
+        }}
       />
 
       <ClearConversationDialog
