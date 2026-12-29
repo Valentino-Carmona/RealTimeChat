@@ -733,10 +733,18 @@ async def test_add_group_members_single_batch_and_post_join_boundary(
     assert all("prejoin_" not in item["body"] for item in carol_feed_data["items"])
     assert {item["system_notice_type"] for item in carol_feed_data["items"]} == {"member_added"}
 
-    # Post-join pagination with before_seq cursor cannot reach pre-join messages
-    first_seq = min(item["seq"] for item in carol_feed_data["items"])
+    # Post-join pagination with before cursor cannot reach pre-join messages
+    from datetime import datetime as dt
+
+    from app.modules.messaging.application.cursor import encode_message_cursor
+
+    first_item = min(carol_feed_data["items"], key=lambda item: item["seq"])
+    cursor = encode_message_cursor(
+        dt.fromisoformat(first_item["created_at"].replace("Z", "+00:00")),
+        int(first_item["seq"]),
+    )
     older_page = await client.get(
-        f"/api/v1/conversations/{group_id}/messages?before_seq={first_seq}&limit=10",
+        f"/api/v1/conversations/{group_id}/messages?before={cursor}&limit=10",
         headers=carol_headers,
     )
     assert older_page.status_code == 200
@@ -749,7 +757,7 @@ async def test_add_group_members_single_batch_and_post_join_boundary(
     )
     assert search_pre.status_code == 200
     assert search_pre.json()["total_matches"] == 0
-    assert search_pre.json()["items"] == []
+    assert search_pre.json()["matches"] == []
 
     # Older member replies quoting a pre-join message -> Carol sees suppressed snippet
     quote_reply = await client.post(

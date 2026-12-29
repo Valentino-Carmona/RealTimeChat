@@ -1233,3 +1233,150 @@ class ConversationsRepository:
         ).one()
 
         return conversation_id, notice_row.id, int(notice_row.seq), notice_body
+
+    async def lock_group_and_get_active_members(
+        self,
+        *,
+        conversation_id: UUID,
+    ) -> tuple[str, str | None, datetime, datetime | None, dict[UUID, GroupRole]] | None:
+        conv_stmt = (
+            select(
+                ConversationModel.group_name,
+                ConversationModel.group_description,
+                ConversationModel.created_at,
+                ConversationModel.last_message_at,
+            )
+            .where(
+                ConversationModel.id == conversation_id,
+                ConversationModel.type == "group",
+            )
+            .with_for_update()
+        )
+        conv_row = (await self._session.execute(conv_stmt)).one_or_none()
+        if conv_row is None or conv_row.group_name is None:
+            return None
+
+        members_stmt = select(
+            ConversationMemberModel.user_id,
+            ConversationMemberModel.role,
+        ).where(
+            ConversationMemberModel.conversation_id == conversation_id,
+            ConversationMemberModel.status == "active",
+        )
+        member_rows = (await self._session.execute(members_stmt)).all()
+        active_roles: dict[UUID, GroupRole] = {row.user_id: row.role for row in member_rows}
+        return (
+            conv_row.group_name,
+            conv_row.group_description,
+            conv_row.created_at,
+            conv_row.last_message_at,
+            active_roles,
+        )
+
+    async def add_group_members(
+        self,
+        *,
+        conversation_id: UUID,
+        actor_id: UUID,
+        actor_display_name: str,
+        targets: list[DirectoryUserEntry],
+        created_at: datetime,
+        current_last_message_at: datetime | None,
+        now_utc: datetime,
+    ) -> tuple[
+        datetime,
+        list[GroupMemberEntry],
+        list[tuple[UUID, int, str, datetime, UUID]],
+    ]:
+        baseline_ts = current_last_message_at if current_last_message_at is not None else created_at
+        effective_now = max(now_utc, baseline_ts)
+
+        max_seq_stmt = text(
+            "SELECT COALESCE(MAX(seq), 0)::bigint AS max_seq "
+            "FROM messages WHERE conversation_id = :conversation_id"
+        )
+        current_max_seq = int(
+            (
+                await self._session.execute(max_seq_stmt, {"conversation_id": conversation_id})
+            ).scalar_one()
+        )
+
+        sorted_targets = sorted(
+            targets,
+            key=lambda u: (u.display_name.lower(), u.username.lower(), str(u.id)),
+        )
+
+        added_entries: list[GroupMemberEntry] = []
+        system_notices: list[tuple[UUID, int, str, datetime, UUID]] = []
+        for target in sorted_targets:
+            await self._session.execute(
+                pg_insert(ConversationMemberModel).values(
+                    conversation_id=conversation_id,
+                    user_id=target.id,
+                    role="member",
+                    status="active",
+                    joined_at=effective_now,
+                    opened_at=None,
+                    joined_after_seq=current_max_seq,
+                )
+            )
+            added_entries.append(
+                GroupMemberEntry(
+                    id=target.id,
+                    display_name=target.display_name,
+                    username=target.username,
+                    role="member",
+                    joined_at=effective_now,
+                )
+            )
+            notice_body = format_system_notice_text(
+                notice_type="member_added",
+                actor_display_name=actor_display_name,
+                target_display_name=target.display_name,
+            )
+            notice_row = (
+                await self._session.execute(
+                    text(
+                        """
+                        INSERT INTO messages (
+                            conversation_id,
+                            sender_id,
+                            body,
+                            kind,
+                            system_notice_type,
+                            system_target_user_id,
+                            created_at
+                        )
+                        VALUES (
+                            :conversation_id,
+                            :sender_id,
+                            :body,
+                            'system_notice',
+                            'member_added',
+                            :target_user_id,
+                            :created_at
+                        )
+                        RETURNING id, seq
+                        """
+                    ),
+                    {
+                        "conversation_id": conversation_id,
+                        "sender_id": actor_id,
+                        "body": notice_body,
+                        "target_user_id": target.id,
+                        "created_at": effective_now,
+                    },
+                )
+            ).one()
+            system_notices.append(
+                (notice_row.id, int(notice_row.seq), notice_body, effective_now, target.id)
+            )
+
+        await self._session.execute(
+            text(
+                "UPDATE conversations SET last_message_at = :effective_now "
+                "WHERE id = :conversation_id"
+            ),
+            {"effective_now": effective_now, "conversation_id": conversation_id},
+        )
+        return effective_now, added_entries, system_notices
