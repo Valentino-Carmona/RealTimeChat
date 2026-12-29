@@ -17,3 +17,4 @@ tests
 *.md
 Dockerfile*
 .dockerignore
+.agents/

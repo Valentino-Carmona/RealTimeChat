@@ -779,6 +779,9 @@ async def test_add_group_members_single_batch_and_post_join_boundary(
     assert reply_for_carol["quoted_message"] is not None
     assert reply_for_carol["quoted_message"]["is_visible_to_viewer"] is False
     assert reply_for_carol["quoted_message"]["body_snippet"] is None
+    assert reply_for_carol["quoted_message"]["sender_id"] is None
+    assert reply_for_carol["quoted_message"]["sender_display_name"] is None
+    assert reply_for_carol["quoted_message"]["is_deleted"] is None
 
     # Older member still sees full quoted snippet
     alice_after_quote = await client.get(

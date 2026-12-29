@@ -1452,10 +1452,10 @@ async def test_quoted_reply_cleared_original_is_hidden_for_clearing_viewer_only(
     assert alice_items[0]["quoted_message"] == {
         "id": orig["id"],
         "seq": orig["seq"],
-        "sender_id": alice["user"]["id"],
-        "sender_display_name": "Alice Clr",
+        "sender_id": None,
+        "sender_display_name": None,
         "body_snippet": None,
-        "is_deleted": False,
+        "is_deleted": None,
         "is_visible_to_viewer": False,
     }
 

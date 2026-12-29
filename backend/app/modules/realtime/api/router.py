@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.core.errors import RateLimitedError
 from app.core.rate_limit import WS_TICKET_USER_RULE, RateLimiter
 from app.modules.accounts.api.dependencies import (
     get_current_session,
@@ -21,7 +22,6 @@ from app.modules.accounts.api.dependencies import (
     get_ws_ticket_store,
 )
 from app.modules.accounts.domain.entities import DeviceSession, UserAccount
-from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.realtime.domain.events import (
     EVENT_PROTOCOL_VERSION,

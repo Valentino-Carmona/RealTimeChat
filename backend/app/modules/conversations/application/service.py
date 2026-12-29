@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     CONVERSATION_CLEAR_USER_RULE,
     CONVERSATION_HIDE_USER_RULE,
@@ -21,7 +22,6 @@ from app.modules.accounts.domain.entities import (
     MAX_DIRECTORY_RESULTS,
     normalize_directory_query,
 )
-from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.blocking.domain.ports import BlockingQueryPort
 from app.modules.blocking.infrastructure.repository import BlockingRepository
@@ -410,12 +410,13 @@ class ConversationsService:
                 )
                 for n_id, n_seq, n_body, n_created_at, _ in system_notices
             ]
+            summaries_by_user = await self._repo.get_conversations_for_members(
+                conversation_id=conversation_id,
+                user_ids=active_member_ids,
+            )
             for viewer_id in active_member_ids:
                 try:
-                    viewer_summary = await self._repo.get_conversation_for_member(
-                        conversation_id=conversation_id,
-                        user_id=viewer_id,
-                    )
+                    viewer_summary = summaries_by_user.get(viewer_id)
                     if viewer_summary is None:
                         continue
                     event = build_event_envelope(
@@ -644,36 +645,7 @@ class ConversationsService:
                 event = build_event_envelope(
                     "dm_unhidden",
                     DmUnhiddenPayload(
-                        conversation=ConversationSnapshotPayload(
-                            id=summary.id,
-                            type=summary.type,
-                            title=summary.resolved_title,
-                            partner=(
-                                None
-                                if summary.partner is None
-                                else PartnerPayload(
-                                    id=summary.partner.id,
-                                    display_name=summary.partner.display_name,
-                                    username=summary.partner.username,
-                                )
-                            ),
-                            created_at=summary.created_at,
-                            last_message_at=summary.last_message_at,
-                            effective_activity_at=summary.resolved_effective_activity_at,
-                            last_message_preview=summary.last_message_preview,
-                            last_message_sender_id=summary.last_message_sender_id,
-                            last_message_sender_display_name=summary.last_message_sender_display_name,
-                            last_message_kind=summary.last_message_kind,
-                            unread_count=summary.unread_count,
-                            first_unread_seq=summary.first_unread_seq,
-                            last_read_seq=summary.last_read_seq,
-                            is_blocked_by_me=summary.is_blocked_by_me,
-                            last_message_is_deleted=summary.last_message_is_deleted,
-                            can_modify_messages=summary.can_modify_messages,
-                            group_description=summary.group_description,
-                            active_member_count=summary.active_member_count,
-                            viewer_role=summary.viewer_role,
-                        )
+                        conversation=self._to_snapshot_payload(summary),
                     ),
                 )
                 await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
@@ -732,6 +704,17 @@ class ConversationsService:
         ):
             raise ConversationUnavailableError()
         return conversation_id
+
+    async def get_participant_visibilities(
+        self,
+        *,
+        conversation_id: UUID,
+        user_ids: list[UUID],
+    ) -> dict[UUID, ParticipantVisibility]:
+        return await self._repo.get_participant_visibilities(
+            conversation_id=conversation_id,
+            user_ids=user_ids,
+        )
 
     async def get_participant_visibility(
         self,

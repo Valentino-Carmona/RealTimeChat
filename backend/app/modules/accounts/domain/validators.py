@@ -6,6 +6,12 @@ import unicodedata
 from email_validator import EmailNotValidError
 from email_validator import validate_email as _ev_validate_email
 
+from app.core.text_validation import (
+    DISALLOWED_INVISIBLE_CHARS,
+    EMOJI_JOIN_CHARS,
+    LINE_BREAK_CHARS,
+)
+
 RESERVED_USERNAMES: frozenset[str] = frozenset(
     {
         "admin",
@@ -58,32 +64,9 @@ RESERVED_USERNAMES: frozenset[str] = frozenset(
 
 _USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{3,30}$")
 
-_LINE_BREAK_CHARS = frozenset({"\r", "\n", "\v", "\f", "\u0085", "\u2028", "\u2029"})
-
-_DISALLOWED_INVISIBLE_CHARS = frozenset(
-    {
-        "\u00ad",
-        "\u034f",
-        "\u180e",
-        "\u200b",
-        "\u200c",
-        "\u200e",
-        "\u200f",
-        "\u202a",
-        "\u202b",
-        "\u202c",
-        "\u202d",
-        "\u202e",
-        *(chr(cp) for cp in range(0x2060, 0x2070)),
-        "\ufeff",
-    }
-)
-
-_EMOJI_JOIN_CHARS = frozenset({"\u200d", "\ufe0f"})
-
 
 def _is_disallowed_display_name_char(ch: str) -> bool:
-    if ch in _LINE_BREAK_CHARS or ch in _DISALLOWED_INVISIBLE_CHARS:
+    if ch in LINE_BREAK_CHARS or ch in DISALLOWED_INVISIBLE_CHARS:
         return True
     category = unicodedata.category(ch)
     return category in {"Cc", "Zl", "Zp"}
@@ -105,7 +88,7 @@ def validate_display_name(raw: str) -> tuple[str, list[str]]:
         errors.append(
             "Display name cannot contain line breaks, control characters, or invisible characters."
         )
-    elif all(ch in _EMOJI_JOIN_CHARS for ch in trimmed):
+    elif all(ch in EMOJI_JOIN_CHARS for ch in trimmed):
         errors.append("Display name must include at least one visible character.")
 
     return trimmed, errors

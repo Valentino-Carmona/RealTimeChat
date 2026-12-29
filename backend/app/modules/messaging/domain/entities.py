@@ -12,10 +12,10 @@ DELETED_MESSAGE_PLACEHOLDER = "This message was deleted"
 class QuotedMessageRecord:
     id: UUID
     seq: int
-    sender_id: UUID
-    sender_display_name: str
+    sender_id: UUID | None
+    sender_display_name: str | None
     body_snippet: str | None
-    is_deleted: bool
+    is_deleted: bool | None
     is_visible_to_viewer: bool
 
 

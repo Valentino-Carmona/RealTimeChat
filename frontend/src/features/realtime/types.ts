@@ -40,10 +40,10 @@ export interface RealtimeConversationSummary {
 export interface RealtimeQuotedMessage {
   id: string;
   seq: number;
-  sender_id: string;
-  sender_display_name: string;
+  sender_id: string | null;
+  sender_display_name: string | null;
   body_snippet: string | null;
-  is_deleted: boolean;
+  is_deleted: boolean | null;
   is_visible_to_viewer: boolean;
 }
 

@@ -3,20 +3,20 @@ export type ConversationKind = "dm" | "group";
 export interface QuotedMessageResponse {
   readonly id: string;
   readonly seq: number;
-  readonly sender_id: string;
-  readonly sender_display_name: string;
+  readonly sender_id: string | null;
+  readonly sender_display_name: string | null;
   readonly body_snippet: string | null;
-  readonly is_deleted: boolean;
+  readonly is_deleted: boolean | null;
   readonly is_visible_to_viewer: boolean;
 }
 
 export interface QuotedMessageFeedItem {
   readonly id: string;
   readonly seq: number;
-  readonly senderId: string;
-  readonly senderDisplayName: string;
+  readonly senderId: string | null;
+  readonly senderDisplayName: string | null;
   readonly bodySnippet: string | null;
-  readonly isDeleted: boolean;
+  readonly isDeleted: boolean | null;
   readonly isVisibleToViewer: boolean;
 }
 
