@@ -1151,3 +1151,313 @@ def test_add_group_members_delivers_live_ws_event_to_existing_and_new_members(
             assert [m["id"] for m in ev["payload"]["added_members"]] == [carol["user"]["id"]]
             assert len(ev["payload"]["system_notices"]) == 1
             assert ev["payload"]["system_notices"][0]["body"] == "Elena added Lucia"
+
+
+@pytest.mark.asyncio
+async def test_group_blocking_create_add_discreet_atomic_and_unblock_restore(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    alice_id, alice_headers = await _register_and_login(
+        client,
+        username="gblk_alice",
+        display_name="Alice Blocker",
+        email="gblk_alice@example.com",
+    )
+    bob_id, bob_headers = await _register_and_login(
+        client,
+        username="gblk_bob",
+        display_name="Bob Blocked",
+        email="gblk_bob@example.com",
+    )
+    carol_id, _ = await _register_and_login(
+        client,
+        username="gblk_carol",
+        display_name="Carol Neutral",
+        email="gblk_carol@example.com",
+    )
+
+    # Alice blocks Bob
+    block_res = await client.put(
+        f"/api/v1/blocks/{bob_id}",
+        headers=alice_headers,
+    )
+    assert block_res.status_code == 200, block_res.text
+
+    # (a) Bob cannot create a group with {Alice} alone or {Alice, Carol} (atomic, discreet)
+    for member_ids in ([alice_id], [alice_id, carol_id]):
+        create_res = await client.post(
+            "/api/v1/conversations/groups",
+            headers=bob_headers,
+            json={"name": "Blocked Create", "member_ids": member_ids},
+        )
+        assert create_res.status_code == 403, create_res.text
+        err = create_res.json()["error"]
+        assert err["code"] == "group_member_not_allowed"
+        assert err["message"] == "Some selected users cannot be added to this group."
+        assert "block" not in err["message"].lower()
+        assert "alice" not in err["message"].lower()
+
+    # Verify zero groups were created for Bob or Carol
+    cnt_groups = await db_session.execute(
+        text(
+            """
+            SELECT COUNT(*)::int FROM conversations c
+            JOIN conversation_members cm ON cm.conversation_id = c.id
+            WHERE c.type = 'group' AND cm.user_id IN (:bob, :carol)
+            """
+        ),
+        {"bob": bob_id, "carol": carol_id},
+    )
+    assert cnt_groups.scalar_one() == 0
+
+    # Create a group where Bob is Admin and Carol is Regular Member (Alice not in group)
+    dave_id, _ = await _register_and_login(
+        client,
+        username="gblk_dave",
+        display_name="Dave Extra",
+        email="gblk_dave@example.com",
+    )
+    bob_group_res = await client.post(
+        "/api/v1/conversations/groups",
+        headers=bob_headers,
+        json={"name": "Bob Admin Group", "member_ids": [carol_id]},
+    )
+    assert bob_group_res.status_code == 201, bob_group_res.text
+    bob_group_id = bob_group_res.json()["conversation"]["id"]
+
+    # (b) Blocked Admin Bob cannot add {Alice} alone or {Alice, Dave} (atomic, discreet)
+    for user_ids in ([alice_id], [alice_id, dave_id]):
+        add_res = await client.post(
+            f"/api/v1/conversations/{bob_group_id}/members",
+            headers=bob_headers,
+            json={"user_ids": user_ids},
+        )
+        assert add_res.status_code == 403, add_res.text
+        err = add_res.json()["error"]
+        assert err["code"] == "group_member_not_allowed"
+        assert err["message"] == "Some selected users cannot be added to this group."
+        assert "block" not in err["message"].lower()
+        assert "alice" not in err["message"].lower()
+
+    # Neither Alice nor Dave was added, and only 1 creation notice exists
+    member_cnt = await db_session.execute(
+        text(
+            "SELECT COUNT(*)::int FROM conversation_members "
+            "WHERE conversation_id = :cid AND status = 'active'"
+        ),
+        {"cid": bob_group_id},
+    )
+    assert member_cnt.scalar_one() == 2
+
+    notice_cnt = await db_session.execute(
+        text(
+            "SELECT COUNT(*)::int FROM messages "
+            "WHERE conversation_id = :cid AND kind = 'system_notice'"
+        ),
+        {"cid": bob_group_id},
+    )
+    assert notice_cnt.scalar_one() == 1
+
+    # (c) Alice unblocks Bob -> group creation and addition are immediately restored
+    unblock_res = await client.delete(
+        f"/api/v1/blocks/{bob_id}",
+        headers=alice_headers,
+    )
+    assert unblock_res.status_code in (200, 204), unblock_res.text
+
+    create_after_unblock = await client.post(
+        "/api/v1/conversations/groups",
+        headers=bob_headers,
+        json={"name": "Restored Create", "member_ids": [alice_id]},
+    )
+    assert create_after_unblock.status_code == 201, create_after_unblock.text
+
+    add_after_unblock = await client.post(
+        f"/api/v1/conversations/{bob_group_id}/members",
+        headers=bob_headers,
+        json={"user_ids": [alice_id]},
+    )
+    assert add_after_unblock.status_code == 200, add_after_unblock.text
+    assert add_after_unblock.json()["group"]["active_member_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_shared_group_continuity_under_one_way_and_mutual_blocks(
+    client: httpx.AsyncClient,
+) -> None:
+    alice_id, alice_headers = await _register_and_login(
+        client,
+        username="gcont_alice",
+        display_name="Alice",
+        email="gcont_alice@example.com",
+    )
+    bob_id, bob_headers = await _register_and_login(
+        client,
+        username="gcont_bob",
+        display_name="Bob",
+        email="gcont_bob@example.com",
+    )
+
+    create_res = await client.post(
+        "/api/v1/conversations/groups",
+        headers=alice_headers,
+        json={"name": "Shared Continuity", "member_ids": [bob_id]},
+    )
+    assert create_res.status_code == 201, create_res.text
+    group_id = create_res.json()["conversation"]["id"]
+
+    # One-way block: Alice blocks Bob
+    assert (
+        await client.put(
+            f"/api/v1/blocks/{bob_id}",
+            headers=alice_headers,
+        )
+    ).status_code == 200
+
+    for headers in (alice_headers, bob_headers):
+        summary = await client.get(f"/api/v1/conversations/{group_id}", headers=headers)
+        assert summary.status_code == 200
+        assert summary.json()["can_modify_messages"] is True
+        assert summary.json()["is_blocked_by_me"] is False
+
+    # Bob sends, edits, quotes, and searches in the shared group normally
+    bob_msg = await client.post(
+        f"/api/v1/conversations/{group_id}/messages",
+        headers=bob_headers,
+        json={"body": "continuity hello"},
+    )
+    assert bob_msg.status_code == 201, bob_msg.text
+    bob_msg_id = bob_msg.json()["id"]
+
+    bob_edit = await client.patch(
+        f"/api/v1/conversations/{group_id}/messages/{bob_msg_id}",
+        headers=bob_headers,
+        json={"body": "continuity edited"},
+    )
+    assert bob_edit.status_code == 200, bob_edit.text
+    assert bob_edit.json()["body"] == "continuity edited"
+
+    # Alice replies quoting Bob's message under one-way block
+    alice_reply = await client.post(
+        f"/api/v1/conversations/{group_id}/messages",
+        headers=alice_headers,
+        json={"body": "alice reply text", "quoted_message_id": bob_msg_id},
+    )
+    assert alice_reply.status_code == 201, alice_reply.text
+
+    # Mutual block: Bob also blocks Alice
+    assert (
+        await client.put(
+            f"/api/v1/blocks/{alice_id}",
+            headers=bob_headers,
+        )
+    ).status_code == 200
+
+    # Alice sends and deletes her own message under mutual block
+    alice_del_msg = await client.post(
+        f"/api/v1/conversations/{group_id}/messages",
+        headers=alice_headers,
+        json={"body": "to delete under mutual block"},
+    )
+    assert alice_del_msg.status_code == 201, alice_del_msg.text
+    del_res = await client.delete(
+        f"/api/v1/conversations/{group_id}/messages/{alice_del_msg.json()['id']}",
+        headers=alice_headers,
+    )
+    assert del_res.status_code == 200, del_res.text
+    assert del_res.json()["is_deleted"] is True
+
+    # Both see each other's messages and can search inside the shared group
+    for headers in (alice_headers, bob_headers):
+        feed = await client.get(f"/api/v1/conversations/{group_id}/messages", headers=headers)
+        assert feed.status_code == 200
+        bodies = [item["body"] for item in feed.json()["items"]]
+        assert "continuity edited" in bodies
+        assert "alice reply text" in bodies
+
+        search = await client.get(
+            f"/api/v1/conversations/{group_id}/messages/search?q=continuity",
+            headers=headers,
+        )
+        assert search.status_code == 200
+        assert search.json()["total_matches"] == 1
+
+
+def test_shared_group_live_ws_message_created_under_active_blocks(
+    group_ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = group_ws_env
+    alice = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Alice",
+            "username": "gwsblk_alice",
+            "email": "gwsblk_alice@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+    bob = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Bob",
+            "username": "gwsblk_bob",
+            "email": "gwsblk_bob@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+    alice_headers = {"Authorization": f"Bearer {alice['access_token']}"}
+    bob_headers = {"Authorization": f"Bearer {bob['access_token']}"}
+
+    create_res = tc.post(
+        "/api/v1/conversations/groups",
+        headers=alice_headers,
+        json={"name": "WS Shared Block", "member_ids": [bob["user"]["id"]]},
+    )
+    assert create_res.status_code == 201
+    group_id = create_res.json()["conversation"]["id"]
+
+    # Mutual block active
+    assert (
+        tc.put(
+            f"/api/v1/blocks/{bob['user']['id']}",
+            headers=alice_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        tc.put(
+            f"/api/v1/blocks/{alice['user']['id']}",
+            headers=bob_headers,
+        ).status_code
+        == 200
+    )
+
+    alice_ticket = tc.post("/api/v1/auth/ws-ticket", headers=alice_headers).json()["ticket"]
+    bob_ticket = tc.post("/api/v1/auth/ws-ticket", headers=bob_headers).json()["ticket"]
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_ticket}",
+            headers={"origin": _ALLOWED_ORIGIN},
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_ticket}",
+            headers={"origin": _ALLOWED_ORIGIN},
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        send_res = tc.post(
+            f"/api/v1/conversations/{group_id}/messages",
+            headers=bob_headers,
+            json={"body": "live under mutual block"},
+        )
+        assert send_res.status_code == 201, send_res.text
+
+        ev_alice = ws_alice.receive_json()
+        ev_bob = ws_bob.receive_json()
+        assert ev_alice["type"] == "message_created"
+        assert ev_alice["payload"]["message"]["body"] == "live under mutual block"
+        assert ev_bob["type"] == "message_created"
+        assert ev_bob["payload"]["message"]["body"] == "live under mutual block"
