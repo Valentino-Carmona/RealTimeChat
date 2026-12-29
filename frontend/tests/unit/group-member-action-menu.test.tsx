@@ -7,6 +7,7 @@ import type { GroupMemberResponse } from "@/features/conversations/types";
 import { ApiError } from "@/lib/api-client";
 
 const removeMutateAsync = vi.fn();
+const updateRoleMutateAsync = vi.fn();
 
 vi.mock("@/features/conversations/api", async () => {
   const actual = await vi.importActual<typeof import("@/features/conversations/api")>(
@@ -16,6 +17,10 @@ vi.mock("@/features/conversations/api", async () => {
     ...actual,
     useRemoveGroupMember: () => ({
       mutateAsync: removeMutateAsync,
+      isPending: false,
+    }),
+    useUpdateGroupMemberRole: () => ({
+      mutateAsync: updateRoleMutateAsync,
       isPending: false,
     }),
   };
@@ -67,18 +72,23 @@ describe("GroupMemberActionMenu (remove flow)", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("renders nothing on the Admin's own row when only remove action exists", () => {
-    const { container } = renderWithClient(
+  it("exposes Step down as Admin (and never Remove from group) on the Admin's own row", async () => {
+    const user = userEvent.setup();
+    renderWithClient(
       <GroupMemberActionMenu
         conversationId="conv-1"
         groupName="Engineering"
         member={CURRENT_ADMIN}
         viewerRole="admin"
         currentUserId="user-alice"
+        activeAdminCount={2}
       />,
     );
 
-    expect(container.innerHTML).toBe("");
+    const selfTrigger = screen.getByRole("button", { name: "Member actions for Alice" });
+    await user.click(selfTrigger);
+    expect(screen.getByRole("menuitem", { name: "Step down as Admin" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Remove from group" })).toBeNull();
   });
 
   it("exposes Remove from group for another Regular Member and another Admin", async () => {
@@ -201,6 +211,147 @@ describe("GroupMemberActionMenu (remove flow)", () => {
     await waitFor(() => {
       expect(onError).toHaveBeenCalledWith(
         "That user is no longer an active member of this group.",
+      );
+    });
+  });
+
+  it("executes Make Admin directly without a confirmation modal", async () => {
+    updateRoleMutateAsync.mockReset();
+    updateRoleMutateAsync.mockResolvedValueOnce({ changed: true });
+    const user = userEvent.setup();
+    renderWithClient(
+      <GroupMemberActionMenu
+        conversationId="conv-1"
+        groupName="Engineering"
+        member={REGULAR_MEMBER}
+        viewerRole="admin"
+        currentUserId="user-alice"
+        activeAdminCount={1}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Member actions for Carol" }));
+    await user.click(screen.getByRole("menuitem", { name: "Make Admin" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => {
+      expect(updateRoleMutateAsync).toHaveBeenCalledWith({
+        memberUserId: REGULAR_MEMBER.id,
+        role: "admin",
+      });
+    });
+  });
+
+  it("executes Remove as Admin directly on another Admin without a confirmation modal", async () => {
+    updateRoleMutateAsync.mockReset();
+    updateRoleMutateAsync.mockResolvedValueOnce({ changed: true });
+    const user = userEvent.setup();
+    renderWithClient(
+      <GroupMemberActionMenu
+        conversationId="conv-1"
+        groupName="Engineering"
+        member={OTHER_ADMIN}
+        viewerRole="admin"
+        currentUserId="user-alice"
+        activeAdminCount={2}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Member actions for Bob" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove as Admin" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => {
+      expect(updateRoleMutateAsync).toHaveBeenCalledWith({
+        memberUserId: OTHER_ADMIN.id,
+        role: "member",
+      });
+    });
+  });
+
+  it("executes Step down as Admin directly when at least 2 Admins exist", async () => {
+    updateRoleMutateAsync.mockReset();
+    updateRoleMutateAsync.mockResolvedValueOnce({ changed: true });
+    const user = userEvent.setup();
+    renderWithClient(
+      <GroupMemberActionMenu
+        conversationId="conv-1"
+        groupName="Engineering"
+        member={CURRENT_ADMIN}
+        viewerRole="admin"
+        currentUserId="user-alice"
+        activeAdminCount={2}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Member actions for Alice" }));
+    await user.click(screen.getByRole("menuitem", { name: "Step down as Admin" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => {
+      expect(updateRoleMutateAsync).toHaveBeenCalledWith({
+        memberUserId: CURRENT_ADMIN.id,
+        role: "member",
+      });
+    });
+  });
+
+  it("prevents sole Admin self-demotion and surfaces exact inline alert explanation", async () => {
+    updateRoleMutateAsync.mockReset();
+    const onError = vi.fn();
+    const user = userEvent.setup();
+    renderWithClient(
+      <GroupMemberActionMenu
+        conversationId="conv-1"
+        groupName="Engineering"
+        member={CURRENT_ADMIN}
+        viewerRole="admin"
+        currentUserId="user-alice"
+        activeAdminCount={1}
+        onError={onError}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Member actions for Alice" }));
+    await user.click(screen.getByRole("menuitem", { name: "Step down as Admin" }));
+
+    expect(updateRoleMutateAsync).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onError).toHaveBeenCalledWith(
+      "A group must have at least one Admin. Promote another member or leave the group instead.",
+    );
+  });
+
+  it("surfaces API error when role update fails", async () => {
+    updateRoleMutateAsync.mockReset();
+    updateRoleMutateAsync.mockRejectedValueOnce(
+      new ApiError({
+        status: 409,
+        code: "group_last_admin_cannot_demote",
+        message:
+          "A group must have at least one Admin. Promote another member or leave the group instead.",
+      }),
+    );
+    const onError = vi.fn();
+    const user = userEvent.setup();
+    renderWithClient(
+      <GroupMemberActionMenu
+        conversationId="conv-1"
+        groupName="Engineering"
+        member={CURRENT_ADMIN}
+        viewerRole="admin"
+        currentUserId="user-alice"
+        activeAdminCount={2}
+        onError={onError}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Member actions for Alice" }));
+    await user.click(screen.getByRole("menuitem", { name: "Step down as Admin" }));
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledWith(
+        "A group must have at least one Admin. Promote another member or leave the group instead.",
       );
     });
   });
