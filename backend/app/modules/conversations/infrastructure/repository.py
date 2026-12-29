@@ -1483,6 +1483,12 @@ class ConversationsRepository:
                         "last_read_at": None,
                         "last_isolated_message_at": None,
                         "is_hidden": False,
+                        "joined_order_seq": text(
+                            "nextval('conversation_members_joined_order_seq')"
+                        ),
+                        "departed_group_name_snapshot": None,
+                        "departed_last_activity_at": None,
+                        "sidebar_removed_at": None,
                     },
                     where=(ConversationMemberModel.status != "active"),
                 )
@@ -1795,3 +1801,244 @@ class ConversationsRepository:
             {"effective_now": effective_now, "conversation_id": conversation_id},
         )
         return effective_now, notice_id, notice_seq, notice_body
+
+    async def get_group_member_leave_state(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> tuple[str, datetime | None] | None:
+        stmt = select(
+            ConversationMemberModel.status,
+            ConversationMemberModel.sidebar_removed_at,
+        ).where(
+            ConversationMemberModel.conversation_id == conversation_id,
+            ConversationMemberModel.user_id == user_id,
+        )
+        row = (await self._session.execute(stmt)).one_or_none()
+        if row is None:
+            return None
+        return row.status, row.sidebar_removed_at
+
+    async def leave_group(
+        self,
+        *,
+        conversation_id: UUID,
+        caller_id: UUID,
+        caller_display_name: str,
+        caller_was_admin: bool,
+        group_name: str,
+        created_at: datetime,
+        current_last_message_at: datetime | None,
+        now_utc: datetime,
+    ) -> tuple[
+        datetime,
+        UUID,
+        int,
+        str,
+        UUID | None,
+        str | None,
+        UUID | None,
+        int | None,
+        str | None,
+    ]:
+        baseline_ts = current_last_message_at if current_last_message_at is not None else created_at
+        effective_now = max(now_utc, baseline_ts)
+
+        left_notice_body = format_system_notice_text(
+            notice_type="member_left",
+            actor_display_name=caller_display_name,
+        )
+        left_notice_row = (
+            await self._session.execute(
+                text(
+                    """
+                    INSERT INTO messages (
+                        conversation_id,
+                        sender_id,
+                        body,
+                        kind,
+                        system_notice_type,
+                        system_target_user_id,
+                        created_at
+                    )
+                    VALUES (
+                        :conversation_id,
+                        :sender_id,
+                        :body,
+                        'system_notice',
+                        'member_left',
+                        NULL,
+                        :created_at
+                    )
+                    RETURNING id, seq
+                    """
+                ),
+                {
+                    "conversation_id": conversation_id,
+                    "sender_id": caller_id,
+                    "body": left_notice_body,
+                    "created_at": effective_now,
+                },
+            )
+        ).one()
+        left_notice_id: UUID = left_notice_row.id
+        left_notice_seq = int(left_notice_row.seq)
+
+        await self._session.execute(
+            text(
+                """
+                UPDATE group_membership_intervals
+                SET end_seq = :end_seq,
+                    end_at = :end_at
+                WHERE conversation_id = :conversation_id
+                  AND user_id = :caller_id
+                  AND end_seq IS NULL
+                  AND is_discarded = FALSE
+                """
+            ),
+            {
+                "end_seq": left_notice_seq,
+                "end_at": effective_now,
+                "conversation_id": conversation_id,
+                "caller_id": caller_id,
+            },
+        )
+
+        await self._session.execute(
+            text(
+                """
+                UPDATE conversation_members
+                SET status = 'left',
+                    role = 'member',
+                    left_at = :effective_now,
+                    departed_group_name_snapshot = :group_name,
+                    departed_last_activity_at = :effective_now
+                WHERE conversation_id = :conversation_id
+                  AND user_id = :caller_id
+                """
+            ),
+            {
+                "effective_now": effective_now,
+                "group_name": group_name,
+                "conversation_id": conversation_id,
+                "caller_id": caller_id,
+            },
+        )
+
+        promoted_user_id: UUID | None = None
+        promoted_display_name: str | None = None
+        promoted_notice_id: UUID | None = None
+        promoted_notice_seq: int | None = None
+        promoted_notice_body: str | None = None
+
+        if caller_was_admin:
+            remaining_admin_count = int(
+                (
+                    await self._session.execute(
+                        text(
+                            """
+                            SELECT COUNT(*)::int
+                            FROM conversation_members
+                            WHERE conversation_id = :conversation_id
+                              AND status = 'active'
+                              AND role = 'admin'
+                            """
+                        ),
+                        {"conversation_id": conversation_id},
+                    )
+                ).scalar_one()
+            )
+            if remaining_admin_count == 0:
+                successor = (
+                    await self._session.execute(
+                        text(
+                            """
+                            SELECT cm.user_id, u.display_name
+                            FROM conversation_members cm
+                            JOIN users u ON u.id = cm.user_id
+                            WHERE cm.conversation_id = :conversation_id
+                              AND cm.status = 'active'
+                            ORDER BY cm.joined_at ASC, cm.joined_order_seq ASC, cm.user_id ASC
+                            LIMIT 1
+                            """
+                        ),
+                        {"conversation_id": conversation_id},
+                    )
+                ).one_or_none()
+                if successor is not None:
+                    promoted_user_id = successor.user_id
+                    promoted_display_name = successor.display_name
+                    await self._session.execute(
+                        text(
+                            """
+                            UPDATE conversation_members
+                            SET role = 'admin'
+                            WHERE conversation_id = :conversation_id
+                              AND user_id = :successor_id
+                            """
+                        ),
+                        {
+                            "conversation_id": conversation_id,
+                            "successor_id": promoted_user_id,
+                        },
+                    )
+                    promoted_notice_body = format_system_notice_text(
+                        notice_type="member_promoted",
+                        actor_display_name=promoted_display_name,
+                        target_display_name=None,
+                    )
+                    promo_row = (
+                        await self._session.execute(
+                            text(
+                                """
+                                INSERT INTO messages (
+                                    conversation_id,
+                                    sender_id,
+                                    body,
+                                    kind,
+                                    system_notice_type,
+                                    system_target_user_id,
+                                    created_at
+                                )
+                                VALUES (
+                                    :conversation_id,
+                                    :sender_id,
+                                    :body,
+                                    'system_notice',
+                                    'member_promoted',
+                                    NULL,
+                                    :created_at
+                                )
+                                RETURNING id, seq
+                                """
+                            ),
+                            {
+                                "conversation_id": conversation_id,
+                                "sender_id": promoted_user_id,
+                                "body": promoted_notice_body,
+                                "created_at": effective_now,
+                            },
+                        )
+                    ).one()
+                    promoted_notice_id = promo_row.id
+                    promoted_notice_seq = int(promo_row.seq)
+
+        await self._session.execute(
+            text(
+                "UPDATE conversations SET last_message_at = :effective_now "
+                "WHERE id = :conversation_id"
+            ),
+            {"effective_now": effective_now, "conversation_id": conversation_id},
+        )
+        return (
+            effective_now,
+            left_notice_id,
+            left_notice_seq,
+            left_notice_body,
+            promoted_user_id,
+            promoted_display_name,
+            promoted_notice_id,
+            promoted_notice_seq,
+            promoted_notice_body,
+        )

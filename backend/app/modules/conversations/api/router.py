@@ -24,6 +24,7 @@ from app.modules.conversations.api.schemas import (
     CreateGroupResponse,
     GroupDetailResponse,
     HideConversationResponse,
+    LeaveGroupResponse,
     MarkReadRequest,
     MarkReadResponse,
     OpenDmRequest,
@@ -239,6 +240,31 @@ async def remove_group_member(
         raw_member_user_id=member_user_id,
     )
     return RemoveGroupMemberResponse.from_result(result, actor_id=current_user.id)
+
+
+@conversations_router.post(
+    "/{conversation_id}/leave",
+    response_model=LeaveGroupResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def leave_group(
+    conversation_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> LeaveGroupResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.leave_group(
+        current_user_id=current_user.id,
+        actor_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+    )
+    return LeaveGroupResponse.from_result(result, actor_id=current_user.id)
 
 
 @conversations_router.post(

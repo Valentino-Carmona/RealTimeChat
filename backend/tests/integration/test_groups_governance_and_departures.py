@@ -858,9 +858,7 @@ async def test_leave_group_regular_member_closes_interval_and_scopes_ws(
         assert carol_feed.status_code == 200
         assert any(m["body"] == "Secret after Bob left" for m in carol_feed.json()["items"])
 
-        bob_feed = await client.get(
-            f"/api/v1/conversations/{cid}/messages", headers=_auth(bob_tok)
-        )
+        bob_feed = await client.get(f"/api/v1/conversations/{cid}/messages", headers=_auth(bob_tok))
         assert bob_feed.status_code == 200
         bob_bodies = [m["body"] for m in bob_feed.json()["items"]]
         assert "Bob left" in bob_bodies
@@ -1015,11 +1013,12 @@ async def test_leave_group_sole_admin_auto_promotion_tie_breaker_and_isolation(
         assert bob_detail.json()["viewer_role"] == "admin"
         assert bob_detail.json()["active_member_count"] == 1
 
-        # Now Bob leaves 1->0 -> clean exit with zero promotion notices
+        # Now Bob leaves 1->0 -> clean exit with zero promotion notices after leaving
         spy.clear()
         b_leave = await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
         assert b_leave.status_code == 200
-        promo_count = (
+        b_left_seq = int(b_leave.json()["system_notice"]["seq"])
+        promo_after_zero_count = (
             await db_session.execute(
                 text(
                     """
@@ -1027,13 +1026,13 @@ async def test_leave_group_sole_admin_auto_promotion_tie_breaker_and_isolation(
                     FROM messages
                     WHERE conversation_id = :cid
                       AND system_notice_type = 'member_promoted'
-                      AND sender_id = :bob_id
+                      AND seq > :b_left_seq
                     """
                 ),
-                {"cid": UUID(cid), "bob_id": bob_id},
+                {"cid": UUID(cid), "b_left_seq": b_left_seq},
             )
         ).scalar_one()
-        assert promo_count == 0
+        assert promo_after_zero_count == 0
     finally:
         app.dependency_overrides.pop(get_realtime_broker, None)
 
@@ -1051,7 +1050,7 @@ async def test_leave_group_multi_admin_no_transfer_and_error_paths(
         alice_id, alice_tok = await _register_and_login(
             client, email="l_err_alice@example.com", username="l_err_alice", display_name="Alice"
         )
-        bob_id, bob_tok = await _register_and_login(
+        bob_id, _ = await _register_and_login(
             client, email="l_err_bob@example.com", username="l_err_bob", display_name="Bob"
         )
         outsider_id, outsider_tok = await _register_and_login(
@@ -1103,9 +1102,7 @@ async def test_leave_group_multi_admin_no_transfer_and_error_paths(
 
         # Multi-admin leave performs zero automatic promotion
         spy.clear()
-        ok_leave = await client.post(
-            f"/api/v1/conversations/{cid}/leave", headers=_auth(alice_tok)
-        )
+        ok_leave = await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(alice_tok))
         assert ok_leave.status_code == 200
         bob_events = [e for uid, e in spy.events if uid == bob_id]
         assert [e["payload"]["action"] for e in bob_events] == ["member_left"]
