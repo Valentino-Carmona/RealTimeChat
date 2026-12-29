@@ -108,6 +108,7 @@ class MessagingRepository:
                     ConversationModel.id,
                     ConversationModel.dm_user_low_id,
                     ConversationModel.dm_user_high_id,
+                    ConversationModel.last_message_at,
                 )
                 .where(ConversationModel.id == conversation_id)
                 .with_for_update()
@@ -199,17 +200,25 @@ class MessagingRepository:
                 isolated_to_sender = True
 
         if isolated_to_sender:
-            sender_cleared_at = (
+            sender_bounds = (
                 await self._session.execute(
-                    select(ConversationMemberModel.cleared_at).where(
+                    select(
+                        ConversationMemberModel.cleared_at,
+                        ConversationMemberModel.joined_at,
+                    ).where(
                         ConversationMemberModel.conversation_id == conversation_id,
                         ConversationMemberModel.user_id == sender_id,
                     )
                 )
-            ).scalar_one_or_none()
+            ).one_or_none()
             candidates = [created_at, datetime.now(UTC)]
-            if sender_cleared_at is not None:
-                candidates.append(sender_cleared_at)
+            if conv_row.last_message_at is not None:
+                candidates.append(conv_row.last_message_at)
+            if sender_bounds is not None:
+                if sender_bounds.cleared_at is not None:
+                    candidates.append(sender_bounds.cleared_at)
+                if sender_bounds.joined_at is not None:
+                    candidates.append(sender_bounds.joined_at)
             effective_created_at = max(candidates)
 
             model = MessageModel(
@@ -242,16 +251,22 @@ class MessagingRepository:
                 )
             )
         else:
-            max_cleared_at = (
+            member_bounds = (
                 await self._session.execute(
-                    select(func.max(ConversationMemberModel.cleared_at)).where(
-                        ConversationMemberModel.conversation_id == conversation_id
-                    )
+                    select(
+                        func.max(ConversationMemberModel.cleared_at),
+                        func.max(ConversationMemberModel.joined_at),
+                    ).where(ConversationMemberModel.conversation_id == conversation_id)
                 )
-            ).scalar_one_or_none()
+            ).one()
+            max_cleared_at, max_joined_at = member_bounds
             candidates = [created_at, datetime.now(UTC)]
+            if conv_row.last_message_at is not None:
+                candidates.append(conv_row.last_message_at)
             if max_cleared_at is not None:
                 candidates.append(max_cleared_at)
+            if max_joined_at is not None:
+                candidates.append(max_joined_at)
             effective_created_at = max(candidates)
 
             model = MessageModel(
