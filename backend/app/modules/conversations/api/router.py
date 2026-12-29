@@ -27,6 +27,8 @@ from app.modules.conversations.api.schemas import (
     MarkReadResponse,
     OpenDmRequest,
     OpenDmResponse,
+    UpdateGroupRequest,
+    UpdateGroupResponse,
 )
 from app.modules.conversations.application.service import ConversationsService
 from app.modules.conversations.domain.entities import SidebarFilter
@@ -134,6 +136,35 @@ async def get_conversation(
         raw_conversation_id=conversation_id,
     )
     return ConversationSummaryResponse.from_entity(summary)
+
+
+@conversations_router.patch(
+    "/{conversation_id}/group",
+    response_model=UpdateGroupResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def update_group(
+    conversation_id: str,
+    payload: UpdateGroupRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> UpdateGroupResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.update_group(
+        current_user_id=current_user.id,
+        actor_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+        raw_name=payload.name,
+        raw_description=payload.description,
+        description_provided="description" in payload.model_fields_set,
+    )
+    return UpdateGroupResponse.from_result(result, actor_id=current_user.id)
 
 
 @conversations_router.post(

@@ -19,6 +19,7 @@ from app.modules.conversations.domain.entities import (
     HideConversationResult,
     OpenDmResult,
     ReadStateResult,
+    UpdateGroupResult,
 )
 
 MAX_BIGINT = 9_223_372_036_854_775_807
@@ -263,6 +264,52 @@ class AddGroupMembersRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     user_ids: list[str]
+
+
+class UpdateGroupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str | None = None
+
+
+class UpdateGroupResponse(BaseModel):
+    group: GroupDetailResponse
+    renamed: bool
+    description_changed: bool
+    system_notice: GroupSystemNoticeResponse | None
+
+    @classmethod
+    def from_result(
+        cls,
+        result: UpdateGroupResult,
+        *,
+        actor_id: UUID,
+    ) -> UpdateGroupResponse:
+        system_notice: GroupSystemNoticeResponse | None = None
+        if (
+            result.system_notice_id is not None
+            and result.system_notice_seq is not None
+            and result.system_notice_body is not None
+            and result.system_notice_created_at is not None
+            and result.actor_display_name is not None
+        ):
+            system_notice = GroupSystemNoticeResponse(
+                id=result.system_notice_id,
+                seq=result.system_notice_seq,
+                conversation_id=result.group.id,
+                system_notice_type="group_renamed",
+                sender_id=actor_id,
+                sender_display_name=result.actor_display_name,
+                body=result.system_notice_body,
+                created_at=result.system_notice_created_at,
+            )
+        return cls(
+            group=GroupDetailResponse.from_entity(result.group),
+            renamed=result.renamed,
+            description_changed=result.description_changed,
+            system_notice=system_notice,
+        )
 
 
 class AddGroupMembersResponse(BaseModel):

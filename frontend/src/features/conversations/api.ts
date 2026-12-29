@@ -19,6 +19,8 @@ import type {
   MarkReadResponse,
   OpenDmResponse,
   SidebarFilter,
+  UpdateGroupRequest,
+  UpdateGroupResponse,
 } from "@/features/conversations/types";
 import { getMessagesQueryKey } from "@/features/messaging/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
@@ -342,6 +344,42 @@ export function useCreateGroup() {
     onSuccess: (data) => {
       upsertConversationInCachedQueries(queryClient, data.conversation);
       queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
+    },
+  });
+}
+
+export function useUpdateGroup(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: UpdateGroupRequest) =>
+      apiRequest<UpdateGroupResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/group`,
+        {
+          method: "PATCH",
+          body: payload,
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
+      mapCachedConversations(queryClient, (conversation) => {
+        if (conversation.id !== data.group.id) {
+          return conversation;
+        }
+        const next: ConversationSummaryResponse = {
+          ...conversation,
+          title: data.group.name,
+          group_description: data.group.description,
+        };
+        if (data.system_notice) {
+          next.last_message_preview = data.system_notice.body;
+          next.last_message_kind = "system_notice";
+          next.last_message_is_deleted = false;
+          next.last_message_at = data.system_notice.created_at;
+          next.effective_activity_at = data.system_notice.created_at;
+        }
+        return next;
+      });
     },
   });
 }

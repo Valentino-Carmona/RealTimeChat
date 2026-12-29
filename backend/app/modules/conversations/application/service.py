@@ -13,6 +13,7 @@ from app.core.rate_limit import (
     DM_OPEN_USER_RULE,
     GROUP_CREATE_USER_RULE,
     GROUP_MEMBERS_ADD_USER_RULE,
+    GROUP_UPDATE_USER_RULE,
     SIDEBAR_SEARCH_USER_RULE,
     RateLimiter,
 )
@@ -40,6 +41,7 @@ from app.modules.conversations.domain.entities import (
     ParticipantVisibility,
     ReadStateResult,
     SidebarFilter,
+    UpdateGroupResult,
     canonical_dm_pair,
     parse_identifier,
 )
@@ -67,9 +69,11 @@ from app.modules.realtime.domain.events import (
     DmClearedPayload,
     DmHiddenPayload,
     DmUnhiddenPayload,
+    GroupAction,
     GroupCreatedPayload,
     GroupMemberPayload,
     GroupMembersAddedPayload,
+    GroupUpdatedPayload,
     MessageItemPayload,
     PartnerPayload,
     ReadStateUpdatedPayload,
@@ -442,6 +446,143 @@ class ConversationsService:
             effective_activity_at=effective_now,
             active_member_ids=active_member_ids,
             actor_display_name=actor_display_name,
+        )
+
+    async def update_group(
+        self,
+        *,
+        current_user_id: UUID,
+        actor_display_name: str,
+        raw_conversation_id: str,
+        raw_name: str,
+        raw_description: str | None,
+        description_provided: bool,
+    ) -> UpdateGroupResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"group_update:user:{current_user_id}",
+                GROUP_UPDATE_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        locked = await self._repo.lock_group_and_get_active_members(conversation_id=conversation_id)
+        if locked is None:
+            raise ConversationUnavailableError()
+        current_name, current_description, created_at, current_last_message_at, active_roles = (
+            locked
+        )
+
+        caller_role = active_roles.get(current_user_id)
+        if caller_role is None:
+            raise ConversationUnavailableError()
+        if caller_role != "admin":
+            raise GroupAdminRequiredError()
+
+        field_errors: dict[str, list[str]] = {}
+        trimmed_name, name_errors = validate_group_name(raw_name)
+        if name_errors:
+            field_errors["name"] = name_errors
+
+        if description_provided:
+            normalized_description, desc_errors = validate_group_description(raw_description)
+            if desc_errors:
+                field_errors["description"] = desc_errors
+        else:
+            normalized_description = current_description
+
+        if field_errors:
+            raise ConversationValidationError(field_errors)
+
+        renamed = trimmed_name != current_name
+        description_changed = description_provided and (
+            normalized_description != current_description
+        )
+
+        now_utc = datetime.now(UTC)
+        effective_now, notice_info = await self._repo.update_group(
+            conversation_id=conversation_id,
+            actor_id=current_user_id,
+            actor_display_name=actor_display_name,
+            new_name=trimmed_name,
+            new_description=normalized_description,
+            renamed=renamed,
+            description_changed=description_changed,
+            created_at=created_at,
+            current_last_message_at=current_last_message_at,
+            now_utc=now_utc,
+        )
+        await self._session.commit()
+
+        members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
+        active_member_ids = [member.id for member in members]
+        group_detail = GroupDetail(
+            id=conversation_id,
+            name=trimmed_name,
+            description=normalized_description,
+            created_at=created_at,
+            active_member_count=len(members),
+            max_members=GROUP_MAX_MEMBERS,
+            viewer_role="admin",
+            members=members,
+        )
+
+        if (renamed or description_changed) and self._realtime_broker is not None:
+            action: GroupAction = "renamed" if renamed else "description_updated"
+            notice_payload = (
+                None
+                if notice_info is None
+                else MessageItemPayload(
+                    id=notice_info[0],
+                    seq=notice_info[1],
+                    conversation_id=conversation_id,
+                    sender_id=current_user_id,
+                    sender_display_name=actor_display_name,
+                    body=notice_info[2],
+                    created_at=notice_info[3],
+                    kind="system_notice",
+                    system_notice_type="group_renamed",
+                )
+            )
+            event = build_event_envelope(
+                "group_updated",
+                GroupUpdatedPayload(
+                    conversation_id=conversation_id,
+                    action=action,
+                    group_name=trimmed_name,
+                    group_description=normalized_description,
+                    read_only_for_viewer=False,
+                    system_notice=notice_payload,
+                    effective_activity_at=effective_now,
+                    affected_user_ids=[current_user_id],
+                ),
+            )
+            event_dict = event.to_dict()
+            for viewer_id in active_member_ids:
+                try:
+                    await self._realtime_broker.publish_to_user(viewer_id, event_dict)
+                except Exception:
+                    logger.warning(
+                        "Post-commit realtime publish failed for group_updated",
+                        extra={
+                            "event": "realtime_publish_failed",
+                            "event_type": "group_updated",
+                            "conversation_id": str(conversation_id),
+                        },
+                    )
+
+        return UpdateGroupResult(
+            group=group_detail,
+            renamed=renamed,
+            description_changed=description_changed,
+            effective_activity_at=effective_now,
+            active_member_ids=active_member_ids,
+            system_notice_id=None if notice_info is None else notice_info[0],
+            system_notice_seq=None if notice_info is None else notice_info[1],
+            system_notice_body=None if notice_info is None else notice_info[2],
+            system_notice_created_at=None if notice_info is None else notice_info[3],
+            actor_display_name=None if notice_info is None else actor_display_name,
         )
 
     async def list_visible_dms(

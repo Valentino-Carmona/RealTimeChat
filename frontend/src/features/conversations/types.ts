@@ -59,6 +59,13 @@ export interface UpdateGroupRequest {
   description?: string | null;
 }
 
+export interface UpdateGroupResponse {
+  group: GroupDetailResponse;
+  renamed: boolean;
+  description_changed: boolean;
+  system_notice: GroupSystemNoticeResponse | null;
+}
+
 export interface AddGroupMembersRequest {
   user_ids: string[];
 }
