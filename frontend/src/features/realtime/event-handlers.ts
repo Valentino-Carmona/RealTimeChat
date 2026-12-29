@@ -19,9 +19,11 @@ import type {
 import { MESSAGE_SEARCH_QUERY_KEY, getMessagesQueryKey } from "@/features/messaging/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
+import { useRealtimeControlStore } from "@/features/realtime/control-store";
 import type {
   GroupCreatedEvent,
   GroupMembersAddedEvent,
+  GroupSidebarRemovedEvent,
   GroupSystemNotice,
   GroupUpdatedEvent,
   MessageCreatedEvent,
@@ -48,6 +50,7 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   "group_created",
   "group_updated",
   "group_members_added",
+  "group_sidebar_removed",
 ]);
 
 type ExtendedConversationItem = ConversationSummaryResponse & {
@@ -166,6 +169,8 @@ function hasValidPayload(type: string, payload: unknown): boolean {
         Array.isArray(payload.added_members)
       );
     }
+    case "group_sidebar_removed":
+      return isNonEmptyString(payload.conversation_id);
     default:
       return false;
   }
@@ -258,6 +263,7 @@ function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversatio
     group_description: conv.group_description ?? null,
     active_member_count: conv.active_member_count ?? null,
     viewer_role: conv.viewer_role ?? null,
+    membership_status: conv.membership_status ?? null,
   };
 }
 
@@ -719,10 +725,17 @@ function applyGroupUpdatedToCaches(
     action,
     group_name,
     group_description,
+    read_only_for_viewer,
+    active_member_count,
+    viewer_role,
+    membership_status,
     system_notice,
     effective_activity_at,
   } = event.payload;
   const hasDescription = group_description !== undefined;
+  const hasActiveMemberCount = active_member_count !== undefined;
+  const hasViewerRole = viewer_role !== undefined;
+  const hasMembershipStatus = membership_status !== undefined;
   const noticeText = system_notice
     ? isLegacyGroupSystemNotice(system_notice)
       ? system_notice.text
@@ -744,6 +757,19 @@ function applyGroupUpdatedToCaches(
         ...item,
         title: group_name,
         ...(hasDescription ? { group_description } : {}),
+        ...(read_only_for_viewer
+          ? {
+              can_modify_messages: false,
+              active_member_count: null,
+              viewer_role: null,
+              membership_status:
+                membership_status ?? (action === "member_removed" ? "removed" : "left"),
+            }
+          : {
+              ...(hasActiveMemberCount ? { active_member_count } : {}),
+              ...(hasViewerRole ? { viewer_role } : {}),
+              ...(hasMembershipStatus ? { membership_status } : {}),
+            }),
         ...(system_notice
           ? {
               last_message_preview: noticeText,
@@ -786,13 +812,30 @@ function applyGroupUpdatedToCaches(
   }
 
   const detailKey = [...GROUP_DETAIL_QUERY_KEY, conversation_id] as const;
-  const currentDetail = queryClient.getQueryData<GroupDetailResponse>(detailKey);
-  if (currentDetail) {
-    queryClient.setQueryData<GroupDetailResponse>(detailKey, {
-      ...currentDetail,
-      name: group_name,
-      ...(hasDescription ? { description: group_description } : {}),
-    });
+  if (read_only_for_viewer) {
+    useDraftStore.getState().clearDraft(conversation_id);
+    useDraftStore.getState().clearReplyTarget(conversation_id);
+    queryClient.removeQueries({ queryKey: detailKey, exact: true });
+    useRealtimeControlStore.getState().notifyGroupDrawerClose(conversation_id);
+  } else {
+    const currentDetail = queryClient.getQueryData<GroupDetailResponse>(detailKey);
+    if (currentDetail) {
+      queryClient.setQueryData<GroupDetailResponse>(detailKey, {
+        ...currentDetail,
+        name: group_name,
+        ...(hasDescription ? { description: group_description } : {}),
+        ...(hasActiveMemberCount && active_member_count !== null ? { active_member_count } : {}),
+        ...(hasViewerRole && viewer_role !== null ? { viewer_role } : {}),
+      });
+    }
+    if (
+      action === "member_removed" ||
+      action === "member_left" ||
+      action === "role_promoted" ||
+      action === "role_demoted"
+    ) {
+      void queryClient.invalidateQueries({ queryKey: detailKey });
+    }
   }
 
   if (system_notice) {
@@ -805,17 +848,67 @@ function applyGroupUpdatedToCaches(
   }
 }
 
+function applyGroupSidebarRemovedToCaches(
+  queryClient: QueryClient,
+  event: GroupSidebarRemovedEvent,
+): void {
+  const { conversation_id } = event.payload;
+  removeConversationFromCaches(queryClient, conversation_id);
+  queryClient.removeQueries({ queryKey: getMessagesQueryKey(conversation_id), exact: true });
+  queryClient.removeQueries({ queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversation_id] });
+  queryClient.removeQueries({ queryKey: [...GROUP_DETAIL_QUERY_KEY, conversation_id], exact: true });
+  useDraftStore.getState().clearReplyTarget(conversation_id);
+  void queryClient.invalidateQueries({ queryKey: COMBINED_SEARCH_QUERY_KEY });
+}
+
+function hasDepartedCachedState(queryClient: QueryClient, conversationId: string): boolean {
+  const detail = queryClient.getQueryData<ConversationSummaryResponse>([
+    ...CONVERSATIONS_QUERY_KEY,
+    "detail",
+    conversationId,
+  ]);
+  if (detail && (detail.membership_status === "left" || detail.membership_status === "removed")) {
+    return true;
+  }
+  const queries = queryClient.getQueriesData<CachedConversationList>({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+  });
+  for (const [queryKey, data] of queries) {
+    if (!data || queryKey[1] === "detail") {
+      continue;
+    }
+    const items: ExtendedConversationItem[] = isInfiniteData(data)
+      ? data.pages.flatMap((page) => page.items as ExtendedConversationItem[])
+      : "items" in data && Array.isArray(data.items)
+        ? (data.items as ExtendedConversationItem[])
+        : [];
+    const found = items.find((item) => item.id === conversationId);
+    if (found && (found.membership_status === "left" || found.membership_status === "removed")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function applyGroupMembersAddedToCaches(
   queryClient: QueryClient,
   event: GroupMembersAddedEvent,
 ): void {
   const { conversation, active_member_count, added_members, system_notices } = event.payload;
+  const wasDeparted = hasDepartedCachedState(queryClient, conversation.id);
   upsertConversationSnapshotInCache(queryClient, conversation);
   appendMessagesToCache(
     queryClient,
     conversation.id,
     system_notices.map((notice) => toMessageItemFromNotice(conversation.id, notice)),
   );
+
+  if (wasDeparted && conversation.membership_status === "active") {
+    void queryClient.invalidateQueries({ queryKey: getMessagesQueryKey(conversation.id) });
+    void queryClient.invalidateQueries({
+      queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversation.id],
+    });
+  }
 
   const detailKey = [...GROUP_DETAIL_QUERY_KEY, conversation.id] as const;
   const currentDetail = queryClient.getQueryData<GroupDetailResponse>(detailKey);
@@ -879,6 +972,9 @@ export function applyRealtimeServerEvent(
       return;
     case "group_members_added":
       applyGroupMembersAddedToCaches(queryClient, event);
+      return;
+    case "group_sidebar_removed":
+      applyGroupSidebarRemovedToCaches(queryClient, event);
       return;
     case "connected":
     case "pong":
