@@ -645,36 +645,7 @@ class ConversationsService:
                 event = build_event_envelope(
                     "dm_unhidden",
                     DmUnhiddenPayload(
-                        conversation=ConversationSnapshotPayload(
-                            id=summary.id,
-                            type=summary.type,
-                            title=summary.resolved_title,
-                            partner=(
-                                None
-                                if summary.partner is None
-                                else PartnerPayload(
-                                    id=summary.partner.id,
-                                    display_name=summary.partner.display_name,
-                                    username=summary.partner.username,
-                                )
-                            ),
-                            created_at=summary.created_at,
-                            last_message_at=summary.last_message_at,
-                            effective_activity_at=summary.resolved_effective_activity_at,
-                            last_message_preview=summary.last_message_preview,
-                            last_message_sender_id=summary.last_message_sender_id,
-                            last_message_sender_display_name=summary.last_message_sender_display_name,
-                            last_message_kind=summary.last_message_kind,
-                            unread_count=summary.unread_count,
-                            first_unread_seq=summary.first_unread_seq,
-                            last_read_seq=summary.last_read_seq,
-                            is_blocked_by_me=summary.is_blocked_by_me,
-                            last_message_is_deleted=summary.last_message_is_deleted,
-                            can_modify_messages=summary.can_modify_messages,
-                            group_description=summary.group_description,
-                            active_member_count=summary.active_member_count,
-                            viewer_role=summary.viewer_role,
-                        )
+                        conversation=self._to_snapshot_payload(summary),
                     ),
                 )
                 await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
