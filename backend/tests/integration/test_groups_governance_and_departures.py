@@ -10,7 +10,11 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limit import GROUP_LEAVE_USER_RULE, GROUP_MEMBER_REMOVE_USER_RULE
+from app.core.rate_limit import (
+    GROUP_LEAVE_USER_RULE,
+    GROUP_MEMBER_REMOVE_USER_RULE,
+    GROUP_MEMBER_ROLE_USER_RULE,
+)
 from app.modules.accounts.api.dependencies import get_realtime_broker
 from app.modules.accounts.domain.entities import normalize_directory_query
 from app.modules.blocking.infrastructure.repository import BlockingRepository
@@ -1146,3 +1150,277 @@ async def test_leave_group_multi_admin_no_transfer_and_error_paths(
         assert "retry-after" in {k.lower() for k in throttled.headers}
     finally:
         app.dependency_overrides.pop(get_realtime_broker, None)
+
+
+# =========================================================================
+# US3 (US-19): Promote and demote group Admins
+# =========================================================================
+
+
+@pytest.mark.asyncio
+async def test_update_member_role_promote_demote_self_demote_and_idempotency(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    app: FastAPI,
+) -> None:
+    spy = _SpyRealtimeBroker()
+    app.dependency_overrides[get_realtime_broker] = lambda: spy
+    try:
+        alice_id, alice_tok = await _register_and_login(
+            client, email="role_alice@example.com", username="role_alice", display_name="Alice"
+        )
+        bob_id, bob_tok = await _register_and_login(
+            client, email="role_bob@example.com", username="role_bob", display_name="Bob"
+        )
+        carol_id, carol_tok = await _register_and_login(
+            client, email="role_carol@example.com", username="role_carol", display_name="Carol"
+        )
+        dave_id, dave_tok = await _register_and_login(
+            client, email="role_dave@example.com", username="role_dave", display_name="Dave"
+        )
+
+        create_resp = await client.post(
+            "/api/v1/conversations/groups",
+            headers=_auth(alice_tok),
+            json={
+                "name": "Role Lab",
+                "member_ids": [str(bob_id), str(carol_id), str(dave_id)],
+            },
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        cid = create_resp.json()["conversation"]["id"]
+
+        # Dave leaves early so we verify departed members receive 0 WS role events
+        assert (
+            await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(dave_tok))
+        ).status_code == 200
+
+        # Sole Admin Alice cannot step down (409 group_last_admin_cannot_demote)
+        spy.clear()
+        sole_resp = await client.patch(
+            f"/api/v1/conversations/{cid}/members/{alice_id}/role",
+            headers=_auth(alice_tok),
+            json={"role": "member"},
+        )
+        assert sole_resp.status_code == 409, sole_resp.text
+        assert sole_resp.json()["error"]["code"] == "group_last_admin_cannot_demote"
+        assert spy.events == []
+
+        # Promote Bob -> Admin (coexisting Admins + member_promoted notice + live WS)
+        spy.clear()
+        promo_resp = await client.patch(
+            f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+            headers=_auth(alice_tok),
+            json={"role": "admin"},
+        )
+        assert promo_resp.status_code == 200, promo_resp.text
+        promo_data = promo_resp.json()
+        assert promo_data["changed"] is True
+        assert promo_data["member"]["id"] == str(bob_id)
+        assert promo_data["member"]["role"] == "admin"
+        assert promo_data["group"]["viewer_role"] == "admin"
+        assert promo_data["group"]["active_member_count"] == 3
+        assert promo_data["system_notice"]["system_notice_type"] == "member_promoted"
+        assert promo_data["system_notice"]["body"] == "Alice promoted Bob to Admin"
+
+        # WS broadcast strictly to active members (Alice, Bob, Carol), 0 to departed Dave
+        assert {uid for uid, _ in spy.events} == {alice_id, bob_id, carol_id}
+        bob_event = next(e for uid, e in spy.events if uid == bob_id)
+        assert bob_event["type"] == "group_updated"
+        assert bob_event["payload"]["action"] == "role_promoted"
+        assert bob_event["payload"]["viewer_role"] == "admin"
+        assert bob_event["payload"]["membership_status"] == "active"
+        assert bob_event["payload"]["read_only_for_viewer"] is False
+        assert bob_event["payload"]["active_member_count"] == 3
+        assert bob_event["payload"]["affected_user_ids"] == [str(bob_id)]
+
+        # Idempotent same-role promote returns 200 changed=False with zero duplicate notices
+        spy.clear()
+        idem_resp = await client.patch(
+            f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+            headers=_auth(alice_tok),
+            json={"role": "admin"},
+        )
+        assert idem_resp.status_code == 200, idem_resp.text
+        idem_data = idem_resp.json()
+        assert idem_data["changed"] is False
+        assert idem_data["system_notice"] is None
+        assert idem_data["member"]["role"] == "admin"
+        assert spy.events == []
+
+        # Bob (now co-Admin) promotes Carol -> Admin
+        c_promo = await client.patch(
+            f"/api/v1/conversations/{cid}/members/{carol_id}/role",
+            headers=_auth(bob_tok),
+            json={"role": "admin"},
+        )
+        assert c_promo.status_code == 200, c_promo.text
+        assert c_promo.json()["system_notice"]["body"] == "Bob promoted Carol to Admin"
+
+        # Alice demotes Carol -> Regular Member
+        spy.clear()
+        demote_resp = await client.patch(
+            f"/api/v1/conversations/{cid}/members/{carol_id}/role",
+            headers=_auth(alice_tok),
+            json={"role": "member"},
+        )
+        assert demote_resp.status_code == 200, demote_resp.text
+        demote_data = demote_resp.json()
+        assert demote_data["changed"] is True
+        assert demote_data["member"]["role"] == "member"
+        assert demote_data["system_notice"]["system_notice_type"] == "member_demoted"
+        assert demote_data["system_notice"]["body"] == "Alice removed Carol as Admin"
+        carol_event = next(e for uid, e in spy.events if uid == carol_id)
+        assert carol_event["payload"]["action"] == "role_demoted"
+        assert carol_event["payload"]["viewer_role"] == "member"
+
+        # Alice steps down as Admin (Bob is still Admin, so >= 2 Admins exist)
+        spy.clear()
+        step_resp = await client.patch(
+            f"/api/v1/conversations/{cid}/members/{alice_id}/role",
+            headers=_auth(alice_tok),
+            json={"role": "member"},
+        )
+        assert step_resp.status_code == 200, step_resp.text
+        step_data = step_resp.json()
+        assert step_data["changed"] is True
+        assert step_data["member"]["role"] == "member"
+        assert step_data["group"]["viewer_role"] == "member"
+        assert step_data["system_notice"]["system_notice_type"] == "member_demoted"
+        assert step_data["system_notice"]["body"] == "Alice stepped down as Admin"
+        alice_event = next(e for uid, e in spy.events if uid == alice_id)
+        assert alice_event["payload"]["action"] == "role_demoted"
+        assert alice_event["payload"]["viewer_role"] == "member"
+
+        # Now Bob is sole Admin and cannot step down
+        bob_sole = await client.patch(
+            f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+            headers=_auth(bob_tok),
+            json={"role": "member"},
+        )
+        assert bob_sole.status_code == 409
+        assert bob_sole.json()["error"]["code"] == "group_last_admin_cannot_demote"
+
+        # Carol (Regular Member) cannot promote anyone
+        carol_forbid = await client.patch(
+            f"/api/v1/conversations/{cid}/members/{alice_id}/role",
+            headers=_auth(carol_tok),
+            json={"role": "admin"},
+        )
+        assert carol_forbid.status_code == 403
+        assert carol_forbid.json()["error"]["code"] == "group_admin_required"
+    finally:
+        app.dependency_overrides.pop(get_realtime_broker, None)
+
+
+@pytest.mark.asyncio
+async def test_update_member_role_authorization_validation_and_rate_limit(
+    client: AsyncClient,
+    rate_limiter: Any,
+) -> None:
+    alice_id, alice_tok = await _register_and_login(
+        client, email="r_err_alice@example.com", username="r_err_alice", display_name="Alice"
+    )
+    bob_id, bob_tok = await _register_and_login(
+        client, email="r_err_bob@example.com", username="r_err_bob", display_name="Bob"
+    )
+    outsider_id, outsider_tok = await _register_and_login(
+        client, email="r_err_out@example.com", username="r_err_out", display_name="Out"
+    )
+
+    create_resp = await client.post(
+        "/api/v1/conversations/groups",
+        headers=_auth(alice_tok),
+        json={"name": "Role Auth", "member_ids": [str(bob_id)]},
+    )
+    assert create_resp.status_code == 201
+    cid = create_resp.json()["conversation"]["id"]
+
+    dm_resp = await client.post(
+        "/api/v1/conversations/dm",
+        headers=_auth(alice_tok),
+        json={"recipient_id": str(outsider_id)},
+    )
+    assert dm_resp.status_code in (200, 201)
+    dm_id = dm_resp.json()["conversation"]["id"]
+
+    # 401 unauthenticated
+    assert (
+        await client.patch(
+            f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+            json={"role": "admin"},
+        )
+    ).status_code == 401
+
+    # 422 invalid role
+    bad_role = await client.patch(
+        f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+        headers=_auth(alice_tok),
+        json={"role": "owner"},
+    )
+    assert bad_role.status_code == 422
+
+    # 403 group_admin_required for Regular Member
+    reg_resp = await client.patch(
+        f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+        headers=_auth(bob_tok),
+        json={"role": "admin"},
+    )
+    assert reg_resp.status_code == 403
+    assert reg_resp.json()["error"]["code"] == "group_admin_required"
+
+    # 404 conversation_unavailable for outsider and DM
+    out_resp = await client.patch(
+        f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+        headers=_auth(outsider_tok),
+        json={"role": "admin"},
+    )
+    assert out_resp.status_code == 404
+    assert out_resp.json()["error"]["code"] == "conversation_unavailable"
+
+    dm_role_resp = await client.patch(
+        f"/api/v1/conversations/{dm_id}/members/{outsider_id}/role",
+        headers=_auth(alice_tok),
+        json={"role": "admin"},
+    )
+    assert dm_role_resp.status_code == 404
+    assert dm_role_resp.json()["error"]["code"] == "conversation_unavailable"
+
+    # Bob leaves -> 404 for departed caller, 409 group_member_not_active for departed target
+    assert (
+        await client.post(f"/api/v1/conversations/{cid}/leave", headers=_auth(bob_tok))
+    ).status_code == 200
+
+    dep_caller = await client.patch(
+        f"/api/v1/conversations/{cid}/members/{alice_id}/role",
+        headers=_auth(bob_tok),
+        json={"role": "member"},
+    )
+    assert dep_caller.status_code == 404
+    assert dep_caller.json()["error"]["code"] == "conversation_unavailable"
+
+    dep_target = await client.patch(
+        f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+        headers=_auth(alice_tok),
+        json={"role": "admin"},
+    )
+    assert dep_target.status_code == 409
+    assert dep_target.json()["error"]["code"] == "group_member_not_active"
+
+    # Exhaust GROUP_MEMBER_ROLE_USER_RULE (20/60s) -> 429 rate_limited
+    rate_limiter.reset_all()
+    for _ in range(GROUP_MEMBER_ROLE_USER_RULE.max_attempts):
+        resp = await client.patch(
+            f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+            headers=_auth(outsider_tok),
+            json={"role": "admin"},
+        )
+        assert resp.status_code == 404
+    throttled = await client.patch(
+        f"/api/v1/conversations/{cid}/members/{bob_id}/role",
+        headers=_auth(outsider_tok),
+        json={"role": "admin"},
+    )
+    assert throttled.status_code == 429
+    assert throttled.json()["error"]["code"] == "rate_limited"
+    assert "retry-after" in {k.lower() for k in throttled.headers}
