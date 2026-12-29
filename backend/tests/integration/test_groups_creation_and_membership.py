@@ -648,12 +648,14 @@ def test_create_group_delivers_live_ws_event_to_all_initial_members(
         assert ev_alice["type"] == "group_created"
         assert ev_alice["payload"]["conversation"]["id"] == created_id
         assert ev_alice["payload"]["conversation"]["viewer_role"] == "admin"
+        assert ev_alice["payload"]["conversation"]["membership_status"] == "active"
         assert ev_alice["payload"]["system_notice"]["body"] == "Elena created the group"
 
         assert ev_bob["v"] == 1
         assert ev_bob["type"] == "group_created"
         assert ev_bob["payload"]["conversation"]["id"] == created_id
         assert ev_bob["payload"]["conversation"]["viewer_role"] == "member"
+        assert ev_bob["payload"]["conversation"]["membership_status"] == "active"
         assert ev_bob["payload"]["system_notice"]["body"] == "Elena created the group"
 
 

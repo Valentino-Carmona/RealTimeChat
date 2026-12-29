@@ -205,4 +205,4 @@
 
 **GitHub Issue**: [#153](https://github.com/Valentino-Carmona/RealTimeChat/issues/153)
 
-- [ ] T037 Populate `membership_status` on `ConversationSnapshotPayload` in `MessagingService.send_message` (`backend/app/modules/messaging/application/service.py`) and `ConversationsService.create_group` (`backend/app/modules/conversations/application/service.py`) so `message_created` and `group_created` WebSocket snapshots emit `"active"` for active groups instead of `null`, with unit/integration test coverage per `contracts/websocket-protocol.md` §1 (`partial`)
+- [X] T037 Populate `membership_status` on `ConversationSnapshotPayload` in `MessagingService.send_message` (`backend/app/modules/messaging/application/service.py`) and `ConversationsService.create_group` (`backend/app/modules/conversations/application/service.py`) so `message_created` and `group_created` WebSocket snapshots emit `"active"` for active groups instead of `null`, with unit/integration test coverage per `contracts/websocket-protocol.md` §1 (`partial`)

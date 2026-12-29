@@ -1816,6 +1816,7 @@ async def test_readdition_kept_in_sidebar_multi_cycle_gap_exclusion_and_quotes(
         bob_ws_msg = next(
             e for uid, e in spy.events if uid == bob_id and e["type"] == "message_created"
         )
+        assert bob_ws_msg["payload"]["conversation"]["membership_status"] == "active"
         assert bob_ws_msg["payload"]["message"]["quoted_message"]["is_visible_to_viewer"] is False
         assert bob_ws_msg["payload"]["message"]["quoted_message"]["body_snippet"] is None
 

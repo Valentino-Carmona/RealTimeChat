@@ -284,6 +284,7 @@ class ConversationsService:
                         group_description=normalized_description,
                         active_member_count=len(members),
                         viewer_role=viewer_role,
+                        membership_status="active",
                     )
                     event = build_event_envelope(
                         "group_created",
