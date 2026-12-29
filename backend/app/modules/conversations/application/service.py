@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     CONVERSATION_CLEAR_USER_RULE,
     CONVERSATION_HIDE_USER_RULE,
@@ -21,7 +22,6 @@ from app.modules.accounts.domain.entities import (
     MAX_DIRECTORY_RESULTS,
     normalize_directory_query,
 )
-from app.modules.accounts.domain.errors import RateLimitedError
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.blocking.domain.ports import BlockingQueryPort
 from app.modules.blocking.infrastructure.repository import BlockingRepository

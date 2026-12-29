@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import unicodedata
 
-from app.modules.accounts.domain.validators import (
-    _DISALLOWED_INVISIBLE_CHARS,
-    _EMOJI_JOIN_CHARS,
-    _LINE_BREAK_CHARS,
+from app.core.text_validation import (
+    DISALLOWED_INVISIBLE_CHARS,
+    EMOJI_JOIN_CHARS,
+    LINE_BREAK_CHARS,
 )
 
 GROUP_NAME_MIN_LENGTH = 1
@@ -16,7 +16,7 @@ GROUP_MAX_PARTICIPANTS = 100
 
 
 def _is_disallowed_group_name_char(ch: str) -> bool:
-    if ch in _LINE_BREAK_CHARS or ch in _DISALLOWED_INVISIBLE_CHARS:
+    if ch in LINE_BREAK_CHARS or ch in DISALLOWED_INVISIBLE_CHARS:
         return True
     category = unicodedata.category(ch)
     return category in {"Cc", "Zl", "Zp"}
@@ -25,7 +25,7 @@ def _is_disallowed_group_name_char(ch: str) -> bool:
 def _is_disallowed_group_description_char(ch: str) -> bool:
     if ch in {"\n", "\t"}:
         return False
-    if ch in _LINE_BREAK_CHARS or ch in _DISALLOWED_INVISIBLE_CHARS:
+    if ch in LINE_BREAK_CHARS or ch in DISALLOWED_INVISIBLE_CHARS:
         return True
     category = unicodedata.category(ch)
     return category in {"Cc", "Zl", "Zp"}
@@ -46,7 +46,7 @@ def validate_group_name(raw: str) -> tuple[str, list[str]]:
         errors.append(
             "Group name cannot contain line breaks, control characters, or invisible characters."
         )
-    elif all(ch in _EMOJI_JOIN_CHARS for ch in trimmed):
+    elif all(ch in EMOJI_JOIN_CHARS for ch in trimmed):
         errors.append("Group name must include at least one visible character.")
 
     return trimmed, errors
