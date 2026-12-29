@@ -6,6 +6,8 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type {
+  AddGroupMembersRequest,
+  AddGroupMembersResponse,
   ClearConversationResponse,
   CombinedSearchResponse,
   ConversationListResponse,
@@ -340,6 +342,32 @@ export function useCreateGroup() {
     onSuccess: (data) => {
       upsertConversationInCachedQueries(queryClient, data.conversation);
       queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
+    },
+  });
+}
+
+export function useAddGroupMembers(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: AddGroupMembersRequest) =>
+      apiRequest<AddGroupMembersResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/members`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
+      mapCachedConversations(queryClient, (conversation) =>
+        conversation.id === data.group.id
+          ? {
+              ...conversation,
+              active_member_count: data.group.active_member_count,
+            }
+          : conversation,
+      );
     },
   });
 }

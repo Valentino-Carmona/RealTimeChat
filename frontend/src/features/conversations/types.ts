@@ -63,6 +63,12 @@ export interface AddGroupMembersRequest {
   user_ids: string[];
 }
 
+export interface AddGroupMembersResponse {
+  group: GroupDetailResponse;
+  added_members: GroupMemberResponse[];
+  system_notices: GroupSystemNoticeResponse[];
+}
+
 export interface DirectorySearchResponse {
   items: DirectoryUserEntry[];
 }
