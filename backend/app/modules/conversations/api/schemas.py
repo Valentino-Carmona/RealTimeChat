@@ -11,6 +11,7 @@ from app.modules.conversations.domain.entities import (
     ClearConversationResult,
     CombinedSearchResult,
     ConversationSummary,
+    GroupRole,
     HideConversationResult,
     OpenDmResult,
     ReadStateResult,
@@ -83,12 +84,14 @@ class ConversationSummaryResponse(BaseModel):
     id: UUID
     type: Literal["dm", "group"]
     title: str
-    partner: DirectoryUserEntryResponse
+    partner: DirectoryUserEntryResponse | None
     created_at: datetime
     last_message_at: datetime | None
     effective_activity_at: datetime
     last_message_preview: str | None
     last_message_sender_id: UUID | None
+    last_message_sender_display_name: str | None = None
+    last_message_kind: Literal["user_message", "system_notice"] | None = None
     unread_count: int
     first_unread_seq: int | None
     last_read_seq: int | None
@@ -96,6 +99,9 @@ class ConversationSummaryResponse(BaseModel):
     is_blocked_by_me: bool = False
     last_message_is_deleted: bool = False
     can_modify_messages: bool = True
+    group_description: str | None = None
+    active_member_count: int | None = None
+    viewer_role: GroupRole | None = None
 
     @classmethod
     def from_entity(cls, entity: ConversationSummary) -> ConversationSummaryResponse:
@@ -103,12 +109,18 @@ class ConversationSummaryResponse(BaseModel):
             id=entity.id,
             type=entity.type,
             title=entity.resolved_title,
-            partner=DirectoryUserEntryResponse.from_entity(entity.partner),
+            partner=(
+                None
+                if entity.partner is None
+                else DirectoryUserEntryResponse.from_entity(entity.partner)
+            ),
             created_at=entity.created_at,
             last_message_at=entity.last_message_at,
             effective_activity_at=entity.resolved_effective_activity_at,
             last_message_preview=entity.last_message_preview,
             last_message_sender_id=entity.last_message_sender_id,
+            last_message_sender_display_name=entity.last_message_sender_display_name,
+            last_message_kind=entity.last_message_kind,
             unread_count=entity.unread_count,
             first_unread_seq=entity.first_unread_seq,
             last_read_seq=entity.last_read_seq,
@@ -116,6 +128,9 @@ class ConversationSummaryResponse(BaseModel):
             is_blocked_by_me=entity.is_blocked_by_me,
             last_message_is_deleted=entity.last_message_is_deleted,
             can_modify_messages=entity.can_modify_messages,
+            group_description=entity.group_description,
+            active_member_count=entity.active_member_count,
+            viewer_role=entity.viewer_role,
         )
 
 

@@ -25,10 +25,23 @@ class ConversationModel(Base):
     __tablename__ = "conversations"
     __table_args__ = (
         UniqueConstraint("dm_user_low_id", "dm_user_high_id", name="uq_conversations_dm_pair"),
-        CheckConstraint("type = 'dm'", name="ck_conversations_type_dm"),
+        CheckConstraint("type IN ('dm', 'group')", name="ck_conversations_type_valid"),
         CheckConstraint(
-            "dm_user_low_id < dm_user_high_id",
-            name="ck_conversations_dm_pair_ordered",
+            "(type <> 'dm') OR ("
+            "dm_user_low_id IS NOT NULL AND dm_user_high_id IS NOT NULL "
+            "AND dm_user_low_id < dm_user_high_id "
+            "AND group_name IS NULL AND group_description IS NULL)",
+            name="ck_conversations_dm_fields",
+        ),
+        CheckConstraint(
+            "(type <> 'group') OR ("
+            "dm_user_low_id IS NULL AND dm_user_high_id IS NULL "
+            "AND group_name IS NOT NULL AND char_length(group_name) BETWEEN 1 AND 100 "
+            "AND btrim(group_name) <> '' "
+            "AND (group_description IS NULL OR "
+            "(char_length(group_description) BETWEEN 1 AND 500 "
+            "AND btrim(group_description) <> '')))",
+            name="ck_conversations_group_fields",
         ),
         CheckConstraint(
             "last_message_at IS NULL OR last_message_at >= created_at",
@@ -42,6 +55,12 @@ class ConversationModel(Base):
             text("COALESCE(last_message_at, created_at) DESC"),
             asc("id"),
         ),
+        Index(
+            "idx_conversations_group_name_lower_trgm",
+            text("lower(group_name) gin_trgm_ops"),
+            postgresql_using="gin",
+            postgresql_where=text("type = 'group'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -54,15 +73,23 @@ class ConversationModel(Base):
         nullable=False,
         server_default=text("'dm'"),
     )
-    dm_user_low_id: Mapped[UUID] = mapped_column(
+    dm_user_low_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
     )
-    dm_user_high_id: Mapped[UUID] = mapped_column(
+    dm_user_high_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+    )
+    group_name: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    group_description: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True,
     )
     created_by_user_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -89,6 +116,12 @@ class ConversationMemberModel(Base):
             "user_id",
             "conversation_id",
             postgresql_where=text("is_hidden = FALSE"),
+        ),
+        Index(
+            "idx_conversation_members_active_conv",
+            "conversation_id",
+            "user_id",
+            postgresql_where=text("status = 'active'"),
         ),
         CheckConstraint(
             "opened_at IS NULL OR opened_at >= joined_at",
@@ -122,6 +155,23 @@ class ConversationMemberModel(Base):
         CheckConstraint(
             "last_isolated_message_at IS NULL OR last_isolated_message_at >= joined_at",
             name="ck_conversation_members_isolated_after_join",
+        ),
+        CheckConstraint(
+            "role IN ('admin', 'member')",
+            name="ck_conversation_members_role_valid",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'left', 'removed')",
+            name="ck_conversation_members_status_valid",
+        ),
+        CheckConstraint(
+            "(status = 'active' AND left_at IS NULL) "
+            "OR (status IN ('left', 'removed') AND left_at IS NOT NULL AND left_at >= joined_at)",
+            name="ck_conversation_members_left_at_status",
+        ),
+        CheckConstraint(
+            "joined_after_seq IS NULL OR joined_after_seq >= 0",
+            name="ck_conversation_members_joined_after_seq_nonneg",
         ),
     )
 
@@ -167,5 +217,23 @@ class ConversationMemberModel(Base):
     )
     last_isolated_message_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
+        nullable=True,
+    )
+    role: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        server_default=text("'member'"),
+    )
+    status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        server_default=text("'active'"),
+    )
+    left_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    joined_after_seq: Mapped[int | None] = mapped_column(
+        BigInteger,
         nullable=True,
     )

@@ -1,0 +1,241 @@
+"""extend conversations, conversation_members, and messages for groups
+
+Revision ID: 0011_groups_creation_membership
+Revises: 0010_qa_integrity_search
+Create Date: 2026-12-29 00:00:00+00:00
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from alembic import op
+from sqlalchemy.dialects import postgresql
+
+revision: str = "0011_groups_creation_membership"
+down_revision: str | None = "0010_qa_integrity_search"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    # 1. conversations table extensions
+    op.alter_column(
+        "conversations",
+        "dm_user_low_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=True,
+    )
+    op.alter_column(
+        "conversations",
+        "dm_user_high_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=True,
+    )
+    op.add_column("conversations", sa.Column("group_name", sa.String(length=100), nullable=True))
+    op.add_column(
+        "conversations", sa.Column("group_description", sa.String(length=500), nullable=True)
+    )
+
+    op.drop_constraint("ck_conversations_type_dm", "conversations", type_="check")
+    op.drop_constraint("ck_conversations_dm_pair_ordered", "conversations", type_="check")
+    op.create_check_constraint(
+        "ck_conversations_type_valid",
+        "conversations",
+        "type IN ('dm', 'group')",
+    )
+    op.create_check_constraint(
+        "ck_conversations_dm_fields",
+        "conversations",
+        "(type <> 'dm') OR ("
+        "dm_user_low_id IS NOT NULL AND dm_user_high_id IS NOT NULL "
+        "AND dm_user_low_id < dm_user_high_id "
+        "AND group_name IS NULL AND group_description IS NULL)",
+    )
+    op.create_check_constraint(
+        "ck_conversations_group_fields",
+        "conversations",
+        "(type <> 'group') OR ("
+        "dm_user_low_id IS NULL AND dm_user_high_id IS NULL "
+        "AND group_name IS NOT NULL AND char_length(group_name) BETWEEN 1 AND 100 "
+        "AND btrim(group_name) <> '' "
+        "AND (group_description IS NULL OR "
+        "(char_length(group_description) BETWEEN 1 AND 500 AND btrim(group_description) <> '')))",
+    )
+
+    # 2. conversation_members table extensions
+    op.add_column(
+        "conversation_members",
+        sa.Column("role", sa.String(length=16), nullable=False, server_default=sa.text("'member'")),
+    )
+    op.add_column(
+        "conversation_members",
+        sa.Column(
+            "status", sa.String(length=16), nullable=False, server_default=sa.text("'active'")
+        ),
+    )
+    op.add_column(
+        "conversation_members",
+        sa.Column("left_at", sa.DateTime(timezone=True), nullable=True),
+    )
+    op.add_column(
+        "conversation_members",
+        sa.Column("joined_after_seq", sa.BigInteger(), nullable=True),
+    )
+    op.create_check_constraint(
+        "ck_conversation_members_role_valid",
+        "conversation_members",
+        "role IN ('admin', 'member')",
+    )
+    op.create_check_constraint(
+        "ck_conversation_members_status_valid",
+        "conversation_members",
+        "status IN ('active', 'left', 'removed')",
+    )
+    op.create_check_constraint(
+        "ck_conversation_members_left_at_status",
+        "conversation_members",
+        "(status = 'active' AND left_at IS NULL) "
+        "OR (status IN ('left', 'removed') AND left_at IS NOT NULL AND left_at >= joined_at)",
+    )
+    op.create_check_constraint(
+        "ck_conversation_members_joined_after_seq_nonneg",
+        "conversation_members",
+        "joined_after_seq IS NULL OR joined_after_seq >= 0",
+    )
+
+    # 3. messages table extensions (chronological group system notices)
+    op.add_column(
+        "messages",
+        sa.Column(
+            "kind",
+            sa.String(length=24),
+            nullable=False,
+            server_default=sa.text("'user_message'"),
+        ),
+    )
+    op.add_column(
+        "messages",
+        sa.Column("system_notice_type", sa.String(length=32), nullable=True),
+    )
+    op.add_column(
+        "messages",
+        sa.Column(
+            "system_target_user_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("users.id", ondelete="RESTRICT"),
+            nullable=True,
+        ),
+    )
+    op.add_column(
+        "messages",
+        sa.Column("system_new_group_name", sa.String(length=100), nullable=True),
+    )
+    op.create_check_constraint(
+        "ck_messages_kind_valid",
+        "messages",
+        "kind IN ('user_message', 'system_notice')",
+    )
+    op.create_check_constraint(
+        "ck_messages_kind_fields",
+        "messages",
+        "(kind = 'user_message' AND system_notice_type IS NULL "
+        "AND system_target_user_id IS NULL AND system_new_group_name IS NULL) "
+        "OR (kind = 'system_notice' AND system_notice_type IN ("
+        "'group_created', 'group_renamed', 'member_added', 'member_left', "
+        "'member_removed', 'member_promoted', 'member_demoted') "
+        "AND edited_at IS NULL AND deleted_at IS NULL "
+        "AND quoted_message_id IS NULL AND visible_only_to_user_id IS NULL)",
+    )
+    op.create_check_constraint(
+        "ck_messages_system_notice_target",
+        "messages",
+        "(system_notice_type <> 'member_added') OR (system_target_user_id IS NOT NULL)",
+    )
+    op.create_check_constraint(
+        "ck_messages_system_notice_rename",
+        "messages",
+        "(system_notice_type <> 'group_renamed') OR "
+        "(system_new_group_name IS NOT NULL AND char_length(system_new_group_name) BETWEEN 1 AND 100)",
+    )
+
+    with op.get_context().autocommit_block():
+        op.execute(
+            """
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conversations_group_name_lower_trgm
+            ON conversations USING gin (lower(group_name) gin_trgm_ops)
+            WHERE type = 'group'
+            """
+        )
+        op.execute(
+            """
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conversation_members_active_conv
+            ON conversation_members (conversation_id, user_id)
+            WHERE status = 'active'
+            """
+        )
+
+
+def downgrade() -> None:
+    with op.get_context().autocommit_block():
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_conversation_members_active_conv")
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_conversations_group_name_lower_trgm")
+
+    op.drop_constraint("ck_messages_system_notice_rename", "messages", type_="check")
+    op.drop_constraint("ck_messages_system_notice_target", "messages", type_="check")
+    op.drop_constraint("ck_messages_kind_fields", "messages", type_="check")
+    op.drop_constraint("ck_messages_kind_valid", "messages", type_="check")
+    op.drop_column("messages", "system_new_group_name")
+    op.drop_column("messages", "system_target_user_id")
+    op.drop_column("messages", "system_notice_type")
+    op.drop_column("messages", "kind")
+
+    op.drop_constraint(
+        "ck_conversation_members_joined_after_seq_nonneg",
+        "conversation_members",
+        type_="check",
+    )
+    op.drop_constraint(
+        "ck_conversation_members_left_at_status",
+        "conversation_members",
+        type_="check",
+    )
+    op.drop_constraint(
+        "ck_conversation_members_status_valid",
+        "conversation_members",
+        type_="check",
+    )
+    op.drop_constraint(
+        "ck_conversation_members_role_valid",
+        "conversation_members",
+        type_="check",
+    )
+    op.drop_column("conversation_members", "joined_after_seq")
+    op.drop_column("conversation_members", "left_at")
+    op.drop_column("conversation_members", "status")
+    op.drop_column("conversation_members", "role")
+
+    op.drop_constraint("ck_conversations_group_fields", "conversations", type_="check")
+    op.drop_constraint("ck_conversations_dm_fields", "conversations", type_="check")
+    op.drop_constraint("ck_conversations_type_valid", "conversations", type_="check")
+    op.drop_column("conversations", "group_description")
+    op.drop_column("conversations", "group_name")
+    op.alter_column(
+        "conversations",
+        "dm_user_high_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=False,
+    )
+    op.alter_column(
+        "conversations",
+        "dm_user_low_id",
+        existing_type=postgresql.UUID(as_uuid=True),
+        nullable=False,
+    )
+    op.create_check_constraint("ck_conversations_type_dm", "conversations", "type = 'dm'")
+    op.create_check_constraint(
+        "ck_conversations_dm_pair_ordered",
+        "conversations",
+        "dm_user_low_id < dm_user_high_id",
+    )

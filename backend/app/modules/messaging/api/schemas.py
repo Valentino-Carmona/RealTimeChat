@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -57,6 +58,8 @@ class MessageItemResponse(BaseModel):
     id: UUID
     seq: int
     conversation_id: UUID
+    kind: Literal["user_message", "system_notice"] = "user_message"
+    system_notice_type: str | None = None
     sender_id: UUID
     sender_display_name: str
     body: str
@@ -72,6 +75,8 @@ class MessageItemResponse(BaseModel):
             id=entity.id,
             seq=entity.seq,
             conversation_id=entity.conversation_id,
+            kind=entity.kind,
+            system_notice_type=entity.system_notice_type,
             sender_id=entity.sender_id,
             sender_display_name=entity.sender_display_name,
             body=entity.body,

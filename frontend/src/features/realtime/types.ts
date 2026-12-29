@@ -1,5 +1,5 @@
 import type { BlockedUserEntry } from "../blocking/types";
-import type { DirectoryUserEntry } from "../conversations/types";
+import type { DirectoryUserEntry, GroupMemberResponse, GroupRole } from "../conversations/types";
 
 export interface EventEnvelope<TType extends string, TPayload> {
   v: 1;
@@ -24,12 +24,17 @@ export interface RealtimeConversationSummary {
   effective_activity_at: string;
   last_message_preview: string | null;
   last_message_sender_id: string | null;
+  last_message_sender_display_name?: string | null;
+  last_message_kind?: "user_message" | "system_notice" | null;
   unread_count: number;
   first_unread_seq: number | null;
   last_read_seq: number | null;
   is_blocked_by_me?: boolean;
   last_message_is_deleted?: boolean;
   can_modify_messages?: boolean;
+  group_description?: string | null;
+  active_member_count?: number | null;
+  viewer_role?: GroupRole | null;
 }
 
 export interface RealtimeQuotedMessage {
@@ -46,6 +51,8 @@ export interface RealtimeMessagePayload {
   id: string;
   seq: number;
   conversation_id: string;
+  kind?: "user_message" | "system_notice";
+  system_notice_type?: string | null;
   sender_id: string;
   sender_display_name: string;
   body: string;
@@ -124,6 +131,7 @@ export interface MessageDeletedPayload {
 
 export type GroupUpdateAction =
   | "renamed"
+  | "description_updated"
   | "member_added"
   | "member_removed"
   | "role_promoted"
@@ -137,14 +145,28 @@ export interface GroupSystemNotice {
   created_at: string;
 }
 
+export interface GroupCreatedPayload {
+  conversation: RealtimeConversationSummary;
+  system_notice: RealtimeMessagePayload;
+}
+
 export interface GroupUpdatedPayload {
   conversation_id: string;
   action: GroupUpdateAction;
   group_name: string;
+  group_description?: string | null;
   read_only_for_viewer: boolean;
-  system_notice: GroupSystemNotice | null;
+  system_notice: RealtimeMessagePayload | GroupSystemNotice | null;
   effective_activity_at: string;
   affected_user_ids: string[];
+}
+
+export interface GroupMembersAddedPayload {
+  conversation: RealtimeConversationSummary;
+  active_member_count: number;
+  added_members: GroupMemberResponse[];
+  system_notices: RealtimeMessagePayload[];
+  effective_activity_at: string;
 }
 
 export type ConnectedEvent = EventEnvelope<"connected", ConnectedPayload>;
@@ -158,7 +180,9 @@ export type UserBlockedEvent = EventEnvelope<"user_blocked", UserBlockedPayload>
 export type UserUnblockedEvent = EventEnvelope<"user_unblocked", UserUnblockedPayload>;
 export type MessageEditedEvent = EventEnvelope<"message_edited", MessageEditedPayload>;
 export type MessageDeletedEvent = EventEnvelope<"message_deleted", MessageDeletedPayload>;
+export type GroupCreatedEvent = EventEnvelope<"group_created", GroupCreatedPayload>;
 export type GroupUpdatedEvent = EventEnvelope<"group_updated", GroupUpdatedPayload>;
+export type GroupMembersAddedEvent = EventEnvelope<"group_members_added", GroupMembersAddedPayload>;
 
 export type ActiveRealtimeServerEvent =
   | ConnectedEvent
@@ -169,11 +193,11 @@ export type ActiveRealtimeServerEvent =
   | DmUnhiddenEvent
   | DmClearedEvent
   | UserBlockedEvent
-  | UserUnblockedEvent;
+  | UserUnblockedEvent
+  | GroupCreatedEvent
+  | GroupUpdatedEvent
+  | GroupMembersAddedEvent;
 
-export type SeamRealtimeServerEvent =
-  | MessageEditedEvent
-  | MessageDeletedEvent
-  | GroupUpdatedEvent;
+export type SeamRealtimeServerEvent = MessageEditedEvent | MessageDeletedEvent;
 
 export type RealtimeServerEvent = ActiveRealtimeServerEvent | SeamRealtimeServerEvent;

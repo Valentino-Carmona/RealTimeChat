@@ -46,6 +46,8 @@ export interface MessageItemResponse {
   readonly id: string;
   readonly seq: number;
   readonly conversation_id: string;
+  readonly kind?: "user_message" | "system_notice";
+  readonly system_notice_type?: string | null;
   readonly sender_id: string;
   readonly sender_display_name: string;
   readonly body: string;
@@ -117,4 +119,17 @@ export function toUserMessageFeedItem(dto: MessageItemResponse): UserMessageFeed
     deletedAt: dto.deleted_at ?? null,
     quotedMessage: toQuotedMessageFeedItem(dto.quoted_message),
   };
+}
+
+export function toFeedItem(dto: MessageItemResponse): FeedItem {
+  if (dto.kind === "system_notice") {
+    return {
+      kind: "system_notice",
+      id: dto.id,
+      seq: dto.seq,
+      text: dto.body,
+      createdAt: dto.created_at,
+    };
+  }
+  return toUserMessageFeedItem(dto);
 }

@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Identity,
     Index,
+    String,
     Text,
     UniqueConstraint,
     desc,
@@ -58,6 +59,30 @@ class MessageModel(Base):
         CheckConstraint(
             "visible_only_to_user_id IS NULL OR visible_only_to_user_id = sender_id",
             name="ck_messages_visible_only_to_sender",
+        ),
+        CheckConstraint(
+            "kind IN ('user_message', 'system_notice')",
+            name="ck_messages_kind_valid",
+        ),
+        CheckConstraint(
+            "(kind = 'user_message' AND system_notice_type IS NULL "
+            "AND system_target_user_id IS NULL AND system_new_group_name IS NULL) "
+            "OR (kind = 'system_notice' AND system_notice_type IN ("
+            "'group_created', 'group_renamed', 'member_added', 'member_left', "
+            "'member_removed', 'member_promoted', 'member_demoted') "
+            "AND edited_at IS NULL AND deleted_at IS NULL "
+            "AND quoted_message_id IS NULL AND visible_only_to_user_id IS NULL)",
+            name="ck_messages_kind_fields",
+        ),
+        CheckConstraint(
+            "(system_notice_type <> 'member_added') OR (system_target_user_id IS NOT NULL)",
+            name="ck_messages_system_notice_target",
+        ),
+        CheckConstraint(
+            "(system_notice_type <> 'group_renamed') OR "
+            "(system_new_group_name IS NOT NULL "
+            "AND char_length(system_new_group_name) BETWEEN 1 AND 100)",
+            name="ck_messages_system_notice_rename",
         ),
         Index(
             "idx_messages_conversation_created_seq",
@@ -131,5 +156,23 @@ class MessageModel(Base):
     )
     quoted_message_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
+        nullable=True,
+    )
+    kind: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        server_default=text("'user_message'"),
+    )
+    system_notice_type: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
+    system_target_user_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    system_new_group_name: Mapped[str | None] = mapped_column(
+        String(100),
         nullable=True,
     )
