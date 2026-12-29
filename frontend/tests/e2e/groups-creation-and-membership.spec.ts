@@ -107,14 +107,12 @@ async function sendMessageViaApi(
     `${API_BASE_URL}/api/v1/conversations/${conversationId}/messages`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
-      data: replyToMessageId ? { body, reply_to_message_id: replyToMessageId } : { body },
+      data: replyToMessageId ? { body, quoted_message_id: replyToMessageId } : { body },
     },
   );
   expect(response.status()).toBe(201);
-  const data = (await response.json()) as {
-    message: { id: string; seq: number; body: string };
-  };
-  return data.message;
+  const data = (await response.json()) as { id: string; seq: number; body: string };
+  return data;
 }
 
 async function blockUserViaApi(
@@ -122,11 +120,10 @@ async function blockUserViaApi(
   accessToken: string,
   targetUserId: string,
 ): Promise<void> {
-  const response = await request.post(`${API_BASE_URL}/api/v1/blocks`, {
+  const response = await request.put(`${API_BASE_URL}/api/v1/blocks/${targetUserId}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
-    data: { blocked_user_id: targetUserId },
   });
-  expect(response.status()).toBe(201);
+  expect(response.status()).toBe(200);
 }
 
 async function unblockUserViaApi(
@@ -137,7 +134,7 @@ async function unblockUserViaApi(
   const response = await request.delete(`${API_BASE_URL}/api/v1/blocks/${targetUserId}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  expect(response.status()).toBe(204);
+  expect(response.status()).toBe(200);
 }
 
 async function signInViaUi(page: Page, identifier: string, password = "Str0ng!Pass1"): Promise<void> {
@@ -257,7 +254,7 @@ test.describe("Groups creation and membership E2E (V-01..V-09)", () => {
       await expect(marcoPage.locator('aside[aria-label="Conversations"]').getByText("Study Group")).toBeVisible();
 
       // Appears in Groups filter for Marco with unread_count == 0
-      await marcoPage.getByRole("tab", { name: "Groups" }).click();
+      await marcoPage.getByRole("button", { name: "Groups", exact: true }).click();
       const marcoRow = marcoPage
         .locator('aside[aria-label="Conversations"] button[data-conversation-id]')
         .filter({ hasText: "Study Group" });
@@ -369,8 +366,8 @@ test.describe("Groups creation and membership E2E (V-01..V-09)", () => {
       await signInViaUi(elenaPage, elena.user.username);
       await signInViaUi(marcoPage, marco.user.username);
 
-      await elenaPage.goto(`/conversations/${groupId}`);
-      await marcoPage.goto(`/conversations/${groupId}`);
+      await elenaPage.locator(`button[data-conversation-id="${groupId}"]`).click();
+      await marcoPage.locator(`button[data-conversation-id="${groupId}"]`).click();
 
       // Marco opens drawer: zero edit controls
       await marcoPage.getByRole("button", { name: "Open group details for Study Group" }).click();
@@ -470,7 +467,7 @@ test.describe("Groups creation and membership E2E (V-01..V-09)", () => {
       await signInViaUi(elenaPage, elena.user.username);
       await signInViaUi(luciaPage, lucia.user.username);
 
-      await elenaPage.goto(`/conversations/${groupId}`);
+      await elenaPage.locator(`button[data-conversation-id="${groupId}"]`).click();
       await elenaPage.getByRole("button", { name: "Open group details for History Privacy Group" }).click();
       await elenaPage.getByRole("button", { name: "Add members" }).click();
       const addDialog = elenaPage.getByRole("dialog", { name: "Add members" });
@@ -490,7 +487,7 @@ test.describe("Groups creation and membership E2E (V-01..V-09)", () => {
       await expect(
         luciaPage.locator('aside[aria-label="Conversations"]').getByText("History Privacy Group"),
       ).toBeVisible();
-      await luciaPage.goto(`/conversations/${groupId}`);
+      await luciaPage.locator(`button[data-conversation-id="${groupId}"]`).click();
 
       // Lucia sees ZERO pre-join messages in feed
       await expect(luciaPage.getByText("Elena added Lucia").first()).toBeVisible();
@@ -503,8 +500,8 @@ test.describe("Groups creation and membership E2E (V-01..V-09)", () => {
         { headers: { Authorization: `Bearer ${lucia.access_token}` } },
       );
       expect(searchRes.status()).toBe(200);
-      const searchBody = (await searchRes.json()) as { items: unknown[] };
-      expect(searchBody.items).toHaveLength(0);
+      const searchBody = (await searchRes.json()) as { matches: unknown[] };
+      expect(searchBody.matches).toHaveLength(0);
 
       // Post-join quote of a pre-join message hides original snippet from Lucia
       await sendMessageViaApi(
@@ -514,7 +511,7 @@ test.describe("Groups creation and membership E2E (V-01..V-09)", () => {
         "Following up after join",
         preJoinMessages[0]!.id,
       );
-      await expect(luciaPage.getByText("Following up after join")).toBeVisible();
+      await expect(luciaPage.locator("main").getByText("Following up after join")).toBeVisible();
       await expect(luciaPage.getByText("prejoin-secret-1")).toHaveCount(0);
     } finally {
       await elenaCtx.close();
@@ -646,7 +643,7 @@ test.describe("Groups creation and membership E2E (V-01..V-09)", () => {
 
       // Send a message and confirm own bubble omits sender label
       await sendMessageViaApi(request, marco.access_token, groupId, "Hi from Marco");
-      await expect(page.getByText("Hi from Marco")).toBeVisible();
+      await expect(page.locator("main").getByText("Hi from Marco")).toBeVisible();
       await expect(page.locator("main").getByText("Marco", { exact: true })).toBeVisible();
 
       // 320px mobile overflow, touch targets, and English-only copy checks

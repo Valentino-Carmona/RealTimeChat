@@ -645,7 +645,8 @@ test.describe("Direct messages and text core E2E journeys (V-01..V-09)", () => {
 
     // Zero prohibited controls anywhere in the shell or active DM panel.
     await expect(page.locator('input[type="file"]')).toHaveCount(0);
-    for (const label of ["New group", "Attach", "Record voice"]) {
+    // "New group" is intentionally present since 008 US-15; keep media controls prohibited.
+    for (const label of ["Attach", "Record voice"]) {
       await expect(page.getByRole("button", { name: label, exact: true })).toHaveCount(0);
     }
   });
