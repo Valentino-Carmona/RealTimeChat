@@ -14,15 +14,22 @@ from app.modules.accounts.api.dependencies import (
 )
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.conversations.api.schemas import (
+    AddGroupMembersRequest,
+    AddGroupMembersResponse,
     ClearConversationResponse,
     CombinedSearchResponse,
     ConversationListResponse,
     ConversationSummaryResponse,
+    CreateGroupRequest,
+    CreateGroupResponse,
+    GroupDetailResponse,
     HideConversationResponse,
     MarkReadRequest,
     MarkReadResponse,
     OpenDmRequest,
     OpenDmResponse,
+    UpdateGroupRequest,
+    UpdateGroupResponse,
 )
 from app.modules.conversations.application.service import ConversationsService
 from app.modules.conversations.domain.entities import SidebarFilter
@@ -87,6 +94,33 @@ async def open_or_create_dm(
     return OpenDmResponse.from_result(result)
 
 
+@conversations_router.post(
+    "/groups",
+    response_model=CreateGroupResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_group(
+    payload: CreateGroupRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> CreateGroupResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.create_group(
+        current_user_id=current_user.id,
+        creator_display_name=current_user.display_name,
+        raw_name=payload.name,
+        raw_description=payload.description,
+        raw_member_ids=payload.member_ids,
+    )
+    return CreateGroupResponse.from_result(result)
+
+
 @conversations_router.get(
     "/{conversation_id}",
     response_model=ConversationSummaryResponse,
@@ -103,6 +137,80 @@ async def get_conversation(
         raw_conversation_id=conversation_id,
     )
     return ConversationSummaryResponse.from_entity(summary)
+
+
+@conversations_router.get(
+    "/{conversation_id}/group",
+    response_model=GroupDetailResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_group_detail(
+    conversation_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> GroupDetailResponse:
+    service = ConversationsService(session=session)
+    detail = await service.get_group_detail(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+    )
+    return GroupDetailResponse.from_entity(detail)
+
+
+@conversations_router.patch(
+    "/{conversation_id}/group",
+    response_model=UpdateGroupResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def update_group(
+    conversation_id: str,
+    payload: UpdateGroupRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> UpdateGroupResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.update_group(
+        current_user_id=current_user.id,
+        actor_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+        raw_name=payload.name,
+        raw_description=payload.description,
+        description_provided="description" in payload.model_fields_set,
+    )
+    return UpdateGroupResponse.from_result(result, actor_id=current_user.id)
+
+
+@conversations_router.post(
+    "/{conversation_id}/members",
+    response_model=AddGroupMembersResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def add_group_members(
+    conversation_id: str,
+    payload: AddGroupMembersRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> AddGroupMembersResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.add_group_members(
+        current_user_id=current_user.id,
+        actor_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+        raw_user_ids=payload.user_ids,
+    )
+    return AddGroupMembersResponse.from_result(result, actor_id=current_user.id)
 
 
 @conversations_router.post(

@@ -12,3 +12,4 @@ playwright.config.ts
 *.md
 Dockerfile*
 .dockerignore
+.agents/

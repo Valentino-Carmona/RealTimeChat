@@ -161,10 +161,24 @@ class MessagingService:
                     )
                 )
                 quoted_meta_for_ws: tuple[datetime, UUID | None] | None = None
+                viewer_visibilities = {}
                 if record.quoted_message is not None:
                     quoted_meta_for_ws = await self._repo.get_message_visibility_meta(
                         record.quoted_message.id
                     )
+                    other_viewer_ids = [
+                        viewer_id
+                        for viewer_id, _ in participant_summaries
+                        if viewer_id != current_user_id
+                        and not (outcome.isolated_to_sender and viewer_id != current_user_id)
+                    ]
+                    if other_viewer_ids:
+                        viewer_visibilities = (
+                            await self._conversations.get_participant_visibilities(
+                                conversation_id=conversation_id,
+                                user_ids=other_viewer_ids,
+                            )
+                        )
                 for viewer_id, summary in participant_summaries:
                     if outcome.isolated_to_sender and viewer_id != current_user_id:
                         continue
@@ -179,11 +193,8 @@ class MessagingService:
                             ):
                                 is_visible = False
                             elif viewer_id != current_user_id:
-                                viewer_vis = await self._conversations.get_participant_visibility(
-                                    current_user_id=viewer_id,
-                                    raw_conversation_id=str(conversation_id),
-                                )
-                                if viewer_vis.cleared_at is not None:
+                                viewer_vis = viewer_visibilities.get(viewer_id)
+                                if viewer_vis is not None and viewer_vis.cleared_at is not None:
                                     cleared_seq = (
                                         viewer_vis.cleared_before_seq
                                         if viewer_vis.cleared_before_seq is not None
@@ -194,21 +205,36 @@ class MessagingService:
                                         cleared_seq,
                                     ):
                                         is_visible = False
+                                if (
+                                    is_visible
+                                    and viewer_vis is not None
+                                    and viewer_vis.joined_after_seq is not None
+                                    and viewer_vis.joined_at is not None
+                                    and (
+                                        record.quoted_message.seq <= viewer_vis.joined_after_seq
+                                        or quoted_created_at_for_ws < viewer_vis.joined_at
+                                    )
+                                ):
+                                    is_visible = False
                         quoted_payload = QuotedMessagePayload(
                             id=record.quoted_message.id,
                             seq=record.quoted_message.seq,
-                            sender_id=record.quoted_message.sender_id,
-                            sender_display_name=record.quoted_message.sender_display_name,
+                            sender_id=record.quoted_message.sender_id if is_visible else None,
+                            sender_display_name=(
+                                record.quoted_message.sender_display_name if is_visible else None
+                            ),
                             body_snippet=(
                                 record.quoted_message.body_snippet if is_visible else None
                             ),
-                            is_deleted=record.quoted_message.is_deleted,
+                            is_deleted=record.quoted_message.is_deleted if is_visible else None,
                             is_visible_to_viewer=is_visible,
                         )
                     message_payload = MessageItemPayload(
                         id=record.id,
                         seq=record.seq,
                         conversation_id=record.conversation_id,
+                        kind=record.kind,
+                        system_notice_type=record.system_notice_type,
                         sender_id=record.sender_id,
                         sender_display_name=record.sender_display_name,
                         body=record.body,
@@ -222,22 +248,31 @@ class MessagingService:
                                 id=summary.id,
                                 type=summary.type,
                                 title=summary.resolved_title,
-                                partner=PartnerPayload(
-                                    id=summary.partner.id,
-                                    display_name=summary.partner.display_name,
-                                    username=summary.partner.username,
+                                partner=(
+                                    None
+                                    if summary.partner is None
+                                    else PartnerPayload(
+                                        id=summary.partner.id,
+                                        display_name=summary.partner.display_name,
+                                        username=summary.partner.username,
+                                    )
                                 ),
                                 created_at=summary.created_at,
                                 last_message_at=summary.last_message_at,
                                 effective_activity_at=summary.resolved_effective_activity_at,
                                 last_message_preview=summary.last_message_preview,
                                 last_message_sender_id=summary.last_message_sender_id,
+                                last_message_sender_display_name=summary.last_message_sender_display_name,
+                                last_message_kind=summary.last_message_kind,
                                 unread_count=summary.unread_count,
                                 first_unread_seq=summary.first_unread_seq,
                                 last_read_seq=summary.last_read_seq,
                                 is_blocked_by_me=summary.is_blocked_by_me,
                                 last_message_is_deleted=summary.last_message_is_deleted,
                                 can_modify_messages=summary.can_modify_messages,
+                                group_description=summary.group_description,
+                                active_member_count=summary.active_member_count,
+                                viewer_role=summary.viewer_role,
                             ),
                             message=message_payload,
                         ),

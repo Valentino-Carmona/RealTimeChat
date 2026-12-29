@@ -6,15 +6,22 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type {
+  AddGroupMembersRequest,
+  AddGroupMembersResponse,
   ClearConversationResponse,
   CombinedSearchResponse,
   ConversationListResponse,
   ConversationSummaryResponse,
+  CreateGroupRequest,
+  CreateGroupResponse,
   DirectorySearchResponse,
+  GroupDetailResponse,
   HideConversationResponse,
   MarkReadResponse,
   OpenDmResponse,
   SidebarFilter,
+  UpdateGroupRequest,
+  UpdateGroupResponse,
 } from "@/features/conversations/types";
 import { getMessagesQueryKey } from "@/features/messaging/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
@@ -26,24 +33,31 @@ import { apiRequest } from "@/lib/api-client";
 export const DIRECTORY_SEARCH_QUERY_KEY = ["directorySearch"] as const;
 export const COMBINED_SEARCH_QUERY_KEY = ["combinedSearch"] as const;
 export const CONVERSATIONS_QUERY_KEY = ["conversations"] as const;
+export const GROUP_DETAIL_QUERY_KEY = ["group-detail"] as const;
 export const DEFAULT_SIDEBAR_PAGE_SIZE = 50;
 
 export function toConversationSummary(dto: ConversationSummaryResponse): ConversationSummary {
+  const isGroup = dto.type === "group";
   return {
     id: dto.id,
-    title: dto.title ?? dto.partner.display_name,
-    partnerId: dto.partner.id,
-    partnerUsername: dto.partner.username,
+    title: dto.title ?? dto.partner?.display_name ?? (isGroup ? "Group" : ""),
+    partnerId: dto.partner?.id,
+    partnerUsername: dto.partner?.username,
     type: dto.type,
     effectiveActivityAt: dto.effective_activity_at ?? dto.last_message_at ?? dto.created_at,
     lastMessagePreview: dto.last_message_preview ?? null,
     lastMessageSenderId: dto.last_message_sender_id ?? null,
+    lastMessageSenderDisplayName: dto.last_message_sender_display_name ?? null,
+    lastMessageKind: dto.last_message_kind ?? null,
     unreadCount: dto.unread_count ?? 0,
     firstUnreadSeq: dto.first_unread_seq ?? null,
     lastReadSeq: dto.last_read_seq ?? null,
     isBlockedByMe: dto.is_blocked_by_me ?? false,
     lastMessageIsDeleted: dto.last_message_is_deleted ?? false,
     canModifyMessages: dto.can_modify_messages ?? true,
+    groupDescription: dto.group_description ?? null,
+    activeMemberCount: dto.active_member_count ?? null,
+    viewerRole: dto.viewer_role ?? null,
   };
 }
 
@@ -315,6 +329,100 @@ export function useOpenDm() {
       }),
     onSuccess: (data) => {
       upsertConversationInCachedQueries(queryClient, data.conversation);
+    },
+  });
+}
+
+export function useGroupDetailQuery(
+  conversationId: string | null,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    queryKey: [...GROUP_DETAIL_QUERY_KEY, conversationId],
+    enabled: (options?.enabled ?? true) && conversationId !== null,
+    retry: false,
+    queryFn: ({ signal }) =>
+      apiRequest<GroupDetailResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId!)}/group`,
+        { signal },
+      ),
+  });
+}
+
+export function useCreateGroup() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: CreateGroupRequest) =>
+      apiRequest<CreateGroupResponse>("/api/v1/conversations/groups", {
+        method: "POST",
+        body: payload,
+      }),
+    onSuccess: (data) => {
+      upsertConversationInCachedQueries(queryClient, data.conversation);
+      queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
+    },
+  });
+}
+
+export function useUpdateGroup(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: UpdateGroupRequest) =>
+      apiRequest<UpdateGroupResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/group`,
+        {
+          method: "PATCH",
+          body: payload,
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
+      mapCachedConversations(queryClient, (conversation) => {
+        if (conversation.id !== data.group.id) {
+          return conversation;
+        }
+        const next: ConversationSummaryResponse = {
+          ...conversation,
+          title: data.group.name,
+          group_description: data.group.description,
+        };
+        if (data.system_notice) {
+          next.last_message_preview = data.system_notice.body;
+          next.last_message_kind = "system_notice";
+          next.last_message_is_deleted = false;
+          next.last_message_at = data.system_notice.created_at;
+          next.effective_activity_at = data.system_notice.created_at;
+        }
+        return next;
+      });
+    },
+  });
+}
+
+export function useAddGroupMembers(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: AddGroupMembersRequest) =>
+      apiRequest<AddGroupMembersResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/members`,
+        {
+          method: "POST",
+          body: payload,
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
+      mapCachedConversations(queryClient, (conversation) =>
+        conversation.id === data.group.id
+          ? {
+              ...conversation,
+              active_member_count: data.group.active_member_count,
+            }
+          : conversation,
+      );
     },
   });
 }

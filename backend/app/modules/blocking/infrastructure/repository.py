@@ -201,3 +201,21 @@ class BlockingRepository:
             UserBlockModel.blocked_user_id.in_(candidate_ids),
         )
         return set((await self._session.execute(stmt)).scalars().all())
+
+    async def has_any_blocker_among(
+        self,
+        *,
+        blocked_id: UUID,
+        candidate_blocker_ids: set[UUID],
+    ) -> bool:
+        if not candidate_blocker_ids:
+            return False
+        stmt = (
+            select(UserBlockModel.blocker_user_id)
+            .where(
+                UserBlockModel.blocked_user_id == blocked_id,
+                UserBlockModel.blocker_user_id.in_(candidate_blocker_ids),
+            )
+            .limit(1)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none() is not None

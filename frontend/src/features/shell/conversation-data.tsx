@@ -9,12 +9,17 @@ export interface ConversationSummary {
   readonly effectiveActivityAt?: string;
   readonly lastMessagePreview?: string | null;
   readonly lastMessageSenderId?: string | null;
+  readonly lastMessageSenderDisplayName?: string | null;
+  readonly lastMessageKind?: "user_message" | "system_notice" | null;
   readonly unreadCount?: number;
   readonly firstUnreadSeq?: number | null;
   readonly lastReadSeq?: number | null;
   readonly isBlockedByMe?: boolean;
   readonly lastMessageIsDeleted?: boolean;
   readonly canModifyMessages?: boolean;
+  readonly groupDescription?: string | null;
+  readonly activeMemberCount?: number | null;
+  readonly viewerRole?: "admin" | "member" | null;
 }
 
 export interface ConversationDataProviderProps {

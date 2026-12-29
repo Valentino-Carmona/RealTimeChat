@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select, text
@@ -14,15 +15,20 @@ from app.modules.accounts.domain.entities import (
 )
 from app.modules.conversations.application.cursor import encode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    GROUP_MAX_MEMBERS,
     ClearConversationResult,
     CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
+    GroupDetail,
+    GroupMemberEntry,
+    GroupRole,
     HideConversationResult,
     ParticipantVisibility,
     ReadStateResult,
     SidebarFilter,
     format_message_preview,
+    format_system_notice_text,
 )
 from app.modules.conversations.infrastructure.models import (
     ConversationMemberModel,
@@ -47,31 +53,213 @@ _EFFECTIVE_ACTIVITY_AT_EXPR = f"""COALESCE(
 
 
 def _is_blocked_by_me_sql(viewer_expr: str) -> str:
-    return f"""EXISTS (
+    return f"""CASE WHEN c.type = 'dm' THEN EXISTS (
                     SELECT 1
                     FROM user_blocks ub
                     WHERE ub.blocker_user_id = {viewer_expr}
                       AND ub.blocked_user_id = u.id
-                )"""
+                ) ELSE FALSE END"""
 
 
 def _can_modify_messages_sql(viewer_expr: str) -> str:
-    return f"""NOT EXISTS (
+    return f"""CASE WHEN c.type = 'dm' THEN NOT EXISTS (
                     SELECT 1
                     FROM user_blocks ub
                     WHERE (ub.blocker_user_id = {viewer_expr} AND ub.blocked_user_id = u.id)
                        OR (ub.blocker_user_id = u.id AND ub.blocked_user_id = {viewer_expr})
-                )"""
+                ) ELSE (cm.status = 'active') END"""
 
 
-def _resolve_last_message_preview(body: str | None, is_deleted: bool) -> str | None:
+def _resolve_last_message_preview(
+    body: str | None,
+    is_deleted: bool,
+    *,
+    kind: str | None = None,
+    notice_type: str | None = None,
+    actor_display_name: str | None = None,
+    target_display_name: str | None = None,
+    new_group_name: str | None = None,
+) -> str | None:
     if is_deleted:
         return "This message was deleted"
+    if kind == "system_notice":
+        return format_system_notice_text(
+            notice_type=notice_type,
+            actor_display_name=actor_display_name or "",
+            target_display_name=target_display_name,
+            new_group_name=new_group_name,
+            fallback_body=body or "",
+        )
     return format_message_preview(body)
 
 
 def _visible_message_sql(viewer_expr: str) -> str:
     return f"(m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = {viewer_expr})"
+
+
+def _joined_cutoff_sql() -> str:
+    return (
+        "(cm.joined_after_seq IS NULL "
+        "OR (m.seq > cm.joined_after_seq AND m.created_at >= cm.joined_at))"
+    )
+
+
+def _row_to_conversation_summary(r: Any) -> ConversationSummary:
+    conv_type: str = r.conversation_type
+    partner: DirectoryUserEntry | None = None
+    title: str
+    group_description: str | None = None
+    active_member_count: int | None = None
+    viewer_role: GroupRole | None = None
+    if conv_type == "dm":
+        partner = DirectoryUserEntry(
+            id=r.partner_id,
+            display_name=r.partner_display_name,
+            username=r.partner_username,
+        )
+        title = r.partner_display_name
+    else:
+        title = r.group_name or "Group"
+        group_description = r.group_description
+        active_member_count = int(r.active_member_count) if r.active_member_count is not None else 0
+        viewer_role = r.viewer_role
+    last_kind = r.last_message_kind
+    return ConversationSummary(
+        id=r.conversation_id,
+        type="dm" if conv_type == "dm" else "group",
+        title=title,
+        partner=partner,
+        created_at=r.created_at,
+        last_message_at=r.last_message_at,
+        effective_activity_at=r.effective_activity_at,
+        last_message_preview=_resolve_last_message_preview(
+            r.last_message_body,
+            bool(r.last_message_is_deleted),
+            kind=last_kind,
+            notice_type=r.last_message_system_notice_type,
+            actor_display_name=r.last_message_sender_display_name,
+            target_display_name=r.last_message_target_display_name,
+            new_group_name=r.last_message_new_group_name,
+        ),
+        last_message_sender_id=r.last_message_sender_id,
+        last_message_sender_display_name=r.last_message_sender_display_name,
+        last_message_kind=last_kind,
+        unread_count=int(r.unread_count),
+        first_unread_seq=r.first_unread_seq,
+        last_read_seq=r.last_read_seq,
+        is_hidden=bool(r.is_hidden),
+        is_blocked_by_me=bool(r.is_blocked_by_me),
+        last_message_is_deleted=bool(r.last_message_is_deleted),
+        can_modify_messages=bool(r.can_modify_messages),
+        group_description=group_description,
+        active_member_count=active_member_count,
+        viewer_role=viewer_role,
+    )
+
+
+def _conversation_summary_sql(
+    viewer_expr: str,
+    *,
+    include_viewer_id: bool = False,
+    cm_join_extra: str = "",
+    from_conversations_first: bool = True,
+    where_clause: str = "",
+    order_limit_clause: str = "",
+) -> str:
+    viewer_col = "                cm.user_id AS viewer_id,\n" if include_viewer_id else ""
+    base_from = (
+        f"""FROM conversations c
+            JOIN conversation_members cm
+              ON cm.conversation_id = c.id
+             AND cm.user_id = {viewer_expr}{cm_join_extra}"""
+        if from_conversations_first
+        else """FROM conversation_members cm
+            JOIN conversations c ON c.id = cm.conversation_id"""
+    )
+    where_sql = f"\n            WHERE {where_clause}" if where_clause else ""
+    order_sql = f"\n            {order_limit_clause}" if order_limit_clause else ""
+    return f"""
+            SELECT
+{viewer_col}                c.id AS conversation_id,
+                c.type AS conversation_type,
+                c.group_name AS group_name,
+                c.group_description AS group_description,
+                c.created_at AS created_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
+                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
+                cm.last_read_seq AS last_read_seq,
+                cm.is_hidden AS is_hidden,
+                cm.role AS viewer_role,
+                {_is_blocked_by_me_sql(viewer_expr)} AS is_blocked_by_me,
+                {_can_modify_messages_sql(viewer_expr)} AS can_modify_messages,
+                u.id AS partner_id,
+                u.display_name AS partner_display_name,
+                u.username AS partner_username,
+                grp_cnt.active_member_count AS active_member_count,
+                latest.body AS last_message_body,
+                latest.sender_id AS last_message_sender_id,
+                latest.sender_display_name AS last_message_sender_display_name,
+                latest.kind AS last_message_kind,
+                latest.system_notice_type AS last_message_system_notice_type,
+                latest.target_display_name AS last_message_target_display_name,
+                latest.system_new_group_name AS last_message_new_group_name,
+                COALESCE(latest.is_deleted, FALSE) AS last_message_is_deleted,
+                COALESCE(unread.unread_count, 0) AS unread_count,
+                unread.first_unread_seq AS first_unread_seq
+            {base_from}
+            LEFT JOIN users u
+              ON c.type = 'dm'
+             AND u.id = CASE
+                  WHEN c.dm_user_low_id = {viewer_expr} THEN c.dm_user_high_id
+                  ELSE c.dm_user_low_id
+              END
+            LEFT JOIN LATERAL (
+                SELECT COUNT(*)::bigint AS active_member_count
+                FROM conversation_members cm_cnt
+                WHERE c.type = 'group'
+                  AND cm_cnt.conversation_id = c.id
+                  AND cm_cnt.status = 'active'
+            ) grp_cnt ON c.type = 'group'
+            LEFT JOIN LATERAL (
+                SELECT
+                    m.body,
+                    m.sender_id,
+                    sender_u.display_name AS sender_display_name,
+                    m.kind,
+                    m.system_notice_type,
+                    target_u.display_name AS target_display_name,
+                    m.system_new_group_name,
+                    (m.deleted_at IS NOT NULL) AS is_deleted
+                FROM messages m
+                JOIN users sender_u ON sender_u.id = m.sender_id
+                LEFT JOIN users target_u ON target_u.id = m.system_target_user_id
+                WHERE m.conversation_id = c.id
+                  AND {_visible_message_sql(viewer_expr)}
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
+                  AND {_joined_cutoff_sql()}
+                ORDER BY m.created_at DESC, m.seq DESC
+                LIMIT 1
+            ) latest ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT
+                    COUNT(*)::bigint AS unread_count,
+                    MIN(m.seq) AS first_unread_seq
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                  AND m.kind = 'user_message'
+                  AND m.sender_id <> {viewer_expr}
+                  AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND {_visible_message_sql(viewer_expr)}
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
+                  AND {_joined_cutoff_sql()}
+            ) unread ON TRUE{where_sql}{order_sql}
+            """
 
 
 class ConversationsRepository:
@@ -168,19 +356,18 @@ class ConversationsRepository:
         limit: int = DEFAULT_SIDEBAR_PAGE_SIZE,
         cursor: tuple[datetime, UUID] | None = None,
     ) -> ConversationPage:
-        if sidebar_filter == "groups":
-            return ConversationPage(items=[], has_more=False, next_cursor=None)
-
         effective_limit = min(max(1, limit), MAX_VISIBLE_DMS_LIMIT)
         params: dict[str, object] = {
             "user_id": user_id,
             "fetch_limit": effective_limit + 1,
         }
-        filter_clause = (
-            "\n              AND COALESCE(unread.unread_count, 0) > 0"
-            if sidebar_filter == "unread"
-            else ""
-        )
+        filter_clause = ""
+        if sidebar_filter == "dm":
+            filter_clause = "\n              AND c.type = 'dm'"
+        elif sidebar_filter == "groups":
+            filter_clause = "\n              AND c.type = 'group'"
+        elif sidebar_filter == "unread":
+            filter_clause = "\n              AND COALESCE(unread.unread_count, 0) > 0"
         cursor_clause = ""
         if cursor is not None:
             cursor_ts, cursor_id = cursor
@@ -196,104 +383,32 @@ class ConversationsRepository:
               )
             """
         stmt = text(
-            f"""
-            SELECT
-                c.id AS conversation_id,
-                c.type AS conversation_type,
-                c.created_at AS created_at,
-                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
-                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
-                cm.last_read_seq AS last_read_seq,
-                cm.is_hidden AS is_hidden,
-                {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
-                {_can_modify_messages_sql(":user_id")} AS can_modify_messages,
-                u.id AS partner_id,
-                u.display_name AS partner_display_name,
-                u.username AS partner_username,
-                latest.body AS last_message_body,
-                latest.sender_id AS last_message_sender_id,
-                COALESCE(latest.is_deleted, FALSE) AS last_message_is_deleted,
-                COALESCE(unread.unread_count, 0) AS unread_count,
-                unread.first_unread_seq AS first_unread_seq
-            FROM conversations c
-            JOIN conversation_members cm
-              ON cm.conversation_id = c.id
-             AND cm.user_id = :user_id
-            JOIN users u
-              ON u.id = CASE
-                  WHEN c.dm_user_low_id = :user_id THEN c.dm_user_high_id
-                  ELSE c.dm_user_low_id
-              END
-            LEFT JOIN LATERAL (
-                SELECT m.body, m.sender_id, (m.deleted_at IS NOT NULL) AS is_deleted
-                FROM messages m
-                WHERE m.conversation_id = c.id
-                  AND {_visible_message_sql(":user_id")}
-                  AND (
-                      cm.cleared_at IS NULL
-                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
-                  )
-                ORDER BY m.created_at DESC, m.seq DESC
-                LIMIT 1
-            ) latest ON TRUE
-            LEFT JOIN LATERAL (
-                SELECT
-                    COUNT(*)::bigint AS unread_count,
-                    MIN(m.seq) AS first_unread_seq
-                FROM messages m
-                WHERE m.conversation_id = c.id
-                  AND m.sender_id <> :user_id
-                  AND m.seq > COALESCE(cm.last_read_seq, 0)
-                  AND {_visible_message_sql(":user_id")}
-                  AND (
-                      cm.cleared_at IS NULL
-                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
-                  )
-            ) unread ON TRUE
-            WHERE c.type = 'dm'
-              AND cm.is_hidden = FALSE
+            _conversation_summary_sql(
+                ":user_id",
+                where_clause=f"""cm.is_hidden = FALSE
               AND (
-                  cm.opened_at IS NOT NULL
-                  OR c.last_message_at IS NOT NULL
-                  OR cm.last_isolated_message_at IS NOT NULL
+                  (
+                      c.type = 'dm'
+                      AND (
+                          cm.opened_at IS NOT NULL
+                          OR c.last_message_at IS NOT NULL
+                          OR cm.last_isolated_message_at IS NOT NULL
+                      )
+                  )
+                  OR (c.type = 'group' AND cm.status = 'active')
               )
               {filter_clause}
-              {cursor_clause}
-            ORDER BY {_EFFECTIVE_ACTIVITY_AT_EXPR} DESC, c.id ASC
-            LIMIT :fetch_limit
-            """
+              {cursor_clause}""",
+                order_limit_clause=(
+                    f"ORDER BY {_EFFECTIVE_ACTIVITY_AT_EXPR} DESC, c.id ASC\n"
+                    "            LIMIT :fetch_limit"
+                ),
+            )
         )
         rows = (await self._session.execute(stmt, params)).all()
         has_more = len(rows) > effective_limit
         page_rows = rows[:effective_limit]
-        items = [
-            ConversationSummary(
-                id=row.conversation_id,
-                type="dm",
-                title=row.partner_display_name,
-                partner=DirectoryUserEntry(
-                    id=row.partner_id,
-                    display_name=row.partner_display_name,
-                    username=row.partner_username,
-                ),
-                created_at=row.created_at,
-                last_message_at=row.last_message_at,
-                effective_activity_at=row.effective_activity_at,
-                last_message_preview=_resolve_last_message_preview(
-                    row.last_message_body,
-                    bool(row.last_message_is_deleted),
-                ),
-                last_message_sender_id=row.last_message_sender_id,
-                unread_count=int(row.unread_count),
-                first_unread_seq=row.first_unread_seq,
-                last_read_seq=row.last_read_seq,
-                is_hidden=bool(row.is_hidden),
-                is_blocked_by_me=bool(row.is_blocked_by_me),
-                last_message_is_deleted=bool(row.last_message_is_deleted),
-                can_modify_messages=bool(row.can_modify_messages),
-            )
-            for row in page_rows
-        ]
+        items = [_row_to_conversation_summary(row) for row in page_rows]
         next_cursor = (
             encode_sidebar_cursor(items[-1].resolved_effective_activity_at, items[-1].id)
             if has_more and items
@@ -308,63 +423,11 @@ class ConversationsRepository:
         user_id: UUID,
     ) -> ConversationSummary | None:
         stmt = text(
-            f"""
-            SELECT
-                c.id AS conversation_id,
-                c.type AS conversation_type,
-                c.created_at AS created_at,
-                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
-                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
-                cm.last_read_seq AS last_read_seq,
-                cm.is_hidden AS is_hidden,
-                {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
-                {_can_modify_messages_sql(":user_id")} AS can_modify_messages,
-                u.id AS partner_id,
-                u.display_name AS partner_display_name,
-                u.username AS partner_username,
-                latest.body AS last_message_body,
-                latest.sender_id AS last_message_sender_id,
-                COALESCE(latest.is_deleted, FALSE) AS last_message_is_deleted,
-                COALESCE(unread.unread_count, 0) AS unread_count,
-                unread.first_unread_seq AS first_unread_seq
-            FROM conversations c
-            JOIN conversation_members cm
-              ON cm.conversation_id = c.id
-             AND cm.user_id = :user_id
-            JOIN users u
-              ON u.id = CASE
-                  WHEN c.dm_user_low_id = :user_id THEN c.dm_user_high_id
-                  ELSE c.dm_user_low_id
-              END
-            LEFT JOIN LATERAL (
-                SELECT m.body, m.sender_id, (m.deleted_at IS NOT NULL) AS is_deleted
-                FROM messages m
-                WHERE m.conversation_id = c.id
-                  AND {_visible_message_sql(":user_id")}
-                  AND (
-                      cm.cleared_at IS NULL
-                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
-                  )
-                ORDER BY m.created_at DESC, m.seq DESC
-                LIMIT 1
-            ) latest ON TRUE
-            LEFT JOIN LATERAL (
-                SELECT
-                    COUNT(*)::bigint AS unread_count,
-                    MIN(m.seq) AS first_unread_seq
-                FROM messages m
-                WHERE m.conversation_id = c.id
-                  AND m.sender_id <> :user_id
-                  AND m.seq > COALESCE(cm.last_read_seq, 0)
-                  AND {_visible_message_sql(":user_id")}
-                  AND (
-                      cm.cleared_at IS NULL
-                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
-                  )
-            ) unread ON TRUE
-            WHERE c.id = :conversation_id
-              AND c.type = 'dm'
-            """
+            _conversation_summary_sql(
+                ":user_id",
+                cm_join_extra="\n             AND cm.status = 'active'",
+                where_clause="c.id = :conversation_id",
+            )
         )
         row = (
             await self._session.execute(
@@ -373,31 +436,69 @@ class ConversationsRepository:
         ).one_or_none()
         if row is None:
             return None
-        return ConversationSummary(
-            id=row.conversation_id,
-            type="dm",
-            title=row.partner_display_name,
-            partner=DirectoryUserEntry(
-                id=row.partner_id,
-                display_name=row.partner_display_name,
-                username=row.partner_username,
-            ),
-            created_at=row.created_at,
-            last_message_at=row.last_message_at,
-            effective_activity_at=row.effective_activity_at,
-            last_message_preview=_resolve_last_message_preview(
-                row.last_message_body,
-                bool(row.last_message_is_deleted),
-            ),
-            last_message_sender_id=row.last_message_sender_id,
-            unread_count=int(row.unread_count),
-            first_unread_seq=row.first_unread_seq,
-            last_read_seq=row.last_read_seq,
-            is_hidden=bool(row.is_hidden),
-            is_blocked_by_me=bool(row.is_blocked_by_me),
-            last_message_is_deleted=bool(row.last_message_is_deleted),
-            can_modify_messages=bool(row.can_modify_messages),
+        return _row_to_conversation_summary(row)
+
+    async def get_conversations_for_members(
+        self,
+        *,
+        conversation_id: UUID,
+        user_ids: list[UUID],
+    ) -> dict[UUID, ConversationSummary]:
+        if not user_ids:
+            return {}
+        stmt = text(
+            _conversation_summary_sql(
+                "cm.user_id",
+                include_viewer_id=True,
+                from_conversations_first=False,
+                where_clause=(
+                    "cm.conversation_id = :conversation_id\n"
+                    "              AND cm.status = 'active'\n"
+                    "              AND cm.user_id = ANY(:user_ids)"
+                ),
+            )
         )
+        rows = (
+            await self._session.execute(
+                stmt,
+                {"conversation_id": conversation_id, "user_ids": user_ids},
+            )
+        ).all()
+        return {row.viewer_id: _row_to_conversation_summary(row) for row in rows}
+
+    async def get_participant_visibilities(
+        self,
+        *,
+        conversation_id: UUID,
+        user_ids: list[UUID],
+    ) -> dict[UUID, ParticipantVisibility]:
+        if not user_ids:
+            return {}
+        stmt = select(
+            ConversationMemberModel.user_id,
+            ConversationMemberModel.conversation_id,
+            ConversationMemberModel.cleared_at,
+            ConversationMemberModel.cleared_before_seq,
+            ConversationMemberModel.joined_at,
+            ConversationMemberModel.joined_after_seq,
+            ConversationMemberModel.status,
+        ).where(
+            ConversationMemberModel.conversation_id == conversation_id,
+            ConversationMemberModel.user_id.in_(user_ids),
+            ConversationMemberModel.status == "active",
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return {
+            row.user_id: ParticipantVisibility(
+                conversation_id=row.conversation_id,
+                cleared_at=row.cleared_at,
+                cleared_before_seq=row.cleared_before_seq,
+                joined_at=row.joined_at,
+                joined_after_seq=row.joined_after_seq,
+                is_read_only=row.status != "active",
+            )
+            for row in rows
+        }
 
     async def get_participant_visibility(
         self,
@@ -409,9 +510,13 @@ class ConversationsRepository:
             ConversationMemberModel.conversation_id,
             ConversationMemberModel.cleared_at,
             ConversationMemberModel.cleared_before_seq,
+            ConversationMemberModel.joined_at,
+            ConversationMemberModel.joined_after_seq,
+            ConversationMemberModel.status,
         ).where(
             ConversationMemberModel.conversation_id == conversation_id,
             ConversationMemberModel.user_id == user_id,
+            ConversationMemberModel.status == "active",
         )
         row = (await self._session.execute(stmt)).one_or_none()
         if row is None:
@@ -420,12 +525,16 @@ class ConversationsRepository:
             conversation_id=row.conversation_id,
             cleared_at=row.cleared_at,
             cleared_before_seq=row.cleared_before_seq,
+            joined_at=row.joined_at,
+            joined_after_seq=row.joined_after_seq,
+            is_read_only=row.status != "active",
         )
 
     async def is_member(self, *, conversation_id: UUID, user_id: UUID) -> bool:
         stmt = select(ConversationMemberModel.conversation_id).where(
             ConversationMemberModel.conversation_id == conversation_id,
             ConversationMemberModel.user_id == user_id,
+            ConversationMemberModel.status == "active",
         )
         return (await self._session.execute(stmt)).scalar_one_or_none() is not None
 
@@ -449,29 +558,45 @@ class ConversationsRepository:
                 cm.user_id AS viewer_id,
                 c.id AS conversation_id,
                 c.type AS conversation_type,
+                c.group_name AS group_name,
+                c.group_description AS group_description,
                 c.created_at AS created_at,
                 {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
                 cm.last_read_seq AS last_read_seq,
                 cm.is_hidden AS is_hidden,
+                cm.role AS viewer_role,
                 {_is_blocked_by_me_sql("cm.user_id")} AS is_blocked_by_me,
                 {_can_modify_messages_sql("cm.user_id")} AS can_modify_messages,
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
+                grp_cnt.active_member_count AS active_member_count,
+                sender_u.display_name AS last_message_sender_display_name,
                 COALESCE(unread.unread_count, 0) AS unread_count,
                 unread.first_unread_seq AS first_unread_seq
             FROM conversation_members cm
             JOIN conversations c ON c.id = cm.conversation_id
-            JOIN users u ON u.id = CASE
+            JOIN users sender_u ON sender_u.id = :latest_sender_id
+            LEFT JOIN users u
+              ON c.type = 'dm'
+             AND u.id = CASE
                 WHEN c.dm_user_low_id = cm.user_id THEN c.dm_user_high_id
                 ELSE c.dm_user_low_id
             END
+            LEFT JOIN LATERAL (
+                SELECT COUNT(*)::bigint AS active_member_count
+                FROM conversation_members cm_cnt
+                WHERE c.type = 'group'
+                  AND cm_cnt.conversation_id = c.id
+                  AND cm_cnt.status = 'active'
+            ) grp_cnt ON c.type = 'group'
             LEFT JOIN LATERAL (
                 SELECT
                     COUNT(*)::bigint AS unread_count,
                     MIN(m.seq) AS first_unread_seq
                 FROM messages m
                 WHERE m.conversation_id = c.id
+                  AND m.kind = 'user_message'
                   AND m.sender_id <> cm.user_id
                   AND m.seq > COALESCE(cm.last_read_seq, 0)
                   AND {_visible_message_sql("cm.user_id")}
@@ -479,12 +604,21 @@ class ConversationsRepository:
                       cm.cleared_at IS NULL
                       OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
                   )
+                  AND {_joined_cutoff_sql()}
             ) unread ON TRUE
             WHERE cm.conversation_id = :conversation_id
-              AND c.type = 'dm'
+              AND cm.status = 'active'
             """
         )
-        rows = (await self._session.execute(stmt, {"conversation_id": conversation_id})).all()
+        rows = (
+            await self._session.execute(
+                stmt,
+                {
+                    "conversation_id": conversation_id,
+                    "latest_sender_id": latest_message_sender_id,
+                },
+            )
+        ).all()
         results: list[tuple[UUID, ConversationSummary]] = []
         for row in rows:
             effective_activity_at = (
@@ -492,20 +626,29 @@ class ConversationsRepository:
                 if row.last_message_at is not None
                 else latest_message_created_at
             )
-            summary = ConversationSummary(
-                id=row.conversation_id,
-                type="dm",
-                title=row.partner_display_name,
-                partner=DirectoryUserEntry(
+            is_dm = row.conversation_type == "dm"
+            partner = (
+                DirectoryUserEntry(
                     id=row.partner_id,
                     display_name=row.partner_display_name,
                     username=row.partner_username,
-                ),
+                )
+                if is_dm
+                else None
+            )
+            title = row.partner_display_name if is_dm else (row.group_name or "Group")
+            summary = ConversationSummary(
+                id=row.conversation_id,
+                type="dm" if is_dm else "group",
+                title=title,
+                partner=partner,
                 created_at=row.created_at,
                 last_message_at=row.last_message_at,
                 effective_activity_at=effective_activity_at,
                 last_message_preview=preview,
                 last_message_sender_id=latest_message_sender_id,
+                last_message_sender_display_name=row.last_message_sender_display_name,
+                last_message_kind="user_message",
                 unread_count=int(row.unread_count),
                 first_unread_seq=row.first_unread_seq,
                 last_read_seq=row.last_read_seq,
@@ -513,6 +656,15 @@ class ConversationsRepository:
                 is_blocked_by_me=bool(row.is_blocked_by_me),
                 last_message_is_deleted=False,
                 can_modify_messages=bool(row.can_modify_messages),
+                group_description=None if is_dm else row.group_description,
+                active_member_count=(
+                    None
+                    if is_dm
+                    else (
+                        int(row.active_member_count) if row.active_member_count is not None else 0
+                    )
+                ),
+                viewer_role=None if is_dm else row.viewer_role,
             )
             results.append((row.viewer_id, summary))
         return results
@@ -531,10 +683,13 @@ class ConversationsRepository:
                 ConversationMemberModel.last_read_at,
                 ConversationMemberModel.cleared_at,
                 ConversationMemberModel.cleared_before_seq,
+                ConversationMemberModel.joined_at,
+                ConversationMemberModel.joined_after_seq,
             )
             .where(
                 ConversationMemberModel.conversation_id == conversation_id,
                 ConversationMemberModel.user_id == user_id,
+                ConversationMemberModel.status == "active",
             )
             .with_for_update()
         )
@@ -548,16 +703,37 @@ class ConversationsRepository:
         cleared_before_seq: int = (
             int(member_row.cleared_before_seq) if member_row.cleared_before_seq is not None else 0
         )
+        joined_at: datetime = member_row.joined_at
+        joined_after_seq: int | None = member_row.joined_after_seq
 
         max_seq_stmt = text(
-            "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM messages "
-            "WHERE conversation_id = :conversation_id "
-            "AND (visible_only_to_user_id IS NULL OR visible_only_to_user_id = :user_id)"
+            """
+            SELECT COALESCE(MAX(m.seq), 0) AS max_seq
+            FROM messages m
+            WHERE m.conversation_id = :conversation_id
+              AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
+              AND (
+                  CAST(:cleared_at AS TIMESTAMPTZ) IS NULL
+                  OR (m.created_at, m.seq) > (CAST(:cleared_at AS TIMESTAMPTZ), :cleared_before_seq)
+              )
+              AND (
+                  CAST(:joined_after_seq AS BIGINT) IS NULL
+                  OR (m.seq > CAST(:joined_after_seq AS BIGINT) AND m.created_at >= :joined_at)
+              )
+            """
         )
         max_seq = int(
             (
                 await self._session.execute(
-                    max_seq_stmt, {"conversation_id": conversation_id, "user_id": user_id}
+                    max_seq_stmt,
+                    {
+                        "conversation_id": conversation_id,
+                        "user_id": user_id,
+                        "cleared_at": cleared_at,
+                        "cleared_before_seq": cleared_before_seq,
+                        "joined_after_seq": joined_after_seq,
+                        "joined_at": joined_at,
+                    },
                 )
             ).scalar_one()
         )
@@ -567,7 +743,11 @@ class ConversationsRepository:
         new_read_at = prev_read_at
         advanced = False
 
-        if max_seq > 0 and effective_seq > 0:
+        if (
+            max_seq > 0
+            and effective_seq > 0
+            and (joined_after_seq is None or effective_seq > joined_after_seq)
+        ):
             prev_coalesced = prev_seq if prev_seq is not None else 0
             if effective_seq > prev_coalesced:
                 update_stmt = text(
@@ -606,12 +786,17 @@ class ConversationsRepository:
                 MIN(m.seq) AS first_unread_seq
             FROM messages m
             WHERE m.conversation_id = :conversation_id
+              AND m.kind = 'user_message'
               AND m.sender_id <> :user_id
               AND m.seq > :cursor_seq
               AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
               AND (
                   CAST(:cleared_at AS TIMESTAMPTZ) IS NULL
                   OR (m.created_at, m.seq) > (CAST(:cleared_at AS TIMESTAMPTZ), :cleared_before_seq)
+              )
+              AND (
+                  CAST(:joined_after_seq AS BIGINT) IS NULL
+                  OR (m.seq > CAST(:joined_after_seq AS BIGINT) AND m.created_at >= :joined_at)
               )
             """
         )
@@ -624,6 +809,8 @@ class ConversationsRepository:
                     "cursor_seq": new_seq if new_seq is not None else 0,
                     "cleared_at": cleared_at,
                     "cleared_before_seq": cleared_before_seq,
+                    "joined_after_seq": joined_after_seq,
+                    "joined_at": joined_at,
                 },
             )
         ).one()
@@ -642,6 +829,13 @@ class ConversationsRepository:
         conversation_id: UUID,
         user_id: UUID,
     ) -> HideConversationResult | None:
+        conv_stmt = select(ConversationModel.id).where(
+            ConversationModel.id == conversation_id,
+            ConversationModel.type == "dm",
+        )
+        if (await self._session.execute(conv_stmt)).scalar_one_or_none() is None:
+            return None
+
         member_stmt = (
             select(ConversationMemberModel.is_hidden)
             .where(
@@ -793,108 +987,45 @@ class ConversationsRepository:
         }
         if normalized.username_only:
             match_clause = "u.username_normalized LIKE :like_pattern ESCAPE '\\'"
+            conv_match_clause = (
+                "(c.type = 'dm' AND u.username_normalized LIKE :like_pattern ESCAPE '\\')"
+            )
         else:
             match_clause = (
                 "(u.username_normalized LIKE :like_pattern ESCAPE '\\' "
                 "OR lower(u.display_name) LIKE :like_pattern ESCAPE '\\')"
             )
+            conv_match_clause = (
+                "((c.type = 'dm' AND ("
+                "u.username_normalized LIKE :like_pattern ESCAPE '\\' "
+                "OR lower(u.display_name) LIKE :like_pattern ESCAPE '\\')) "
+                "OR (c.type = 'group' AND lower(c.group_name) LIKE :like_pattern ESCAPE '\\'))"
+            )
 
         conv_stmt = text(
-            f"""
-            SELECT
-                c.id AS conversation_id,
-                c.type AS conversation_type,
-                c.created_at AS created_at,
-                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
-                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
-                cm.last_read_seq AS last_read_seq,
-                cm.is_hidden AS is_hidden,
-                {_is_blocked_by_me_sql(":user_id")} AS is_blocked_by_me,
-                {_can_modify_messages_sql(":user_id")} AS can_modify_messages,
-                u.id AS partner_id,
-                u.display_name AS partner_display_name,
-                u.username AS partner_username,
-                latest.body AS last_message_body,
-                latest.sender_id AS last_message_sender_id,
-                COALESCE(latest.is_deleted, FALSE) AS last_message_is_deleted,
-                COALESCE(unread.unread_count, 0) AS unread_count,
-                unread.first_unread_seq AS first_unread_seq
-            FROM conversations c
-            JOIN conversation_members cm
-              ON cm.conversation_id = c.id
-             AND cm.user_id = :user_id
-            JOIN users u
-              ON u.id = CASE
-                  WHEN c.dm_user_low_id = :user_id THEN c.dm_user_high_id
-                  ELSE c.dm_user_low_id
-              END
-            LEFT JOIN LATERAL (
-                SELECT m.body, m.sender_id, (m.deleted_at IS NOT NULL) AS is_deleted
-                FROM messages m
-                WHERE m.conversation_id = c.id
-                  AND {_visible_message_sql(":user_id")}
-                  AND (
-                      cm.cleared_at IS NULL
-                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
-                  )
-                ORDER BY m.created_at DESC, m.seq DESC
-                LIMIT 1
-            ) latest ON TRUE
-            LEFT JOIN LATERAL (
-                SELECT
-                    COUNT(*)::bigint AS unread_count,
-                    MIN(m.seq) AS first_unread_seq
-                FROM messages m
-                WHERE m.conversation_id = c.id
-                  AND m.sender_id <> :user_id
-                  AND m.seq > COALESCE(cm.last_read_seq, 0)
-                  AND {_visible_message_sql(":user_id")}
-                  AND (
-                      cm.cleared_at IS NULL
-                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
-                  )
-            ) unread ON TRUE
-            WHERE c.type = 'dm'
-              AND cm.is_hidden = FALSE
+            _conversation_summary_sql(
+                ":user_id",
+                where_clause=f"""cm.is_hidden = FALSE
               AND (
-                  cm.opened_at IS NOT NULL
-                  OR c.last_message_at IS NOT NULL
-                  OR cm.last_isolated_message_at IS NOT NULL
+                  (
+                      c.type = 'dm'
+                      AND (
+                          cm.opened_at IS NOT NULL
+                          OR c.last_message_at IS NOT NULL
+                          OR cm.last_isolated_message_at IS NOT NULL
+                      )
+                  )
+                  OR (c.type = 'group' AND cm.status = 'active')
               )
-              AND {match_clause}
-            ORDER BY {_EFFECTIVE_ACTIVITY_AT_EXPR} DESC, c.id ASC
-            LIMIT :limit
-            """
+              AND {conv_match_clause}""",
+                order_limit_clause=(
+                    f"ORDER BY {_EFFECTIVE_ACTIVITY_AT_EXPR} DESC, c.id ASC\n"
+                    "            LIMIT :limit"
+                ),
+            )
         )
         conv_rows = (await self._session.execute(conv_stmt, params)).all()
-        conversations = [
-            ConversationSummary(
-                id=row.conversation_id,
-                type="dm",
-                title=row.partner_display_name,
-                partner=DirectoryUserEntry(
-                    id=row.partner_id,
-                    display_name=row.partner_display_name,
-                    username=row.partner_username,
-                ),
-                created_at=row.created_at,
-                last_message_at=row.last_message_at,
-                effective_activity_at=row.effective_activity_at,
-                last_message_preview=_resolve_last_message_preview(
-                    row.last_message_body,
-                    bool(row.last_message_is_deleted),
-                ),
-                last_message_sender_id=row.last_message_sender_id,
-                unread_count=int(row.unread_count),
-                first_unread_seq=row.first_unread_seq,
-                last_read_seq=row.last_read_seq,
-                is_hidden=bool(row.is_hidden),
-                is_blocked_by_me=bool(row.is_blocked_by_me),
-                last_message_is_deleted=bool(row.last_message_is_deleted),
-                can_modify_messages=bool(row.can_modify_messages),
-            )
-            for row in conv_rows
-        ]
+        conversations = [_row_to_conversation_summary(row) for row in conv_rows]
 
         users_stmt = text(
             f"""
@@ -937,3 +1068,473 @@ class ConversationsRepository:
             for row in user_rows
         ]
         return CombinedSearchResult(conversations=conversations, users=users)
+
+    async def get_group_members_sorted(
+        self,
+        *,
+        conversation_id: UUID,
+    ) -> list[GroupMemberEntry]:
+        stmt = text(
+            """
+            SELECT
+                cm.user_id AS id,
+                u.display_name AS display_name,
+                u.username AS username,
+                cm.role AS role,
+                cm.joined_at AS joined_at
+            FROM conversation_members cm
+            JOIN users u ON u.id = cm.user_id
+            WHERE cm.conversation_id = :conversation_id
+              AND cm.status = 'active'
+            ORDER BY
+                CASE WHEN cm.role = 'admin' THEN 0 ELSE 1 END ASC,
+                lower(u.display_name) ASC,
+                u.username_normalized ASC,
+                u.id ASC
+            """
+        )
+        rows = (await self._session.execute(stmt, {"conversation_id": conversation_id})).all()
+        return [
+            GroupMemberEntry(
+                id=row.id,
+                display_name=row.display_name,
+                username=row.username,
+                role=row.role,
+                joined_at=row.joined_at,
+            )
+            for row in rows
+        ]
+
+    async def get_group_detail(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> GroupDetail | None:
+        conv_stmt = text(
+            """
+            SELECT
+                c.id AS id,
+                c.group_name AS group_name,
+                c.group_description AS group_description,
+                c.created_at AS created_at,
+                cm.role AS viewer_role
+            FROM conversations c
+            JOIN conversation_members cm
+              ON cm.conversation_id = c.id
+             AND cm.user_id = :user_id
+             AND cm.status = 'active'
+            WHERE c.id = :conversation_id
+              AND c.type = 'group'
+            """
+        )
+        row = (
+            await self._session.execute(
+                conv_stmt,
+                {"conversation_id": conversation_id, "user_id": user_id},
+            )
+        ).one_or_none()
+        if row is None or row.group_name is None:
+            return None
+
+        members = await self.get_group_members_sorted(conversation_id=conversation_id)
+        return GroupDetail(
+            id=row.id,
+            name=row.group_name,
+            description=row.group_description,
+            created_at=row.created_at,
+            active_member_count=len(members),
+            max_members=GROUP_MAX_MEMBERS,
+            viewer_role=row.viewer_role,
+            members=members,
+        )
+
+    async def create_group(
+        self,
+        *,
+        creator_id: UUID,
+        creator_display_name: str,
+        target_member_ids: list[UUID],
+        group_name: str,
+        group_description: str | None,
+        now_utc: datetime,
+    ) -> tuple[UUID, UUID, int, str]:
+        insert_conv_stmt = (
+            pg_insert(ConversationModel)
+            .values(
+                type="group",
+                dm_user_low_id=None,
+                dm_user_high_id=None,
+                group_name=group_name,
+                group_description=group_description,
+                created_by_user_id=creator_id,
+                created_at=now_utc,
+                last_message_at=now_utc,
+            )
+            .returning(ConversationModel.id)
+        )
+        conversation_id: UUID = (await self._session.execute(insert_conv_stmt)).scalar_one()
+
+        all_member_ids = sorted([creator_id, *target_member_ids])
+        member_rows = [
+            {
+                "conversation_id": conversation_id,
+                "user_id": member_id,
+                "role": "admin" if member_id == creator_id else "member",
+                "status": "active",
+                "joined_at": now_utc,
+                "opened_at": now_utc if member_id == creator_id else None,
+                "joined_after_seq": None,
+            }
+            for member_id in all_member_ids
+        ]
+        await self._session.execute(pg_insert(ConversationMemberModel), member_rows)
+
+        notice_body = format_system_notice_text(
+            notice_type="group_created",
+            actor_display_name=creator_display_name,
+        )
+        notice_row = (
+            await self._session.execute(
+                text(
+                    """
+                    INSERT INTO messages (
+                        conversation_id,
+                        sender_id,
+                        body,
+                        kind,
+                        system_notice_type,
+                        created_at
+                    )
+                    VALUES (
+                        :conversation_id,
+                        :sender_id,
+                        :body,
+                        'system_notice',
+                        'group_created',
+                        :created_at
+                    )
+                    RETURNING id, seq
+                    """
+                ),
+                {
+                    "conversation_id": conversation_id,
+                    "sender_id": creator_id,
+                    "body": notice_body,
+                    "created_at": now_utc,
+                },
+            )
+        ).one()
+
+        return conversation_id, notice_row.id, int(notice_row.seq), notice_body
+
+    async def lock_group_and_get_active_members(
+        self,
+        *,
+        conversation_id: UUID,
+    ) -> tuple[str, str | None, datetime, datetime | None, dict[UUID, GroupRole]] | None:
+        conv_stmt = (
+            select(
+                ConversationModel.group_name,
+                ConversationModel.group_description,
+                ConversationModel.created_at,
+                ConversationModel.last_message_at,
+            )
+            .where(
+                ConversationModel.id == conversation_id,
+                ConversationModel.type == "group",
+            )
+            .with_for_update()
+        )
+        conv_row = (await self._session.execute(conv_stmt)).one_or_none()
+        if conv_row is None or conv_row.group_name is None:
+            return None
+
+        members_stmt = select(
+            ConversationMemberModel.user_id,
+            ConversationMemberModel.role,
+        ).where(
+            ConversationMemberModel.conversation_id == conversation_id,
+            ConversationMemberModel.status == "active",
+        )
+        member_rows = (await self._session.execute(members_stmt)).all()
+        active_roles: dict[UUID, GroupRole] = {row.user_id: row.role for row in member_rows}
+        return (
+            conv_row.group_name,
+            conv_row.group_description,
+            conv_row.created_at,
+            conv_row.last_message_at,
+            active_roles,
+        )
+
+    async def add_group_members(
+        self,
+        *,
+        conversation_id: UUID,
+        actor_id: UUID,
+        actor_display_name: str,
+        targets: list[DirectoryUserEntry],
+        created_at: datetime,
+        current_last_message_at: datetime | None,
+        now_utc: datetime,
+    ) -> tuple[
+        datetime,
+        list[GroupMemberEntry],
+        list[tuple[UUID, int, str, datetime, UUID]],
+    ]:
+        baseline_ts = current_last_message_at if current_last_message_at is not None else created_at
+        effective_now = max(now_utc, baseline_ts)
+
+        max_seq_stmt = text(
+            "SELECT COALESCE(MAX(seq), 0)::bigint AS max_seq "
+            "FROM messages WHERE conversation_id = :conversation_id"
+        )
+        current_max_seq = int(
+            (
+                await self._session.execute(max_seq_stmt, {"conversation_id": conversation_id})
+            ).scalar_one()
+        )
+
+        sorted_targets = sorted(
+            targets,
+            key=lambda u: (u.display_name.lower(), u.username.lower(), str(u.id)),
+        )
+
+        added_entries: list[GroupMemberEntry] = [
+            GroupMemberEntry(
+                id=target.id,
+                display_name=target.display_name,
+                username=target.username,
+                role="member",
+                joined_at=effective_now,
+            )
+            for target in sorted_targets
+        ]
+        member_rows = [
+            {
+                "conversation_id": conversation_id,
+                "user_id": target.id,
+                "role": "member",
+                "status": "active",
+                "left_at": None,
+                "joined_at": effective_now,
+                "opened_at": None,
+                "joined_after_seq": current_max_seq,
+                "cleared_at": None,
+                "cleared_before_seq": None,
+                "last_read_seq": None,
+                "last_read_at": None,
+                "last_isolated_message_at": None,
+                "is_hidden": False,
+            }
+            for target in sorted_targets
+        ]
+        if member_rows:
+            member_insert = pg_insert(ConversationMemberModel).values(member_rows)
+            await self._session.execute(
+                member_insert.on_conflict_do_update(
+                    index_elements=["conversation_id", "user_id"],
+                    set_={
+                        "role": "member",
+                        "status": "active",
+                        "left_at": None,
+                        "joined_at": effective_now,
+                        "opened_at": None,
+                        "joined_after_seq": current_max_seq,
+                        "cleared_at": None,
+                        "cleared_before_seq": None,
+                        "last_read_seq": None,
+                        "last_read_at": None,
+                        "last_isolated_message_at": None,
+                        "is_hidden": False,
+                    },
+                    where=(ConversationMemberModel.status != "active"),
+                )
+            )
+
+        notice_payloads: list[dict[str, object]] = []
+        notice_body_by_target: dict[UUID, str] = {}
+        for target in sorted_targets:
+            notice_body = format_system_notice_text(
+                notice_type="member_added",
+                actor_display_name=actor_display_name,
+                target_display_name=target.display_name,
+            )
+            notice_body_by_target[target.id] = notice_body
+            notice_payloads.append(
+                {
+                    "conversation_id": conversation_id,
+                    "sender_id": actor_id,
+                    "body": notice_body,
+                    "kind": "system_notice",
+                    "system_notice_type": "member_added",
+                    "system_target_user_id": target.id,
+                    "created_at": effective_now,
+                }
+            )
+
+        system_notices: list[tuple[UUID, int, str, datetime, UUID]] = []
+        if notice_payloads:
+            notice_rows = (
+                await self._session.execute(
+                    text(
+                        """
+                        INSERT INTO messages (
+                            conversation_id,
+                            sender_id,
+                            body,
+                            kind,
+                            system_notice_type,
+                            system_target_user_id,
+                            created_at
+                        )
+                        SELECT
+                            t.conversation_id,
+                            t.sender_id,
+                            t.body,
+                            t.kind,
+                            t.system_notice_type,
+                            t.system_target_user_id,
+                            t.created_at
+                        FROM UNNEST(
+                            CAST(:conversation_ids AS UUID[]),
+                            CAST(:sender_ids AS UUID[]),
+                            CAST(:bodies AS TEXT[]),
+                            CAST(:kinds AS VARCHAR[]),
+                            CAST(:notice_types AS VARCHAR[]),
+                            CAST(:target_user_ids AS UUID[]),
+                            CAST(:created_ats AS TIMESTAMPTZ[])
+                        ) AS t(
+                            conversation_id,
+                            sender_id,
+                            body,
+                            kind,
+                            system_notice_type,
+                            system_target_user_id,
+                            created_at
+                        )
+                        RETURNING id, seq, system_target_user_id
+                        """
+                    ),
+                    {
+                        "conversation_ids": [p["conversation_id"] for p in notice_payloads],
+                        "sender_ids": [p["sender_id"] for p in notice_payloads],
+                        "bodies": [p["body"] for p in notice_payloads],
+                        "kinds": [p["kind"] for p in notice_payloads],
+                        "notice_types": [p["system_notice_type"] for p in notice_payloads],
+                        "target_user_ids": [p["system_target_user_id"] for p in notice_payloads],
+                        "created_ats": [p["created_at"] for p in notice_payloads],
+                    },
+                )
+            ).all()
+            row_by_target = {r.system_target_user_id: r for r in notice_rows}
+            for target in sorted_targets:
+                nr = row_by_target[target.id]
+                system_notices.append(
+                    (
+                        nr.id,
+                        int(nr.seq),
+                        notice_body_by_target[target.id],
+                        effective_now,
+                        target.id,
+                    )
+                )
+
+        await self._session.execute(
+            text(
+                "UPDATE conversations SET last_message_at = :effective_now "
+                "WHERE id = :conversation_id"
+            ),
+            {"effective_now": effective_now, "conversation_id": conversation_id},
+        )
+        return effective_now, added_entries, system_notices
+
+    async def update_group(
+        self,
+        *,
+        conversation_id: UUID,
+        actor_id: UUID,
+        actor_display_name: str,
+        new_name: str,
+        new_description: str | None,
+        renamed: bool,
+        description_changed: bool,
+        created_at: datetime,
+        current_last_message_at: datetime | None,
+        now_utc: datetime,
+    ) -> tuple[datetime, tuple[UUID, int, str, datetime] | None]:
+        baseline_ts = current_last_message_at if current_last_message_at is not None else created_at
+        if not renamed and not description_changed:
+            return baseline_ts, None
+
+        if not renamed:
+            await self._session.execute(
+                text(
+                    "UPDATE conversations SET group_description = :group_description "
+                    "WHERE id = :conversation_id"
+                ),
+                {
+                    "group_description": new_description,
+                    "conversation_id": conversation_id,
+                },
+            )
+            return baseline_ts, None
+
+        effective_now = max(now_utc, baseline_ts)
+        await self._session.execute(
+            text(
+                """
+                UPDATE conversations
+                SET group_name = :group_name,
+                    group_description = :group_description,
+                    last_message_at = :effective_now
+                WHERE id = :conversation_id
+                """
+            ),
+            {
+                "group_name": new_name,
+                "group_description": new_description,
+                "effective_now": effective_now,
+                "conversation_id": conversation_id,
+            },
+        )
+        notice_body = format_system_notice_text(
+            notice_type="group_renamed",
+            actor_display_name=actor_display_name,
+            new_group_name=new_name,
+        )
+        notice_row = (
+            await self._session.execute(
+                text(
+                    """
+                    INSERT INTO messages (
+                        conversation_id,
+                        sender_id,
+                        body,
+                        kind,
+                        system_notice_type,
+                        system_new_group_name,
+                        created_at
+                    )
+                    VALUES (
+                        :conversation_id,
+                        :sender_id,
+                        :body,
+                        'system_notice',
+                        'group_renamed',
+                        :new_group_name,
+                        :created_at
+                    )
+                    RETURNING id, seq
+                    """
+                ),
+                {
+                    "conversation_id": conversation_id,
+                    "sender_id": actor_id,
+                    "body": notice_body,
+                    "new_group_name": new_name,
+                    "created_at": effective_now,
+                },
+            )
+        ).one()
+        return effective_now, (notice_row.id, int(notice_row.seq), notice_body, effective_now)
