@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import Select, func, or_, select, tuple_, update
+from sqlalchemy import Select, func, or_, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -63,13 +63,11 @@ def is_message_row_visible_to_viewer(
         cleared_seq = cleared_before_seq if cleared_before_seq is not None else 0
         if (message_created_at, message_seq) <= (cleared_at, cleared_seq):
             return False
-    if (
+    return not (
         joined_after_seq is not None
         and joined_at is not None
         and (message_seq <= joined_after_seq or message_created_at < joined_at)
-    ):
-        return False
-    return True
+    )
 
 
 def apply_message_visibility_cutoff[*Ts](
@@ -540,7 +538,7 @@ class MessagingRepository:
                     ConversationMemberModel.joined_after_seq,
                     latest_subquery.c.id.label("latest_message_id"),
                 )
-                .outerjoin(latest_subquery, True)
+                .outerjoin(latest_subquery, true())
                 .where(
                     ConversationMemberModel.conversation_id == conversation_id,
                     ConversationMemberModel.status == "active",

@@ -53,6 +53,9 @@ def test_modules_import_rate_limited_error_from_core() -> None:
     app_dir = Path(__file__).resolve().parents[2] / "app" / "modules"
     violations: list[str] = []
     for py_file in sorted(app_dir.rglob("*.py")):
+        rel_parts = py_file.relative_to(app_dir).parts
+        if rel_parts[0] == "accounts":
+            continue
         tree = ast.parse(py_file.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if (

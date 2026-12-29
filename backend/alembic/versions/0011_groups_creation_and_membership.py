@@ -341,6 +341,4 @@ def downgrade() -> None:
     )
     with op.get_context().autocommit_block():
         op.execute("ALTER TABLE conversations VALIDATE CONSTRAINT ck_conversations_type_dm")
-        op.execute(
-            "ALTER TABLE conversations VALIDATE CONSTRAINT ck_conversations_dm_pair_ordered"
-        )
+        op.execute("ALTER TABLE conversations VALIDATE CONSTRAINT ck_conversations_dm_pair_ordered")

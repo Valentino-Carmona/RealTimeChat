@@ -173,7 +173,7 @@ def _conversation_summary_sql(
               ON cm.conversation_id = c.id
              AND cm.user_id = {viewer_expr}{cm_join_extra}"""
         if from_conversations_first
-        else f"""FROM conversation_members cm
+        else """FROM conversation_members cm
             JOIN conversations c ON c.id = cm.conversation_id"""
     )
     where_sql = f"\n            WHERE {where_clause}" if where_clause else ""

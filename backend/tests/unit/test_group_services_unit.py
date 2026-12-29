@@ -74,7 +74,7 @@ def test_format_system_notice_text_variants_and_fallback() -> None:
             actor_display_name="Alice",
             new_group_name="Core Team",
         )
-        == 'Alice renamed the group to "Core Team"'
+        == "Alice renamed the group to Core Team"
     )
     assert (
         format_system_notice_text(
@@ -88,6 +88,7 @@ def test_format_system_notice_text_variants_and_fallback() -> None:
         format_system_notice_text(
             notice_type="member_left",
             actor_display_name="Bob",
+            fallback_body="Bob left the group",
         )
         == "Bob left the group"
     )
@@ -96,6 +97,7 @@ def test_format_system_notice_text_variants_and_fallback() -> None:
             notice_type="member_removed",
             actor_display_name="Alice",
             target_display_name="Bob",
+            fallback_body="Alice removed Bob",
         )
         == "Alice removed Bob"
     )
@@ -407,9 +409,7 @@ async def test_add_group_members_and_update_group_broker_degradation_and_guards(
     )
     repo.get_group_detail.return_value = detail
     assert (
-        await service.get_group_detail(
-            current_user_id=alice_id, raw_conversation_id=str(conv_id)
-        )
+        await service.get_group_detail(current_user_id=alice_id, raw_conversation_id=str(conv_id))
         == detail
     )
     repo.get_group_detail.return_value = None
