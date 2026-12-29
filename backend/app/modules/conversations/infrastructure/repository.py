@@ -1378,15 +1378,40 @@ class ConversationsRepository:
         added_entries: list[GroupMemberEntry] = []
         system_notices: list[tuple[UUID, int, str, datetime, UUID]] = []
         for target in sorted_targets:
+            member_insert = pg_insert(ConversationMemberModel).values(
+                conversation_id=conversation_id,
+                user_id=target.id,
+                role="member",
+                status="active",
+                left_at=None,
+                joined_at=effective_now,
+                opened_at=None,
+                joined_after_seq=current_max_seq,
+                cleared_at=None,
+                cleared_before_seq=None,
+                last_read_seq=None,
+                last_read_at=None,
+                last_isolated_message_at=None,
+                is_hidden=False,
+            )
             await self._session.execute(
-                pg_insert(ConversationMemberModel).values(
-                    conversation_id=conversation_id,
-                    user_id=target.id,
-                    role="member",
-                    status="active",
-                    joined_at=effective_now,
-                    opened_at=None,
-                    joined_after_seq=current_max_seq,
+                member_insert.on_conflict_do_update(
+                    index_elements=["conversation_id", "user_id"],
+                    set_={
+                        "role": "member",
+                        "status": "active",
+                        "left_at": None,
+                        "joined_at": effective_now,
+                        "opened_at": None,
+                        "joined_after_seq": current_max_seq,
+                        "cleared_at": None,
+                        "cleared_before_seq": None,
+                        "last_read_seq": None,
+                        "last_read_at": None,
+                        "last_isolated_message_at": None,
+                        "is_hidden": False,
+                    },
+                    where=(ConversationMemberModel.status != "active"),
                 )
             )
             added_entries.append(
