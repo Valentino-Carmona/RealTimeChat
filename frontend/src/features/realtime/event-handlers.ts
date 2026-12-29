@@ -8,6 +8,7 @@ import {
   CONVERSATIONS_QUERY_KEY,
   GROUP_DETAIL_QUERY_KEY,
   applyConversationClearedToCaches,
+  purgeDepartedGroupCaches,
   removeConversationFromCaches,
 } from "@/features/conversations/api";
 import type {
@@ -852,13 +853,7 @@ function applyGroupSidebarRemovedToCaches(
   queryClient: QueryClient,
   event: GroupSidebarRemovedEvent,
 ): void {
-  const { conversation_id } = event.payload;
-  removeConversationFromCaches(queryClient, conversation_id);
-  queryClient.removeQueries({ queryKey: getMessagesQueryKey(conversation_id), exact: true });
-  queryClient.removeQueries({ queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversation_id] });
-  queryClient.removeQueries({ queryKey: [...GROUP_DETAIL_QUERY_KEY, conversation_id], exact: true });
-  useDraftStore.getState().clearReplyTarget(conversation_id);
-  void queryClient.invalidateQueries({ queryKey: COMBINED_SEARCH_QUERY_KEY });
+  purgeDepartedGroupCaches(queryClient, event.payload.conversation_id);
 }
 
 function hasDepartedCachedState(queryClient: QueryClient, conversationId: string): boolean {
