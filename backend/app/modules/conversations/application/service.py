@@ -13,6 +13,7 @@ from app.core.rate_limit import (
     CONVERSATION_READ_USER_RULE,
     DM_OPEN_USER_RULE,
     GROUP_CREATE_USER_RULE,
+    GROUP_MEMBER_REMOVE_USER_RULE,
     GROUP_MEMBERS_ADD_USER_RULE,
     GROUP_UPDATE_USER_RULE,
     SIDEBAR_SEARCH_USER_RULE,
@@ -40,6 +41,7 @@ from app.modules.conversations.domain.entities import (
     OpenDmResult,
     ParticipantVisibility,
     ReadStateResult,
+    RemoveGroupMemberResult,
     SidebarFilter,
     UpdateGroupResult,
     canonical_dm_pair,
@@ -52,7 +54,9 @@ from app.modules.conversations.domain.errors import (
     GroupInvalidMembersError,
     GroupMemberAlreadyExistsError,
     GroupMemberLimitReachedError,
+    GroupMemberNotActiveError,
     GroupMemberNotAllowedError,
+    GroupSelfRemoveNotAllowedError,
 )
 from app.modules.conversations.domain.validators import (
     GROUP_MAX_PARTICIPANTS,
@@ -136,6 +140,7 @@ class ConversationsService:
             group_description=summary.group_description,
             active_member_count=summary.active_member_count,
             viewer_role=summary.viewer_role,
+            membership_status=summary.membership_status,
         )
 
     async def create_group(
@@ -584,6 +589,165 @@ class ConversationsService:
             system_notice_body=None if notice_info is None else notice_info[2],
             system_notice_created_at=None if notice_info is None else notice_info[3],
             actor_display_name=None if notice_info is None else actor_display_name,
+        )
+
+    async def remove_group_member(
+        self,
+        *,
+        current_user_id: UUID,
+        actor_display_name: str,
+        raw_conversation_id: str,
+        raw_member_user_id: str,
+    ) -> RemoveGroupMemberResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"group_member_remove:user:{current_user_id}",
+                GROUP_MEMBER_REMOVE_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        try:
+            target_user_id = UUID(raw_member_user_id.strip())
+        except (ValueError, AttributeError) as exc:
+            raise GroupMemberNotActiveError() from exc
+
+        if target_user_id == current_user_id:
+            raise GroupSelfRemoveNotAllowedError()
+
+        locked = await self._repo.lock_group_and_get_active_members(conversation_id=conversation_id)
+        if locked is None:
+            raise ConversationUnavailableError()
+        group_name, group_description, created_at, current_last_message_at, active_roles = locked
+
+        caller_role = active_roles.get(current_user_id)
+        if caller_role is None:
+            raise ConversationUnavailableError()
+        if caller_role != "admin":
+            raise GroupAdminRequiredError()
+
+        if target_user_id not in active_roles:
+            raise GroupMemberNotActiveError()
+
+        users = await self._accounts_repo.get_users_by_ids({target_user_id})
+        target_user = users.get(target_user_id)
+        if target_user is None:
+            raise GroupMemberNotActiveError()
+
+        now_utc = datetime.now(UTC)
+        effective_now, notice_id, notice_seq, notice_body = await self._repo.remove_group_member(
+            conversation_id=conversation_id,
+            actor_id=current_user_id,
+            actor_display_name=actor_display_name,
+            target_id=target_user_id,
+            target_display_name=target_user.display_name,
+            group_name=group_name,
+            created_at=created_at,
+            current_last_message_at=current_last_message_at,
+            now_utc=now_utc,
+        )
+        await self._session.commit()
+
+        members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
+        remaining_active_ids = [member.id for member in members]
+        remaining_roles: dict[UUID, GroupRole] = {member.id: member.role for member in members}
+        group_detail = GroupDetail(
+            id=conversation_id,
+            name=group_name,
+            description=group_description,
+            created_at=created_at,
+            active_member_count=len(members),
+            max_members=GROUP_MAX_MEMBERS,
+            viewer_role="admin",
+            members=members,
+        )
+        removed_summary = await self._repo.get_conversation_for_member(
+            conversation_id=conversation_id,
+            user_id=target_user_id,
+        )
+        if removed_summary is None:
+            raise ConversationUnavailableError()
+
+        if self._realtime_broker is not None:
+            notice_payload = MessageItemPayload(
+                id=notice_id,
+                seq=notice_seq,
+                conversation_id=conversation_id,
+                sender_id=current_user_id,
+                sender_display_name=actor_display_name,
+                body=notice_body,
+                created_at=effective_now,
+                kind="system_notice",
+                system_notice_type="member_removed",
+            )
+            for viewer_id in remaining_active_ids:
+                try:
+                    event = build_event_envelope(
+                        "group_updated",
+                        GroupUpdatedPayload(
+                            conversation_id=conversation_id,
+                            action="member_removed",
+                            group_name=group_name,
+                            group_description=group_description,
+                            read_only_for_viewer=False,
+                            active_member_count=len(members),
+                            viewer_role=remaining_roles[viewer_id],
+                            membership_status="active",
+                            system_notice=notice_payload,
+                            effective_activity_at=effective_now,
+                            affected_user_ids=[target_user_id],
+                        ),
+                    )
+                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
+                except Exception:
+                    logger.warning(
+                        "Post-commit realtime publish failed for group_updated",
+                        extra={
+                            "event": "realtime_publish_failed",
+                            "event_type": "group_updated",
+                            "conversation_id": str(conversation_id),
+                        },
+                    )
+            try:
+                removed_event = build_event_envelope(
+                    "group_updated",
+                    GroupUpdatedPayload(
+                        conversation_id=conversation_id,
+                        action="member_removed",
+                        group_name=group_name,
+                        group_description=None,
+                        read_only_for_viewer=True,
+                        active_member_count=None,
+                        viewer_role=None,
+                        membership_status="removed",
+                        system_notice=notice_payload,
+                        effective_activity_at=effective_now,
+                        affected_user_ids=[target_user_id],
+                    ),
+                )
+                await self._realtime_broker.publish_to_user(target_user_id, removed_event.to_dict())
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for group_updated",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "group_updated",
+                        "conversation_id": str(conversation_id),
+                    },
+                )
+
+        return RemoveGroupMemberResult(
+            group=group_detail,
+            removed_user_id=target_user_id,
+            effective_activity_at=effective_now,
+            remaining_active_member_ids=remaining_active_ids,
+            removed_user_summary=removed_summary,
+            system_notice_id=notice_id,
+            system_notice_seq=notice_seq,
+            system_notice_body=notice_body,
+            system_notice_created_at=effective_now,
+            actor_display_name=actor_display_name,
         )
 
     async def list_visible_dms(

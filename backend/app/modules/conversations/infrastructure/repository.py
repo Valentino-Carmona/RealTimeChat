@@ -1687,3 +1687,111 @@ class ConversationsRepository:
             )
         ).one()
         return effective_now, (notice_row.id, int(notice_row.seq), notice_body, effective_now)
+
+    async def remove_group_member(
+        self,
+        *,
+        conversation_id: UUID,
+        actor_id: UUID,
+        actor_display_name: str,
+        target_id: UUID,
+        target_display_name: str,
+        group_name: str,
+        created_at: datetime,
+        current_last_message_at: datetime | None,
+        now_utc: datetime,
+    ) -> tuple[datetime, UUID, int, str]:
+        baseline_ts = current_last_message_at if current_last_message_at is not None else created_at
+        effective_now = max(now_utc, baseline_ts)
+
+        notice_body = format_system_notice_text(
+            notice_type="member_removed",
+            actor_display_name=actor_display_name,
+            target_display_name=target_display_name,
+        )
+        notice_row = (
+            await self._session.execute(
+                text(
+                    """
+                    INSERT INTO messages (
+                        conversation_id,
+                        sender_id,
+                        body,
+                        kind,
+                        system_notice_type,
+                        system_target_user_id,
+                        created_at
+                    )
+                    VALUES (
+                        :conversation_id,
+                        :sender_id,
+                        :body,
+                        'system_notice',
+                        'member_removed',
+                        :target_user_id,
+                        :created_at
+                    )
+                    RETURNING id, seq
+                    """
+                ),
+                {
+                    "conversation_id": conversation_id,
+                    "sender_id": actor_id,
+                    "body": notice_body,
+                    "target_user_id": target_id,
+                    "created_at": effective_now,
+                },
+            )
+        ).one()
+        notice_id: UUID = notice_row.id
+        notice_seq = int(notice_row.seq)
+
+        await self._session.execute(
+            text(
+                """
+                UPDATE group_membership_intervals
+                SET end_seq = :end_seq,
+                    end_at = :end_at
+                WHERE conversation_id = :conversation_id
+                  AND user_id = :target_id
+                  AND end_seq IS NULL
+                  AND is_discarded = FALSE
+                """
+            ),
+            {
+                "end_seq": notice_seq,
+                "end_at": effective_now,
+                "conversation_id": conversation_id,
+                "target_id": target_id,
+            },
+        )
+
+        await self._session.execute(
+            text(
+                """
+                UPDATE conversation_members
+                SET status = 'removed',
+                    role = 'member',
+                    left_at = :effective_now,
+                    departed_group_name_snapshot = :group_name,
+                    departed_last_activity_at = :effective_now
+                WHERE conversation_id = :conversation_id
+                  AND user_id = :target_id
+                """
+            ),
+            {
+                "effective_now": effective_now,
+                "group_name": group_name,
+                "conversation_id": conversation_id,
+                "target_id": target_id,
+            },
+        )
+
+        await self._session.execute(
+            text(
+                "UPDATE conversations SET last_message_at = :effective_now "
+                "WHERE id = :conversation_id"
+            ),
+            {"effective_now": effective_now, "conversation_id": conversation_id},
+        )
+        return effective_now, notice_id, notice_seq, notice_body
