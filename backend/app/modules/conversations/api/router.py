@@ -14,6 +14,8 @@ from app.modules.accounts.api.dependencies import (
 )
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.conversations.api.schemas import (
+    AddGroupMembersRequest,
+    AddGroupMembersResponse,
     ClearConversationResponse,
     CombinedSearchResponse,
     ConversationListResponse,
@@ -132,6 +134,33 @@ async def get_conversation(
         raw_conversation_id=conversation_id,
     )
     return ConversationSummaryResponse.from_entity(summary)
+
+
+@conversations_router.post(
+    "/{conversation_id}/members",
+    response_model=AddGroupMembersResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def add_group_members(
+    conversation_id: str,
+    payload: AddGroupMembersRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> AddGroupMembersResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.add_group_members(
+        current_user_id=current_user.id,
+        actor_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+        raw_user_ids=payload.user_ids,
+    )
+    return AddGroupMembersResponse.from_result(result, actor_id=current_user.id)
 
 
 @conversations_router.post(

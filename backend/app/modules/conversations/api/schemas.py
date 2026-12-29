@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.accounts.api.schemas import DirectoryUserEntryResponse
 from app.modules.conversations.domain.entities import (
+    AddGroupMembersResult,
     ClearConversationResult,
     CombinedSearchResult,
     ConversationSummary,
@@ -255,4 +256,41 @@ class CreateGroupResponse(BaseModel):
                 body=result.system_notice_body,
                 created_at=result.system_notice_created_at,
             ),
+        )
+
+
+class AddGroupMembersRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_ids: list[str]
+
+
+class AddGroupMembersResponse(BaseModel):
+    group: GroupDetailResponse
+    added_members: list[GroupMemberResponse]
+    system_notices: list[GroupSystemNoticeResponse]
+
+    @classmethod
+    def from_result(
+        cls,
+        result: AddGroupMembersResult,
+        *,
+        actor_id: UUID,
+    ) -> AddGroupMembersResponse:
+        return cls(
+            group=GroupDetailResponse.from_entity(result.group),
+            added_members=[GroupMemberResponse.from_entity(m) for m in result.added_members],
+            system_notices=[
+                GroupSystemNoticeResponse(
+                    id=n_id,
+                    seq=n_seq,
+                    conversation_id=result.group.id,
+                    system_notice_type="member_added",
+                    sender_id=actor_id,
+                    sender_display_name=result.actor_display_name,
+                    body=n_body,
+                    created_at=n_created_at,
+                )
+                for n_id, n_seq, n_body, n_created_at, _ in result.system_notices
+            ],
         )
