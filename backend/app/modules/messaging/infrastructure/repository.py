@@ -500,6 +500,36 @@ class MessagingRepository:
         isolated_to_sender: bool,
         sender_id: UUID,
     ) -> tuple[tuple[UUID, ...], frozenset[UUID]]:
+        latest_subquery = (
+            select(MessageModel.id)
+            .where(MessageModel.conversation_id == conversation_id)
+            .where(
+                or_(
+                    MessageModel.visible_only_to_user_id.is_(None),
+                    MessageModel.visible_only_to_user_id == ConversationMemberModel.user_id,
+                )
+            )
+            .where(
+                or_(
+                    ConversationMemberModel.cleared_at.is_(None),
+                    tuple_(MessageModel.created_at, MessageModel.seq)
+                    > (
+                        ConversationMemberModel.cleared_at,
+                        func.coalesce(ConversationMemberModel.cleared_before_seq, 0),
+                    ),
+                )
+            )
+            .where(
+                or_(
+                    ConversationMemberModel.joined_after_seq.is_(None),
+                    (MessageModel.seq > ConversationMemberModel.joined_after_seq)
+                    & (MessageModel.created_at >= ConversationMemberModel.joined_at),
+                )
+            )
+            .order_by(MessageModel.created_at.desc(), MessageModel.seq.desc())
+            .limit(1)
+            .lateral("latest_msg")
+        )
         member_rows = (
             await self._session.execute(
                 select(
@@ -508,7 +538,10 @@ class MessagingRepository:
                     ConversationMemberModel.cleared_before_seq,
                     ConversationMemberModel.joined_at,
                     ConversationMemberModel.joined_after_seq,
-                ).where(
+                    latest_subquery.c.id.label("latest_message_id"),
+                )
+                .outerjoin(latest_subquery, True)
+                .where(
                     ConversationMemberModel.conversation_id == conversation_id,
                     ConversationMemberModel.status == "active",
                 )
@@ -531,34 +564,7 @@ class MessagingRepository:
             ):
                 continue
             recipient_ids.append(viewer_id)
-            latest_stmt = (
-                select(MessageModel.id)
-                .where(MessageModel.conversation_id == conversation_id)
-                .where(
-                    or_(
-                        MessageModel.visible_only_to_user_id.is_(None),
-                        MessageModel.visible_only_to_user_id == viewer_id,
-                    )
-                )
-            )
-            if member.cleared_at is not None:
-                latest_stmt = latest_stmt.where(
-                    tuple_(MessageModel.created_at, MessageModel.seq)
-                    > (member.cleared_at, cleared_seq)
-                )
-            if member.joined_after_seq is not None:
-                latest_stmt = latest_stmt.where(
-                    MessageModel.seq > member.joined_after_seq,
-                    MessageModel.created_at >= member.joined_at,
-                )
-            latest_id = (
-                await self._session.execute(
-                    latest_stmt.order_by(
-                        MessageModel.created_at.desc(), MessageModel.seq.desc()
-                    ).limit(1)
-                )
-            ).scalar_one_or_none()
-            if latest_id == message_id:
+            if member.latest_message_id == message_id:
                 latest_for_viewers.add(viewer_id)
         return tuple(recipient_ids), frozenset(latest_for_viewers)
 

@@ -161,10 +161,24 @@ class MessagingService:
                     )
                 )
                 quoted_meta_for_ws: tuple[datetime, UUID | None] | None = None
+                viewer_visibilities = {}
                 if record.quoted_message is not None:
                     quoted_meta_for_ws = await self._repo.get_message_visibility_meta(
                         record.quoted_message.id
                     )
+                    other_viewer_ids = [
+                        viewer_id
+                        for viewer_id, _ in participant_summaries
+                        if viewer_id != current_user_id
+                        and not (outcome.isolated_to_sender and viewer_id != current_user_id)
+                    ]
+                    if other_viewer_ids:
+                        viewer_visibilities = (
+                            await self._conversations.get_participant_visibilities(
+                                conversation_id=conversation_id,
+                                user_ids=other_viewer_ids,
+                            )
+                        )
                 for viewer_id, summary in participant_summaries:
                     if outcome.isolated_to_sender and viewer_id != current_user_id:
                         continue
@@ -179,11 +193,8 @@ class MessagingService:
                             ):
                                 is_visible = False
                             elif viewer_id != current_user_id:
-                                viewer_vis = await self._conversations.get_participant_visibility(
-                                    current_user_id=viewer_id,
-                                    raw_conversation_id=str(conversation_id),
-                                )
-                                if viewer_vis.cleared_at is not None:
+                                viewer_vis = viewer_visibilities.get(viewer_id)
+                                if viewer_vis is not None and viewer_vis.cleared_at is not None:
                                     cleared_seq = (
                                         viewer_vis.cleared_before_seq
                                         if viewer_vis.cleared_before_seq is not None
@@ -196,6 +207,7 @@ class MessagingService:
                                         is_visible = False
                                 if (
                                     is_visible
+                                    and viewer_vis is not None
                                     and viewer_vis.joined_after_seq is not None
                                     and viewer_vis.joined_at is not None
                                     and (

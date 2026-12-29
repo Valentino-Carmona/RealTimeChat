@@ -410,12 +410,13 @@ class ConversationsService:
                 )
                 for n_id, n_seq, n_body, n_created_at, _ in system_notices
             ]
+            summaries_by_user = await self._repo.get_conversations_for_members(
+                conversation_id=conversation_id,
+                user_ids=active_member_ids,
+            )
             for viewer_id in active_member_ids:
                 try:
-                    viewer_summary = await self._repo.get_conversation_for_member(
-                        conversation_id=conversation_id,
-                        user_id=viewer_id,
-                    )
+                    viewer_summary = summaries_by_user.get(viewer_id)
                     if viewer_summary is None:
                         continue
                     event = build_event_envelope(
@@ -732,6 +733,17 @@ class ConversationsService:
         ):
             raise ConversationUnavailableError()
         return conversation_id
+
+    async def get_participant_visibilities(
+        self,
+        *,
+        conversation_id: UUID,
+        user_ids: list[UUID],
+    ) -> dict[UUID, ParticipantVisibility]:
+        return await self._repo.get_participant_visibilities(
+            conversation_id=conversation_id,
+            user_ids=user_ids,
+        )
 
     async def get_participant_visibility(
         self,

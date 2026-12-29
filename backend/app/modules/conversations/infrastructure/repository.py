@@ -495,6 +495,145 @@ class ConversationsRepository:
             return None
         return _row_to_conversation_summary(row)
 
+    async def get_conversations_for_members(
+        self,
+        *,
+        conversation_id: UUID,
+        user_ids: list[UUID],
+    ) -> dict[UUID, ConversationSummary]:
+        if not user_ids:
+            return {}
+        stmt = text(
+            f"""
+            SELECT
+                cm.user_id AS viewer_id,
+                c.id AS conversation_id,
+                c.type AS conversation_type,
+                c.group_name AS group_name,
+                c.group_description AS group_description,
+                c.created_at AS created_at,
+                {_LAST_MESSAGE_AT_EXPR} AS last_message_at,
+                {_EFFECTIVE_ACTIVITY_AT_EXPR} AS effective_activity_at,
+                cm.last_read_seq AS last_read_seq,
+                cm.is_hidden AS is_hidden,
+                cm.role AS viewer_role,
+                {_is_blocked_by_me_sql("cm.user_id")} AS is_blocked_by_me,
+                {_can_modify_messages_sql("cm.user_id")} AS can_modify_messages,
+                u.id AS partner_id,
+                u.display_name AS partner_display_name,
+                u.username AS partner_username,
+                grp_cnt.active_member_count AS active_member_count,
+                latest.body AS last_message_body,
+                latest.sender_id AS last_message_sender_id,
+                latest.sender_display_name AS last_message_sender_display_name,
+                latest.kind AS last_message_kind,
+                latest.system_notice_type AS last_message_system_notice_type,
+                latest.target_display_name AS last_message_target_display_name,
+                latest.system_new_group_name AS last_message_new_group_name,
+                COALESCE(latest.is_deleted, FALSE) AS last_message_is_deleted,
+                COALESCE(unread.unread_count, 0) AS unread_count,
+                unread.first_unread_seq AS first_unread_seq
+            FROM conversation_members cm
+            JOIN conversations c ON c.id = cm.conversation_id
+            LEFT JOIN users u
+              ON c.type = 'dm'
+             AND u.id = CASE
+                  WHEN c.dm_user_low_id = cm.user_id THEN c.dm_user_high_id
+                  ELSE c.dm_user_low_id
+              END
+            LEFT JOIN LATERAL (
+                SELECT COUNT(*)::bigint AS active_member_count
+                FROM conversation_members cm_cnt
+                WHERE c.type = 'group'
+                  AND cm_cnt.conversation_id = c.id
+                  AND cm_cnt.status = 'active'
+            ) grp_cnt ON c.type = 'group'
+            LEFT JOIN LATERAL (
+                SELECT
+                    m.body,
+                    m.sender_id,
+                    sender_u.display_name AS sender_display_name,
+                    m.kind,
+                    m.system_notice_type,
+                    target_u.display_name AS target_display_name,
+                    m.system_new_group_name,
+                    (m.deleted_at IS NOT NULL) AS is_deleted
+                FROM messages m
+                JOIN users sender_u ON sender_u.id = m.sender_id
+                LEFT JOIN users target_u ON target_u.id = m.system_target_user_id
+                WHERE m.conversation_id = c.id
+                  AND {_visible_message_sql("cm.user_id")}
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
+                  AND {_joined_cutoff_sql()}
+                ORDER BY m.created_at DESC, m.seq DESC
+                LIMIT 1
+            ) latest ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT
+                    COUNT(*)::bigint AS unread_count,
+                    MIN(m.seq) AS first_unread_seq
+                FROM messages m
+                WHERE m.conversation_id = c.id
+                  AND m.kind = 'user_message'
+                  AND m.sender_id <> cm.user_id
+                  AND m.seq > COALESCE(cm.last_read_seq, 0)
+                  AND {_visible_message_sql("cm.user_id")}
+                  AND (
+                      cm.cleared_at IS NULL
+                      OR (m.created_at, m.seq) > (cm.cleared_at, COALESCE(cm.cleared_before_seq, 0))
+                  )
+                  AND {_joined_cutoff_sql()}
+            ) unread ON TRUE
+            WHERE cm.conversation_id = :conversation_id
+              AND cm.status = 'active'
+              AND cm.user_id = ANY(:user_ids)
+            """
+        )
+        rows = (
+            await self._session.execute(
+                stmt,
+                {"conversation_id": conversation_id, "user_ids": user_ids},
+            )
+        ).all()
+        return {row.viewer_id: _row_to_conversation_summary(row) for row in rows}
+
+    async def get_participant_visibilities(
+        self,
+        *,
+        conversation_id: UUID,
+        user_ids: list[UUID],
+    ) -> dict[UUID, ParticipantVisibility]:
+        if not user_ids:
+            return {}
+        stmt = select(
+            ConversationMemberModel.user_id,
+            ConversationMemberModel.conversation_id,
+            ConversationMemberModel.cleared_at,
+            ConversationMemberModel.cleared_before_seq,
+            ConversationMemberModel.joined_at,
+            ConversationMemberModel.joined_after_seq,
+            ConversationMemberModel.status,
+        ).where(
+            ConversationMemberModel.conversation_id == conversation_id,
+            ConversationMemberModel.user_id.in_(user_ids),
+            ConversationMemberModel.status == "active",
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return {
+            row.user_id: ParticipantVisibility(
+                conversation_id=row.conversation_id,
+                cleared_at=row.cleared_at,
+                cleared_before_seq=row.cleared_before_seq,
+                joined_at=row.joined_at,
+                joined_after_seq=row.joined_after_seq,
+                is_read_only=row.status != "active",
+            )
+            for row in rows
+        }
+
     async def get_participant_visibility(
         self,
         *,
@@ -1251,19 +1390,19 @@ class ConversationsRepository:
         conversation_id: UUID = (await self._session.execute(insert_conv_stmt)).scalar_one()
 
         all_member_ids = sorted([creator_id, *target_member_ids])
-        for member_id in all_member_ids:
-            role: GroupRole = "admin" if member_id == creator_id else "member"
-            await self._session.execute(
-                pg_insert(ConversationMemberModel).values(
-                    conversation_id=conversation_id,
-                    user_id=member_id,
-                    role=role,
-                    status="active",
-                    joined_at=now_utc,
-                    opened_at=now_utc if member_id == creator_id else None,
-                    joined_after_seq=None,
-                )
-            )
+        member_rows = [
+            {
+                "conversation_id": conversation_id,
+                "user_id": member_id,
+                "role": "admin" if member_id == creator_id else "member",
+                "status": "active",
+                "joined_at": now_utc,
+                "opened_at": now_utc if member_id == creator_id else None,
+                "joined_after_seq": None,
+            }
+            for member_id in all_member_ids
+        ]
+        await self._session.execute(pg_insert(ConversationMemberModel), member_rows)
 
         notice_body = format_system_notice_text(
             notice_type="group_created",
@@ -1375,25 +1514,37 @@ class ConversationsRepository:
             key=lambda u: (u.display_name.lower(), u.username.lower(), str(u.id)),
         )
 
-        added_entries: list[GroupMemberEntry] = []
-        system_notices: list[tuple[UUID, int, str, datetime, UUID]] = []
-        for target in sorted_targets:
-            member_insert = pg_insert(ConversationMemberModel).values(
-                conversation_id=conversation_id,
-                user_id=target.id,
+        added_entries: list[GroupMemberEntry] = [
+            GroupMemberEntry(
+                id=target.id,
+                display_name=target.display_name,
+                username=target.username,
                 role="member",
-                status="active",
-                left_at=None,
                 joined_at=effective_now,
-                opened_at=None,
-                joined_after_seq=current_max_seq,
-                cleared_at=None,
-                cleared_before_seq=None,
-                last_read_seq=None,
-                last_read_at=None,
-                last_isolated_message_at=None,
-                is_hidden=False,
             )
+            for target in sorted_targets
+        ]
+        member_rows = [
+            {
+                "conversation_id": conversation_id,
+                "user_id": target.id,
+                "role": "member",
+                "status": "active",
+                "left_at": None,
+                "joined_at": effective_now,
+                "opened_at": None,
+                "joined_after_seq": current_max_seq,
+                "cleared_at": None,
+                "cleared_before_seq": None,
+                "last_read_seq": None,
+                "last_read_at": None,
+                "last_isolated_message_at": None,
+                "is_hidden": False,
+            }
+            for target in sorted_targets
+        ]
+        if member_rows:
+            member_insert = pg_insert(ConversationMemberModel).values(member_rows)
             await self._session.execute(
                 member_insert.on_conflict_do_update(
                     index_elements=["conversation_id", "user_id"],
@@ -1414,21 +1565,31 @@ class ConversationsRepository:
                     where=(ConversationMemberModel.status != "active"),
                 )
             )
-            added_entries.append(
-                GroupMemberEntry(
-                    id=target.id,
-                    display_name=target.display_name,
-                    username=target.username,
-                    role="member",
-                    joined_at=effective_now,
-                )
-            )
+
+        notice_payloads: list[dict[str, object]] = []
+        notice_body_by_target: dict[UUID, str] = {}
+        for target in sorted_targets:
             notice_body = format_system_notice_text(
                 notice_type="member_added",
                 actor_display_name=actor_display_name,
                 target_display_name=target.display_name,
             )
-            notice_row = (
+            notice_body_by_target[target.id] = notice_body
+            notice_payloads.append(
+                {
+                    "conversation_id": conversation_id,
+                    "sender_id": actor_id,
+                    "body": notice_body,
+                    "kind": "system_notice",
+                    "system_notice_type": "member_added",
+                    "system_target_user_id": target.id,
+                    "created_at": effective_now,
+                }
+            )
+
+        system_notices: list[tuple[UUID, int, str, datetime, UUID]] = []
+        if notice_payloads:
+            notice_rows = (
                 await self._session.execute(
                     text(
                         """
@@ -1441,30 +1602,57 @@ class ConversationsRepository:
                             system_target_user_id,
                             created_at
                         )
-                        VALUES (
-                            :conversation_id,
-                            :sender_id,
-                            :body,
-                            'system_notice',
-                            'member_added',
-                            :target_user_id,
-                            :created_at
+                        SELECT
+                            t.conversation_id,
+                            t.sender_id,
+                            t.body,
+                            t.kind,
+                            t.system_notice_type,
+                            t.system_target_user_id,
+                            t.created_at
+                        FROM UNNEST(
+                            CAST(:conversation_ids AS UUID[]),
+                            CAST(:sender_ids AS UUID[]),
+                            CAST(:bodies AS TEXT[]),
+                            CAST(:kinds AS VARCHAR[]),
+                            CAST(:notice_types AS VARCHAR[]),
+                            CAST(:target_user_ids AS UUID[]),
+                            CAST(:created_ats AS TIMESTAMPTZ[])
+                        ) AS t(
+                            conversation_id,
+                            sender_id,
+                            body,
+                            kind,
+                            system_notice_type,
+                            system_target_user_id,
+                            created_at
                         )
-                        RETURNING id, seq
+                        RETURNING id, seq, system_target_user_id
                         """
                     ),
                     {
-                        "conversation_id": conversation_id,
-                        "sender_id": actor_id,
-                        "body": notice_body,
-                        "target_user_id": target.id,
-                        "created_at": effective_now,
+                        "conversation_ids": [p["conversation_id"] for p in notice_payloads],
+                        "sender_ids": [p["sender_id"] for p in notice_payloads],
+                        "bodies": [p["body"] for p in notice_payloads],
+                        "kinds": [p["kind"] for p in notice_payloads],
+                        "notice_types": [p["system_notice_type"] for p in notice_payloads],
+                        "target_user_ids": [p["system_target_user_id"] for p in notice_payloads],
+                        "created_ats": [p["created_at"] for p in notice_payloads],
                     },
                 )
-            ).one()
-            system_notices.append(
-                (notice_row.id, int(notice_row.seq), notice_body, effective_now, target.id)
-            )
+            ).all()
+            row_by_target = {r.system_target_user_id: r for r in notice_rows}
+            for target in sorted_targets:
+                nr = row_by_target[target.id]
+                system_notices.append(
+                    (
+                        nr.id,
+                        int(nr.seq),
+                        notice_body_by_target[target.id],
+                        effective_now,
+                        target.id,
+                    )
+                )
 
         await self._session.execute(
             text(
