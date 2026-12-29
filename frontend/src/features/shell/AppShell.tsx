@@ -1094,6 +1094,11 @@ export function AppShell({
       />
     ) : null;
 
+  const isBlockedDm =
+    activeConversation !== null &&
+    activeConversation.type !== "group" &&
+    Boolean(activeConversation.isBlockedByMe);
+
   const activeFeedElement = activeConversation ? (
     messagesQuery.isLoading ? (
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-8">
@@ -1116,7 +1121,7 @@ export function AppShell({
         ownSendSignal={ownSendSignal}
         onMarkRead={handleMarkRead}
         canModifyMessages={activeConversation.canModifyMessages ?? true}
-        canReply={!activeConversation.isBlockedByMe}
+        canReply={!isBlockedDm}
         editingMessageId={editingMessageId}
         highlightedMessageId={highlightedMessageId}
         searchHighlightQuery={isSearchOpen ? searchDebouncedQuery : undefined}
@@ -1156,7 +1161,7 @@ export function AppShell({
     ) : null;
 
   const activeComposerElement = activeConversation ? (
-    activeConversation.isBlockedByMe ? (
+    isBlockedDm ? (
       <BlockedComposerNotice
         displayName={activeConversation.title}
         isPending={unblockUser.isPending}

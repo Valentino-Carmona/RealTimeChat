@@ -11,6 +11,7 @@ import { useAuthStore } from "@/lib/auth-store";
 import { cn } from "@/lib/utils";
 
 const LIMIT_REACHED_MESSAGE = "This group has reached its 100-member limit.";
+const MEMBER_NOT_ALLOWED_MESSAGE = "Some selected users cannot be added to this group.";
 
 export interface AddGroupMembersViewProps {
   group: GroupDetailResponse;
@@ -102,7 +103,9 @@ export function AddGroupMembersView({ group, onCancel, onAdded }: AddGroupMember
       onAdded(result.group);
     } catch (error) {
       if (error instanceof ApiError) {
-        setSubmitError(error.message);
+        setSubmitError(
+          error.code === "group_member_not_allowed" ? MEMBER_NOT_ALLOWED_MESSAGE : error.message,
+        );
       } else {
         setSubmitError("Could not add members right now. Please check your connection and try again.");
       }

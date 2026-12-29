@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const MEMBER_NOT_ALLOWED_MESSAGE = "Some selected users cannot be added to this group.";
 
 export interface CreateGroupModalProps {
   open: boolean;
@@ -222,16 +223,20 @@ export function CreateGroupModal({
       onClose();
     } catch (error) {
       if (error instanceof ApiError) {
-        if (error.fieldErrors?.name?.[0]) {
-          setNameError(error.fieldErrors.name[0]);
+        if (error.code === "group_member_not_allowed") {
+          setSubmitError(MEMBER_NOT_ALLOWED_MESSAGE);
+        } else {
+          if (error.fieldErrors?.name?.[0]) {
+            setNameError(error.fieldErrors.name[0]);
+          }
+          if (error.fieldErrors?.description?.[0]) {
+            setDescriptionError(error.fieldErrors.description[0]);
+          }
+          if (error.fieldErrors?.member_ids?.[0]) {
+            setParticipantsError(error.fieldErrors.member_ids[0]);
+          }
+          setSubmitError(error.message);
         }
-        if (error.fieldErrors?.description?.[0]) {
-          setDescriptionError(error.fieldErrors.description[0]);
-        }
-        if (error.fieldErrors?.member_ids?.[0]) {
-          setParticipantsError(error.fieldErrors.member_ids[0]);
-        }
-        setSubmitError(error.message);
       } else {
         setSubmitError("Could not create this group. Please check your connection and try again.");
       }

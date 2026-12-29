@@ -264,4 +264,52 @@ describe("AddGroupMembersView", () => {
     expect(screen.getByRole("button", { name: "Remove Lucia" })).toBeTruthy();
     expect(onAdded).not.toHaveBeenCalled();
   });
+
+  it("shows discreet neutral refusal banner on 403 group_member_not_allowed without revealing the blocker", async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+    const onAdded = vi.fn();
+    const group = makeGroup();
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/users/search")) {
+        return mockJsonResponse({
+          items: [
+            { id: "u-alice", display_name: "Alice", username: "alice" },
+            { id: "u-carol", display_name: "Carol", username: "carol" },
+          ],
+        });
+      }
+      if (url.endsWith("/api/v1/conversations/grp-1/members") && init?.method === "POST") {
+        return mockJsonResponse(
+          {
+            error: {
+              code: "group_member_not_allowed",
+              message: "Alice has blocked you",
+            },
+          },
+          403,
+        );
+      }
+      return mockJsonResponse({}, 404);
+    });
+
+    renderWithProviders(
+      <AddGroupMembersView group={group} onCancel={onCancel} onAdded={onAdded} />,
+    );
+
+    await user.type(screen.getByLabelText("Search users to add"), "a");
+    await user.click(await screen.findByRole("button", { name: /Alice/i }));
+    await user.click(screen.getByRole("button", { name: /Carol/i }));
+    await user.click(screen.getByRole("button", { name: "Add selected" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Some selected users cannot be added to this group.");
+    expect(alert.textContent?.toLowerCase()).not.toContain("alice");
+    expect(alert.textContent?.toLowerCase()).not.toContain("block");
+    expect(screen.getByRole("button", { name: "Remove Alice" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove Carol" })).toBeTruthy();
+    expect(onAdded).not.toHaveBeenCalled();
+  });
 });

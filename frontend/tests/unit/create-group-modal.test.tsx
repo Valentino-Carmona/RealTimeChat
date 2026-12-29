@@ -2,11 +2,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { Route, Routes, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateGroupModal } from "@/features/conversations/components/CreateGroupModal";
+import { AppShell } from "@/features/shell/AppShell";
 import { ShellSidebar } from "@/features/shell/components/ShellSidebar";
-import type { ConversationSummary } from "@/features/shell/conversation-data";
+import {
+  ConversationDataProvider,
+  type ConversationSummary,
+} from "@/features/shell/conversation-data";
 import { useAuthStore } from "@/lib/auth-store";
 
 const CURRENT_USER = {
@@ -238,9 +242,51 @@ describe("CreateGroupModal", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Some selected users cannot be added to this group.");
+    expect(alert.textContent?.toLowerCase()).not.toContain("alice");
+    expect(alert.textContent?.toLowerCase()).not.toContain("block");
     expect(nameInput.value).toBe("Team Alpha");
     expect(screen.getByText("2 / 100 members")).toBeTruthy();
     expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("never discloses block details on 403 group_member_not_allowed even with unexpected server text", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/users/search")) {
+        return mockJsonResponse({
+          items: [{ id: "u-alice", display_name: "Alice", username: "alice" }],
+        });
+      }
+      if (url.includes("/api/v1/conversations/groups") && init?.method === "POST") {
+        return mockJsonResponse(
+          {
+            error: {
+              code: "group_member_not_allowed",
+              message: "Alice blocked you",
+            },
+          },
+          403,
+        );
+      }
+      return mockJsonResponse({}, 404);
+    });
+
+    renderWithProviders(
+      <CreateGroupModal open onClose={vi.fn()} onCreated={vi.fn()} />,
+    );
+
+    const nameInput = screen.getByLabelText("Group name") as HTMLInputElement;
+    await user.type(nameInput, "Discreet Group");
+    await user.type(screen.getByLabelText("Add participants"), "ali");
+    await user.click(await screen.findByRole("button", { name: /Alice/i }));
+    await user.click(screen.getByRole("button", { name: "Create group" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Some selected users cannot be added to this group.");
+    expect(alert.textContent?.toLowerCase()).not.toContain("alice");
+    expect(alert.textContent?.toLowerCase()).not.toContain("block");
+    expect(nameInput.value).toBe("Discreet Group");
   });
 
   it("dismisses on Escape and restores focus to trigger ref", async () => {
@@ -356,5 +402,98 @@ describe("ShellSidebar group entry point and previews", () => {
     expect(screen.getByText("Marco: See you soon")).toBeTruthy();
     expect(screen.getByText("This message was deleted")).toBeTruthy();
     expect(screen.getByText("Elena created the group")).toBeTruthy();
+  });
+});
+
+describe("AppShell shared group continuity under blocks", () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      user: CURRENT_USER,
+      accessToken: "test-token",
+      status: "authenticated",
+    });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches:
+        query === "(min-width: 768px)" || query === "(hover: hover) and (pointer: fine)",
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => true),
+    }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    useAuthStore.getState().reset();
+  });
+
+  it("never renders BlockedComposerNotice and keeps reply/composer active for group conversations", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/messages")) {
+        return mockJsonResponse({
+          items: [
+            {
+              id: "msg-1",
+              seq: 1,
+              conversation_id: "grp-shared",
+              kind: "user_message",
+              system_notice_type: null,
+              sender_id: "u-blocked",
+              sender_display_name: "Marco",
+              body: "Hello from shared group",
+              created_at: new Date().toISOString(),
+              edited_at: null,
+              is_deleted: false,
+              deleted_at: null,
+              quoted_message: null,
+            },
+          ],
+          has_more: false,
+          next_before_cursor: null,
+        });
+      }
+      return mockJsonResponse({}, 404);
+    });
+
+    const sharedGroup: ConversationSummary = {
+      id: "grp-shared",
+      type: "group",
+      title: "Shared Group",
+      isBlockedByMe: true,
+      canModifyMessages: true,
+      activeMemberCount: 2,
+      viewerRole: "admin",
+    };
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ConversationDataProvider value={[sharedGroup]}>
+          <MemoryRouter initialEntries={["/conversations/grp-shared"]}>
+            <Routes>
+              <Route path="/conversations/:conversationId" element={<AppShell />} />
+            </Routes>
+          </MemoryRouter>
+        </ConversationDataProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Hello from shared group");
+    expect(screen.queryByRole("button", { name: "Unblock" })).toBeNull();
+    expect(screen.queryByText(/You blocked/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Message actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Reply" })).toBeTruthy();
   });
 });
