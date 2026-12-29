@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import Select, func, or_, select, true, tuple_, update
+from sqlalchemy import Select, exists, func, or_, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -12,12 +12,14 @@ from app.modules.blocking.domain.errors import ConversationBlockedError
 from app.modules.blocking.domain.ports import BlockingQueryPort
 from app.modules.conversations.domain.entities import (
     ParticipantVisibility,
+    VisibilityInterval,
     format_message_preview,
     format_system_notice_text,
 )
 from app.modules.conversations.infrastructure.models import (
     ConversationMemberModel,
     ConversationModel,
+    GroupMembershipIntervalModel,
 )
 from app.modules.messaging.domain.entities import (
     DELETED_MESSAGE_PLACEHOLDER,
@@ -56,6 +58,7 @@ def is_message_row_visible_to_viewer(
     cleared_before_seq: int | None,
     joined_at: datetime | None,
     joined_after_seq: int | None,
+    visibility_intervals: tuple[VisibilityInterval, ...] | None = None,
 ) -> bool:
     if visible_only_to_user_id is not None and visible_only_to_user_id != viewer_id:
         return False
@@ -63,6 +66,13 @@ def is_message_row_visible_to_viewer(
         cleared_seq = cleared_before_seq if cleared_before_seq is not None else 0
         if (message_created_at, message_seq) <= (cleared_at, cleared_seq):
             return False
+    if visibility_intervals is not None:
+        return any(
+            message_seq > iv.start_seq
+            and message_created_at >= iv.start_at
+            and (iv.end_seq is None or message_seq <= iv.end_seq)
+            for iv in visibility_intervals
+        )
     return not (
         joined_after_seq is not None
         and joined_at is not None
@@ -76,7 +86,7 @@ def apply_message_visibility_cutoff[*Ts](
     *,
     viewer_id: UUID,
 ) -> Select[*Ts]:
-    """Apply the authoritative per-user visibility, DM clear cutoff, and group join cutoff.
+    """Apply the authoritative per-user visibility, DM clear cutoff, and group interval cutoff.
 
     Shared seam for feed pagination and in-conversation search (US-34).
     """
@@ -96,7 +106,22 @@ def apply_message_visibility_cutoff[*Ts](
             tuple_(MessageModel.created_at, MessageModel.seq)
             > (visibility.cleared_at, cleared_before_seq)
         )
-    if visibility.joined_after_seq is not None and visibility.joined_at is not None:
+    if visibility.visibility_intervals is not None:
+        interval_exists = exists(
+            select(1).where(
+                GroupMembershipIntervalModel.conversation_id == MessageModel.conversation_id,
+                GroupMembershipIntervalModel.user_id == viewer_id,
+                GroupMembershipIntervalModel.is_discarded.is_(False),
+                MessageModel.seq > GroupMembershipIntervalModel.start_seq,
+                MessageModel.created_at >= GroupMembershipIntervalModel.start_at,
+                or_(
+                    GroupMembershipIntervalModel.end_seq.is_(None),
+                    MessageModel.seq <= GroupMembershipIntervalModel.end_seq,
+                ),
+            )
+        )
+        stmt = stmt.where(interval_exists)
+    elif visibility.joined_after_seq is not None and visibility.joined_at is not None:
         stmt = stmt.where(
             MessageModel.seq > visibility.joined_after_seq,
             MessageModel.created_at >= visibility.joined_at,
@@ -168,30 +193,24 @@ class MessagingRepository:
                 or quoted_row.kind == "system_notice"
             ):
                 raise InvalidQuotedMessageError()
-            if (
-                quoted_row.visible_only_to_user_id is not None
-                and quoted_row.visible_only_to_user_id != sender_id
-            ):
-                raise InvalidQuotedMessageError()
-            if sender_visibility is not None and sender_visibility.cleared_at is not None:
-                cleared_seq = (
-                    sender_visibility.cleared_before_seq
-                    if sender_visibility.cleared_before_seq is not None
-                    else 0
-                )
-                if (quoted_row.created_at, quoted_row.seq) <= (
-                    sender_visibility.cleared_at,
-                    cleared_seq,
-                ):
-                    raise InvalidQuotedMessageError()
-            if (
-                sender_visibility is not None
-                and sender_visibility.joined_after_seq is not None
-                and sender_visibility.joined_at is not None
-                and (
-                    quoted_row.seq <= sender_visibility.joined_after_seq
-                    or quoted_row.created_at < sender_visibility.joined_at
-                )
+            if not is_message_row_visible_to_viewer(
+                viewer_id=sender_id,
+                message_seq=quoted_row.seq,
+                message_created_at=quoted_row.created_at,
+                visible_only_to_user_id=quoted_row.visible_only_to_user_id,
+                cleared_at=sender_visibility.cleared_at if sender_visibility is not None else None,
+                cleared_before_seq=(
+                    sender_visibility.cleared_before_seq if sender_visibility is not None else None
+                ),
+                joined_at=sender_visibility.joined_at if sender_visibility is not None else None,
+                joined_after_seq=(
+                    sender_visibility.joined_after_seq if sender_visibility is not None else None
+                ),
+                visibility_intervals=(
+                    sender_visibility.visibility_intervals
+                    if sender_visibility is not None
+                    else None
+                ),
             ):
                 raise InvalidQuotedMessageError()
             quoted_record = QuotedMessageRecord(
@@ -316,14 +335,17 @@ class MessagingRepository:
             )
 
             # Automatically un-hide the DM for any participant who hid it (FR-016).
-            await self._session.execute(
-                update(ConversationMemberModel)
-                .where(
-                    ConversationMemberModel.conversation_id == conversation_id,
-                    ConversationMemberModel.is_hidden.is_(True),
+            # Restricted strictly to DMs so active group messages never un-hide
+            # sidebar-removed departed group members.
+            if partner_id is not None:
+                await self._session.execute(
+                    update(ConversationMemberModel)
+                    .where(
+                        ConversationMemberModel.conversation_id == conversation_id,
+                        ConversationMemberModel.is_hidden.is_(True),
+                    )
+                    .values(is_hidden=False)
                 )
-                .values(is_hidden=False)
-            )
 
         record = MessageRecord(
             id=model.id,
@@ -363,6 +385,7 @@ class MessagingRepository:
                 MessageModel.kind,
                 MessageModel.system_notice_type,
                 MessageModel.system_new_group_name,
+                MessageModel.system_target_user_id,
                 target_user.display_name.label("system_target_display_name"),
                 quoted_msg.id.label("quoted_id"),
                 quoted_msg.seq.label("quoted_seq"),
@@ -402,32 +425,23 @@ class MessagingRepository:
             quoted_record: QuotedMessageRecord | None = None
             if row.quoted_id is not None:
                 is_quoted_deleted = row.quoted_deleted_at is not None
-                is_visible = (
-                    row.quoted_visible_only_to_user_id is None
-                    or row.quoted_visible_only_to_user_id == viewer_id
+                is_visible = is_message_row_visible_to_viewer(
+                    viewer_id=viewer_id,
+                    message_seq=row.quoted_seq,
+                    message_created_at=row.quoted_created_at,
+                    visible_only_to_user_id=row.quoted_visible_only_to_user_id,
+                    cleared_at=visibility.cleared_at if visibility is not None else None,
+                    cleared_before_seq=(
+                        visibility.cleared_before_seq if visibility is not None else None
+                    ),
+                    joined_at=visibility.joined_at if visibility is not None else None,
+                    joined_after_seq=(
+                        visibility.joined_after_seq if visibility is not None else None
+                    ),
+                    visibility_intervals=(
+                        visibility.visibility_intervals if visibility is not None else None
+                    ),
                 )
-                if is_visible and visibility is not None and visibility.cleared_at is not None:
-                    cleared_seq = (
-                        visibility.cleared_before_seq
-                        if visibility.cleared_before_seq is not None
-                        else 0
-                    )
-                    if (row.quoted_created_at, row.quoted_seq) <= (
-                        visibility.cleared_at,
-                        cleared_seq,
-                    ):
-                        is_visible = False
-                if (
-                    is_visible
-                    and visibility is not None
-                    and visibility.joined_after_seq is not None
-                    and visibility.joined_at is not None
-                    and (
-                        row.quoted_seq <= visibility.joined_after_seq
-                        or row.quoted_created_at < visibility.joined_at
-                    )
-                ):
-                    is_visible = False
                 quoted_snippet = (
                     None
                     if (is_quoted_deleted or not is_visible)
@@ -449,6 +463,8 @@ class MessagingRepository:
                     actor_display_name=row.display_name,
                     target_display_name=row.system_target_display_name,
                     new_group_name=row.system_new_group_name,
+                    actor_user_id=row.sender_id,
+                    target_user_id=row.system_target_user_id,
                     fallback_body=row.body,
                 )
             elif row.deleted_at is not None:
@@ -488,6 +504,41 @@ class MessagingRepository:
             return None
         return (row.created_at, row.visible_only_to_user_id)
 
+    async def _load_group_intervals_by_user(
+        self,
+        *,
+        conversation_id: UUID,
+        user_ids: list[UUID],
+    ) -> dict[UUID, tuple[VisibilityInterval, ...]]:
+        if not user_ids:
+            return {}
+        interval_rows = (
+            await self._session.execute(
+                select(
+                    GroupMembershipIntervalModel.user_id,
+                    GroupMembershipIntervalModel.start_seq,
+                    GroupMembershipIntervalModel.start_at,
+                    GroupMembershipIntervalModel.end_seq,
+                )
+                .where(
+                    GroupMembershipIntervalModel.conversation_id == conversation_id,
+                    GroupMembershipIntervalModel.user_id.in_(user_ids),
+                    GroupMembershipIntervalModel.is_discarded.is_(False),
+                )
+                .order_by(GroupMembershipIntervalModel.start_seq.asc())
+            )
+        ).all()
+        grouped: dict[UUID, list[VisibilityInterval]] = {uid: [] for uid in user_ids}
+        for iv_row in interval_rows:
+            grouped[iv_row.user_id].append(
+                VisibilityInterval(
+                    start_seq=iv_row.start_seq,
+                    start_at=iv_row.start_at,
+                    end_seq=iv_row.end_seq,
+                )
+            )
+        return {uid: tuple(items) for uid, items in grouped.items()}
+
     async def _resolve_latest_for_viewers(
         self,
         *,
@@ -498,6 +549,34 @@ class MessagingRepository:
         isolated_to_sender: bool,
         sender_id: UUID,
     ) -> tuple[tuple[UUID, ...], frozenset[UUID]]:
+        conv_type = (
+            await self._session.execute(
+                select(ConversationModel.type).where(ConversationModel.id == conversation_id)
+            )
+        ).scalar_one()
+        is_group = conv_type == "group"
+
+        if is_group:
+            member_visibility_cond = exists(
+                select(1).where(
+                    GroupMembershipIntervalModel.conversation_id == conversation_id,
+                    GroupMembershipIntervalModel.user_id == ConversationMemberModel.user_id,
+                    GroupMembershipIntervalModel.is_discarded.is_(False),
+                    MessageModel.seq > GroupMembershipIntervalModel.start_seq,
+                    MessageModel.created_at >= GroupMembershipIntervalModel.start_at,
+                    or_(
+                        GroupMembershipIntervalModel.end_seq.is_(None),
+                        MessageModel.seq <= GroupMembershipIntervalModel.end_seq,
+                    ),
+                )
+            )
+        else:
+            member_visibility_cond = or_(
+                ConversationMemberModel.joined_after_seq.is_(None),
+                (MessageModel.seq > ConversationMemberModel.joined_after_seq)
+                & (MessageModel.created_at >= ConversationMemberModel.joined_at),
+            )
+
         latest_subquery = (
             select(MessageModel.id)
             .where(MessageModel.conversation_id == conversation_id)
@@ -517,13 +596,7 @@ class MessagingRepository:
                     ),
                 )
             )
-            .where(
-                or_(
-                    ConversationMemberModel.joined_after_seq.is_(None),
-                    (MessageModel.seq > ConversationMemberModel.joined_after_seq)
-                    & (MessageModel.created_at >= ConversationMemberModel.joined_at),
-                )
-            )
+            .where(member_visibility_cond)
             .order_by(MessageModel.created_at.desc(), MessageModel.seq.desc())
             .limit(1)
             .lateral("latest_msg")
@@ -545,20 +618,28 @@ class MessagingRepository:
                 )
             )
         ).all()
+        intervals_by_user: dict[UUID, tuple[VisibilityInterval, ...]] = {}
+        if is_group and member_rows:
+            intervals_by_user = await self._load_group_intervals_by_user(
+                conversation_id=conversation_id,
+                user_ids=[m.user_id for m in member_rows],
+            )
         recipient_ids: list[UUID] = []
         latest_for_viewers: set[UUID] = set()
         for member in member_rows:
             viewer_id: UUID = member.user_id
             if isolated_to_sender and viewer_id != sender_id:
                 continue
-            cleared_seq = member.cleared_before_seq if member.cleared_before_seq is not None else 0
-            if member.cleared_at is not None and (message_created_at, message_seq) <= (
-                member.cleared_at,
-                cleared_seq,
-            ):
-                continue
-            if member.joined_after_seq is not None and (
-                message_seq <= member.joined_after_seq or message_created_at < member.joined_at
+            if not is_message_row_visible_to_viewer(
+                viewer_id=viewer_id,
+                message_seq=message_seq,
+                message_created_at=message_created_at,
+                visible_only_to_user_id=sender_id if isolated_to_sender else None,
+                cleared_at=member.cleared_at,
+                cleared_before_seq=member.cleared_before_seq,
+                joined_at=member.joined_at,
+                joined_after_seq=member.joined_after_seq,
+                visibility_intervals=intervals_by_user.get(viewer_id) if is_group else None,
             ):
                 continue
             recipient_ids.append(viewer_id)
@@ -607,6 +688,7 @@ class MessagingRepository:
             cleared_before_seq=visibility.cleared_before_seq,
             joined_at=visibility.joined_at,
             joined_after_seq=visibility.joined_after_seq,
+            visibility_intervals=visibility.visibility_intervals,
         )
         quoted_snippet = (
             None
@@ -662,18 +744,16 @@ class MessagingRepository:
         if row.kind == "system_notice":
             raise MessageModificationForbiddenError()
 
-        if row.visible_only_to_user_id is not None and row.visible_only_to_user_id != viewer_id:
-            raise MessageNotFoundError()
-        if visibility.cleared_at is not None:
-            cleared_seq = (
-                visibility.cleared_before_seq if visibility.cleared_before_seq is not None else 0
-            )
-            if (row.created_at, row.seq) <= (visibility.cleared_at, cleared_seq):
-                raise MessageNotFoundError()
-        if (
-            visibility.joined_after_seq is not None
-            and visibility.joined_at is not None
-            and (row.seq <= visibility.joined_after_seq or row.created_at < visibility.joined_at)
+        if not is_message_row_visible_to_viewer(
+            viewer_id=viewer_id,
+            message_seq=row.seq,
+            message_created_at=row.created_at,
+            visible_only_to_user_id=row.visible_only_to_user_id,
+            cleared_at=visibility.cleared_at,
+            cleared_before_seq=visibility.cleared_before_seq,
+            joined_at=visibility.joined_at,
+            joined_after_seq=visibility.joined_after_seq,
+            visibility_intervals=visibility.visibility_intervals,
         ):
             raise MessageNotFoundError()
 
@@ -761,6 +841,20 @@ class MessagingRepository:
             )
         ).all()
         member_by_id = {row.user_id: row for row in member_rows}
+        conv_type = (
+            await self._session.execute(
+                select(ConversationModel.type).where(ConversationModel.id == conversation_id)
+            )
+        ).scalar_one()
+        is_group = conv_type == "group"
+        intervals_by_user = (
+            await self._load_group_intervals_by_user(
+                conversation_id=conversation_id,
+                user_ids=list(recipient_ids),
+            )
+            if is_group
+            else {}
+        )
         per_viewer: dict[UUID, tuple[UUID, ...]] = {}
         for viewer_id in recipient_ids:
             member = member_by_id.get(viewer_id)
@@ -779,6 +873,7 @@ class MessagingRepository:
                     cleared_before_seq=cleared_before_seq,
                     joined_at=joined_at,
                     joined_after_seq=joined_after_seq,
+                    visibility_intervals=intervals_by_user.get(viewer_id) if is_group else None,
                 ):
                     continue
                 visible_ids.append(reply.id)
