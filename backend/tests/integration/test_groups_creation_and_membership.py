@@ -1790,3 +1790,274 @@ def test_update_group_websocket_events(
             ev = ws.receive_json()
             assert ev["type"] == "message_created"
             assert ev["payload"]["message"]["body"] == "sentinel"
+
+
+@pytest.mark.asyncio
+async def test_get_group_detail_sorting_live_profile_and_access_guards(
+    client: httpx.AsyncClient,
+) -> None:
+    admin_id, admin_headers = await _register_and_login(
+        client,
+        username="DetAdmin",
+        display_name="Zoe Admin",
+        email="det_admin@example.com",
+    )
+    zara_id, _ = await _register_and_login(
+        client,
+        username="DetZara",
+        display_name="Zara Member",
+        email="det_zara@example.com",
+    )
+    alice_id, alice_headers = await _register_and_login(
+        client,
+        username="DetAlice",
+        display_name="Alice Member",
+        email="det_alice@example.com",
+    )
+    _, outsider_headers = await _register_and_login(
+        client,
+        username="DetOutsider",
+        display_name="Outsider",
+        email="det_outsider@example.com",
+    )
+
+    create_res = await client.post(
+        "/api/v1/conversations/groups",
+        headers=admin_headers,
+        json={
+            "name": "Details Group",
+            "description": "Initial group details",
+            "member_ids": [zara_id, alice_id],
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    group_id = create_res.json()["conversation"]["id"]
+
+    # Admin inspects group detail -> Admins first even though "Zoe" > "Alice"
+    admin_detail = await client.get(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=admin_headers,
+    )
+    assert admin_detail.status_code == 200, admin_detail.text
+    body = admin_detail.json()
+    assert body["id"] == group_id
+    assert body["name"] == "Details Group"
+    assert body["description"] == "Initial group details"
+    assert body["active_member_count"] == 3
+    assert body["max_members"] == 100
+    assert body["viewer_role"] == "admin"
+    assert [m["id"] for m in body["members"]] == [admin_id, alice_id, zara_id]
+    assert [m["role"] for m in body["members"]] == ["admin", "member", "member"]
+
+    # Regular member inspects group detail -> viewer_role="member"
+    member_detail = await client.get(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=alice_headers,
+    )
+    assert member_detail.status_code == 200, member_detail.text
+    assert member_detail.json()["viewer_role"] == "member"
+
+    # Live US-04 display_name update reflects immediately with immutable @username
+    profile_res = await client.patch(
+        "/api/v1/users/me",
+        headers=alice_headers,
+        json={"display_name": "Updated Alice"},
+    )
+    assert profile_res.status_code == 200, profile_res.text
+    refreshed = await client.get(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=admin_headers,
+    )
+    assert refreshed.status_code == 200
+    members_after = refreshed.json()["members"]
+    alice_entry = next(m for m in members_after if m["id"] == alice_id)
+    assert alice_entry["display_name"] == "Updated Alice"
+    assert alice_entry["username"] == "DetAlice"
+
+    # Non-member receives 404 conversation_unavailable
+    outsider_res = await client.get(
+        f"/api/v1/conversations/{group_id}/group",
+        headers=outsider_headers,
+    )
+    assert outsider_res.status_code == 404
+    assert outsider_res.json()["error"]["code"] == "conversation_unavailable"
+    assert outsider_res.json()["error"]["message"] == "That conversation is not available."
+
+    # Non-existent and malformed IDs receive identical 404 conversation_unavailable
+    missing_res = await client.get(
+        f"/api/v1/conversations/{uuid4()}/group",
+        headers=admin_headers,
+    )
+    assert missing_res.status_code == 404
+    assert missing_res.json()["error"]["code"] == "conversation_unavailable"
+
+    malformed_res = await client.get(
+        "/api/v1/conversations/not-a-uuid/group",
+        headers=admin_headers,
+    )
+    assert malformed_res.status_code == 404
+    assert malformed_res.json()["error"]["code"] == "conversation_unavailable"
+
+    # DM conversation ID receives 404 conversation_unavailable
+    dm_res = await client.post(
+        "/api/v1/conversations/dm",
+        headers=admin_headers,
+        json={"recipient_id": alice_id},
+    )
+    assert dm_res.status_code == 201
+    dm_id = dm_res.json()["conversation"]["id"]
+    dm_group_res = await client.get(
+        f"/api/v1/conversations/{dm_id}/group",
+        headers=admin_headers,
+    )
+    assert dm_group_res.status_code == 404
+    assert dm_group_res.json()["error"]["code"] == "conversation_unavailable"
+
+    # Unauthenticated request receives 401
+    unauth_res = await client.get(f"/api/v1/conversations/{group_id}/group")
+    assert unauth_res.status_code == 401
+
+
+def test_inactive_member_receives_no_group_ws_events(
+    group_ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+    migrated_database_url: str,
+) -> None:
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    _, tc, _ = group_ws_env
+    admin = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Admin",
+            "username": "inact_admin",
+            "email": "inact_admin@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+    former = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Former",
+            "username": "inact_former",
+            "email": "inact_former@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+    newcomer = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Newcomer",
+            "username": "inact_new",
+            "email": "inact_new@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+    admin_headers = {"Authorization": f"Bearer {admin['access_token']}"}
+    former_headers = {"Authorization": f"Bearer {former['access_token']}"}
+
+    create_res = tc.post(
+        "/api/v1/conversations/groups",
+        headers=admin_headers,
+        json={
+            "name": "Active Scope Group",
+            "member_ids": [former["user"]["id"]],
+        },
+    )
+    assert create_res.status_code == 201
+    group_id = create_res.json()["conversation"]["id"]
+
+    # Simulate Sprint 7 departure: mark former member status='left'
+    async def _mark_former_left() -> None:
+        engine = create_async_engine(migrated_database_url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        """
+                        UPDATE conversation_members
+                        SET status = 'left', left_at = NOW()
+                        WHERE conversation_id = :conv_id AND user_id = :user_id
+                        """
+                    ),
+                    {"conv_id": group_id, "user_id": former["user"]["id"]},
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_mark_former_left())
+
+    # Former member gets 404 on GET /group in 008 (active members only)
+    assert (
+        tc.get(f"/api/v1/conversations/{group_id}/group", headers=former_headers).status_code == 404
+    )
+
+    admin_ticket = tc.post("/api/v1/auth/ws-ticket", headers=admin_headers).json()["ticket"]
+    former_ticket = tc.post("/api/v1/auth/ws-ticket", headers=former_headers).json()["ticket"]
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={admin_ticket}",
+            headers={"origin": _ALLOWED_ORIGIN},
+        ) as ws_admin,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={former_ticket}",
+            headers={"origin": _ALLOWED_ORIGIN},
+        ) as ws_former,
+    ):
+        assert ws_admin.receive_json()["type"] == "connected"
+        assert ws_former.receive_json()["type"] == "connected"
+
+        # 1. Rename
+        assert (
+            tc.patch(
+                f"/api/v1/conversations/{group_id}/group",
+                headers=admin_headers,
+                json={"name": "Active Scope Renamed"},
+            ).status_code
+            == 200
+        )
+        assert ws_admin.receive_json()["type"] == "group_updated"
+
+        # 2. Add member
+        assert (
+            tc.post(
+                f"/api/v1/conversations/{group_id}/members",
+                headers=admin_headers,
+                json={"user_ids": [newcomer["user"]["id"]]},
+            ).status_code
+            == 200
+        )
+        assert ws_admin.receive_json()["type"] == "group_members_added"
+
+        # 3. Send message
+        assert (
+            tc.post(
+                f"/api/v1/conversations/{group_id}/messages",
+                headers=admin_headers,
+                json={"body": "post-departure message"},
+            ).status_code
+            == 201
+        )
+        assert ws_admin.receive_json()["type"] == "message_created"
+
+        # Trigger a DM from admin to former as a sentinel so we prove former received 0 group events
+        dm_res = tc.post(
+            "/api/v1/conversations/dm",
+            headers=admin_headers,
+            json={"recipient_id": former["user"]["id"]},
+        )
+        assert dm_res.status_code == 201
+        dm_id = dm_res.json()["conversation"]["id"]
+        assert (
+            tc.post(
+                f"/api/v1/conversations/{dm_id}/messages",
+                headers=admin_headers,
+                json={"body": "sentinel dm"},
+            ).status_code
+            == 201
+        )
+        sentinel = ws_former.receive_json()
+        assert sentinel["type"] == "message_created"
+        assert sentinel["payload"]["message"]["conversation_id"] == dm_id
+        assert sentinel["payload"]["message"]["body"] == "sentinel dm"

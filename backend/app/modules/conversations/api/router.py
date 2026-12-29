@@ -22,6 +22,7 @@ from app.modules.conversations.api.schemas import (
     ConversationSummaryResponse,
     CreateGroupRequest,
     CreateGroupResponse,
+    GroupDetailResponse,
     HideConversationResponse,
     MarkReadRequest,
     MarkReadResponse,
@@ -136,6 +137,24 @@ async def get_conversation(
         raw_conversation_id=conversation_id,
     )
     return ConversationSummaryResponse.from_entity(summary)
+
+
+@conversations_router.get(
+    "/{conversation_id}/group",
+    response_model=GroupDetailResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_group_detail(
+    conversation_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> GroupDetailResponse:
+    service = ConversationsService(session=session)
+    detail = await service.get_group_detail(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+    )
+    return GroupDetailResponse.from_entity(detail)
 
 
 @conversations_router.patch(

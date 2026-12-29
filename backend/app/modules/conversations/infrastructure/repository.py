@@ -15,10 +15,12 @@ from app.modules.accounts.domain.entities import (
 )
 from app.modules.conversations.application.cursor import encode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
+    GROUP_MAX_MEMBERS,
     ClearConversationResult,
     CombinedSearchResult,
     ConversationPage,
     ConversationSummary,
+    GroupDetail,
     GroupMemberEntry,
     GroupRole,
     HideConversationResult,
@@ -1154,6 +1156,50 @@ class ConversationsRepository:
             )
             for row in rows
         ]
+
+    async def get_group_detail(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> GroupDetail | None:
+        conv_stmt = text(
+            """
+            SELECT
+                c.id AS id,
+                c.group_name AS group_name,
+                c.group_description AS group_description,
+                c.created_at AS created_at,
+                cm.role AS viewer_role
+            FROM conversations c
+            JOIN conversation_members cm
+              ON cm.conversation_id = c.id
+             AND cm.user_id = :user_id
+             AND cm.status = 'active'
+            WHERE c.id = :conversation_id
+              AND c.type = 'group'
+            """
+        )
+        row = (
+            await self._session.execute(
+                conv_stmt,
+                {"conversation_id": conversation_id, "user_id": user_id},
+            )
+        ).one_or_none()
+        if row is None or row.group_name is None:
+            return None
+
+        members = await self.get_group_members_sorted(conversation_id=conversation_id)
+        return GroupDetail(
+            id=row.id,
+            name=row.group_name,
+            description=row.group_description,
+            created_at=row.created_at,
+            active_member_count=len(members),
+            max_members=GROUP_MAX_MEMBERS,
+            viewer_role=row.viewer_role,
+            members=members,
+        )
 
     async def create_group(
         self,

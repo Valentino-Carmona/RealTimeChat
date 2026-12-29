@@ -23,6 +23,7 @@ import {
   type ConversationActionMenuItem,
 } from "@/features/conversations/components/ConversationActionMenu";
 import { CreateGroupModal } from "@/features/conversations/components/CreateGroupModal";
+import { GroupDetailsDrawer } from "@/features/conversations/components/GroupDetailsDrawer";
 import type { DirectoryUserEntry, SidebarFilter } from "@/features/conversations/types";
 import {
   flattenMessagePages,
@@ -135,6 +136,7 @@ export function AppShell({
     conversationId: string;
   } | null>(null);
   const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false);
+  const [isGroupDetailsOpen, setIsGroupDetailsOpen] = useState(false);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isSidebarMenuOpen, setIsSidebarMenuOpen] = useState(false);
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
@@ -163,6 +165,7 @@ export function AppShell({
     clearDialogConversation !== null ||
     blockDialogTarget !== null ||
     isProfilePopoverOpen ||
+    isGroupDetailsOpen ||
     isActionMenuOpen ||
     isSidebarMenuOpen ||
     isCreateGroupOpen ||
@@ -811,6 +814,7 @@ export function AppShell({
   useEffect(() => {
     setShowMediaRejectedNotice(false);
     setIsProfilePopoverOpen(false);
+    setIsGroupDetailsOpen(false);
     setBlockDialogTarget(null);
   }, [activeConversationId]);
 
@@ -1218,6 +1222,12 @@ export function AppShell({
               onOpenProfile={
                 activeConversation.type !== "group" ? handleOpenProfile : undefined
               }
+              isGroupDetailsOpen={isGroupDetailsOpen}
+              onOpenGroupDetails={
+                activeConversation.type === "group"
+                  ? () => setIsGroupDetailsOpen(true)
+                  : undefined
+              }
               profilePopover={activeProfilePopover}
               searchToggleButton={activeSearchToggleButton}
               searchBar={activeSearchBar}
@@ -1250,6 +1260,12 @@ export function AppShell({
           identityTriggerRef={identityTriggerRef}
           isProfilePopoverOpen={isProfilePopoverOpen}
           onOpenProfile={activeConversation.type !== "group" ? handleOpenProfile : undefined}
+          isGroupDetailsOpen={isGroupDetailsOpen}
+          onOpenGroupDetails={
+            activeConversation.type === "group"
+              ? () => setIsGroupDetailsOpen(true)
+              : undefined
+          }
           profilePopover={activeProfilePopover}
           backButton={mobileBackButton}
           searchToggleButton={activeSearchToggleButton}
@@ -1300,6 +1316,13 @@ export function AppShell({
         onCreated={(conversation) => {
           handleSelectConversation(conversation.id);
         }}
+      />
+
+      <GroupDetailsDrawer
+        open={isGroupDetailsOpen && activeConversation?.type === "group"}
+        conversationId={activeConversation?.type === "group" ? activeConversation.id : null}
+        restoreFocusRef={identityTriggerRef}
+        onClose={() => setIsGroupDetailsOpen(false)}
       />
 
       <ClearConversationDialog
