@@ -9,9 +9,11 @@ import {
 import { createPortal } from "react-dom";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useAuthStore } from "@/lib/auth-store";
 import { useGroupDetailQuery } from "@/features/conversations/api";
 import { AddGroupMembersView } from "@/features/conversations/components/AddGroupMembersView";
 import { EditGroupForm } from "@/features/conversations/components/EditGroupForm";
+import { GroupMemberActionMenu } from "@/features/conversations/components/GroupMemberActionMenu";
 import { ApiError } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
@@ -39,7 +41,9 @@ export function GroupDetailsDrawer({
   const previousFocusedRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
 
+  const currentUserId = useAuthStore((state) => state.user?.id ?? null);
   const [view, setView] = useState<DrawerView>("details");
+  const [memberActionError, setMemberActionError] = useState<string | null>(null);
 
   const groupQuery = useGroupDetailQuery(conversationId, {
     enabled: open && conversationId !== null,
@@ -47,6 +51,7 @@ export function GroupDetailsDrawer({
 
   useEffect(() => {
     setView("details");
+    setMemberActionError(null);
   }, [conversationId, open]);
 
   useEffect(() => {
@@ -235,6 +240,11 @@ export function GroupDetailsDrawer({
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     Members
                   </h4>
+                  {memberActionError && (
+                    <Alert variant="destructive" role="alert">
+                      {memberActionError}
+                    </Alert>
+                  )}
                   <ul className="flex flex-col divide-y divide-border">
                     {group.members.map((member) => {
                       const isMemberAdmin = member.role === "admin";
@@ -261,6 +271,17 @@ export function GroupDetailsDrawer({
                           >
                             {isMemberAdmin ? "Admin" : "Regular Member"}
                           </span>
+                          {isAdmin && currentUserId !== null && (
+                            <GroupMemberActionMenu
+                              conversationId={group.id}
+                              groupName={group.name}
+                              member={member}
+                              viewerRole={group.viewer_role}
+                              currentUserId={currentUserId}
+                              onActionStart={() => setMemberActionError(null)}
+                              onError={(message) => setMemberActionError(message)}
+                            />
+                          )}
                         </li>
                       );
                     })}
