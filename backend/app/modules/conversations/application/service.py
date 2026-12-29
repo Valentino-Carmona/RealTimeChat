@@ -658,8 +658,6 @@ class ConversationsService:
             current_last_message_at=current_last_message_at,
             now_utc=now_utc,
         )
-        await self._session.commit()
-
         members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
         remaining_active_ids = [member.id for member in members]
         remaining_roles: dict[UUID, GroupRole] = {member.id: member.role for member in members}
@@ -679,6 +677,7 @@ class ConversationsService:
         )
         if removed_summary is None:
             raise ConversationUnavailableError()
+        await self._session.commit()
 
         if self._realtime_broker is not None:
             notice_payload = MessageItemPayload(
@@ -868,8 +867,6 @@ class ConversationsService:
             current_last_message_at=current_last_message_at,
             now_utc=now_utc,
         )
-        await self._session.commit()
-
         members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
         remaining_active_ids = [member.id for member in members]
         remaining_roles_after: dict[UUID, GroupRole] = {
@@ -881,6 +878,7 @@ class ConversationsService:
         )
         if departed_summary is None:
             raise ConversationUnavailableError()
+        await self._session.commit()
 
         if self._realtime_broker is not None:
             left_notice_payload = MessageItemPayload(
@@ -1125,14 +1123,13 @@ class ConversationsService:
             current_last_message_at=current_last_message_at,
             now_utc=now_utc,
         )
-        await self._session.commit()
-
         members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
         roles_after: dict[UUID, GroupRole] = {m.id: m.role for m in members}
         active_member_ids = [m.id for m in members]
         target_entry = next((m for m in members if m.id == target_user_id), None)
         if target_entry is None:
             raise GroupMemberNotActiveError()
+        await self._session.commit()
 
         viewer_role_after: GroupRole = roles_after.get(current_user_id, "member")
         group_detail = GroupDetail(
