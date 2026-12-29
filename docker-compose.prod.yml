@@ -36,6 +36,9 @@ services:
       dockerfile: Dockerfile
     container_name: realtimechat-prod-backend
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -77,6 +80,11 @@ services:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:?VITE_API_BASE_URL must be set}
     container_name: realtimechat-prod-frontend
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
     security_opt:
       - no-new-privileges:true
     cap_drop:
