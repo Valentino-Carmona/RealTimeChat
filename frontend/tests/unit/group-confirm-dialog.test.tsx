@@ -57,13 +57,13 @@ describe("GroupConfirmDialog", () => {
       />,
     );
 
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
-    expect(screen.getByText("Remove member?")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByText("Remove member?")).toBeTruthy();
     expect(
       screen.getByText(
         "Remove Marco from Engineering? They will no longer receive new messages from this group.",
       ),
-    ).toBeInTheDocument();
+    ).toBeTruthy();
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     const confirmBtn = screen.getByRole("button", { name: "Remove" });
     expect(cancelBtn.className).toContain("min-h-11");
@@ -81,14 +81,14 @@ describe("GroupConfirmDialog", () => {
       />,
     );
 
-    expect(screen.getByText("Leave group?")).toBeInTheDocument();
+    expect(screen.getByText("Leave group?")).toBeTruthy();
     expect(
       screen.getByText(
         "Leave Engineering? You will no longer receive new messages, and you can still read past history until you remove it from your sidebar.",
       ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Leave group" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Leave group" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
   it("renders exact copy for remove_from_sidebar variant", () => {
@@ -102,14 +102,14 @@ describe("GroupConfirmDialog", () => {
       />,
     );
 
-    expect(screen.getByText("Remove group from sidebar?")).toBeInTheDocument();
+    expect(screen.getByText("Remove group from sidebar?")).toBeTruthy();
     expect(
       screen.getByText(
         "Remove Engineering from your sidebar? Your past history for this group will be permanently discarded if you are added back later.",
       ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Remove from sidebar" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove from sidebar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
   it("traps focus, handles Escape/backdrop/Cancel as no-op, and restores focus", async () => {
@@ -123,24 +123,24 @@ describe("GroupConfirmDialog", () => {
 
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     const confirmBtn = screen.getByRole("button", { name: "Remove" });
-    expect(cancelBtn).toHaveFocus();
+    expect(document.activeElement).toBe(cancelBtn);
 
     await user.tab();
-    expect(confirmBtn).toHaveFocus();
+    expect(document.activeElement).toBe(confirmBtn);
 
     await user.tab();
-    expect(cancelBtn).toHaveFocus();
+    expect(document.activeElement).toBe(cancelBtn);
 
     await user.keyboard("{Escape}");
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
-    expect(trigger).toHaveFocus();
+    expect(document.activeElement).toBe(trigger);
 
     await user.click(trigger);
     await user.click(screen.getByTestId("group-confirm-dialog-backdrop"));
     expect(onCancel).toHaveBeenCalledTimes(2);
     expect(onConfirm).not.toHaveBeenCalled();
-    expect(trigger).toHaveFocus();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("disables controls and ignores Escape/backdrop when isPending", async () => {
@@ -158,9 +158,10 @@ describe("GroupConfirmDialog", () => {
       />,
     );
 
-    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
-    expect(cancelBtn).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Leaving..." })).toBeDisabled();
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    const confirmBtn = screen.getByRole("button", { name: "Leaving..." }) as HTMLButtonElement;
+    expect(cancelBtn.disabled).toBe(true);
+    expect(confirmBtn.disabled).toBe(true);
 
     await user.keyboard("{Escape}");
     await user.click(screen.getByTestId("group-confirm-dialog-backdrop"));
