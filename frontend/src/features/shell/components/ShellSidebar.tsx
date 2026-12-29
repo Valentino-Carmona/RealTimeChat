@@ -249,10 +249,12 @@ export function ShellSidebar({
                       previewText = rawPreview;
                     } else if (conversation.lastMessageIsDeleted) {
                       previewText = "This message was deleted";
-                    } else if (conversation.lastMessageSenderId === user.id) {
-                      previewText = `You: ${rawPreview}`;
-                    } else if (conversation.lastMessageSenderDisplayName) {
-                      previewText = `${conversation.lastMessageSenderDisplayName}: ${rawPreview}`;
+                    } else if (conversation.lastMessageKind === "user_message") {
+                      if (conversation.lastMessageSenderId === user.id) {
+                        previewText = `You: ${rawPreview}`;
+                      } else if (conversation.lastMessageSenderDisplayName) {
+                        previewText = `${conversation.lastMessageSenderDisplayName}: ${rawPreview}`;
+                      }
                     }
                   } else if (
                     !conversation.lastMessageIsDeleted &&
