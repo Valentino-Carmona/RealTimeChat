@@ -21,7 +21,7 @@
 
 **Purpose**: Confirm clean schema head (`0011_groups_creation_membership`) and existing test harness readiness before modifying models or adding migration `0012`.
 
-- [ ] T001 Verify local PostgreSQL, Alembic head (`0011_groups_creation_membership`), and clean baseline test execution via `backend/alembic/versions/0011_groups_creation_and_membership.py` and `backend/tests/conftest.py` (covers `plan.md` Technical Context)
+- [X] T001 Verify local PostgreSQL, Alembic head (`0011_groups_creation_membership`), and clean baseline test execution via `backend/alembic/versions/0011_groups_creation_and_membership.py` and `backend/tests/conftest.py` (covers `plan.md` Technical Context)
 
 ---
 
