@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONVERSATIONS_QUERY_KEY, GROUP_DETAIL_QUERY_KEY } from "@/features/conversations/api";
 import { AddGroupMembersView } from "@/features/conversations/components/AddGroupMembersView";
 import { EditGroupForm } from "@/features/conversations/components/EditGroupForm";
+import { GroupDetailsDrawer } from "@/features/conversations/components/GroupDetailsDrawer";
 import type { GroupDetailResponse } from "@/features/conversations/types";
+import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
+import type { ConversationSummary } from "@/features/shell/conversation-data";
 import { useAuthStore } from "@/lib/auth-store";
 
 const ADMIN_USER = {
@@ -538,5 +541,231 @@ describe("EditGroupForm", () => {
     expect(alert.textContent).toContain("Only group Admins can perform this action.");
     expect(nameInput.value).toBe("Attempted Rename");
     expect(onSaved).not.toHaveBeenCalled();
+  });
+});
+
+function makeGroupConversation(
+  overrides: Partial<ConversationSummary> = {},
+): ConversationSummary {
+  return {
+    id: "grp-1",
+    title: "Study Group",
+    type: "group",
+    effectiveActivityAt: "2026-12-29T10:00:00Z",
+    lastMessagePreview: "Elena created the group",
+    lastMessageSenderId: "u-admin",
+    lastMessageKind: "system_notice",
+    unreadCount: 0,
+    groupDescription: "Weekly prep",
+    activeMemberCount: 2,
+    viewerRole: "admin",
+    ...overrides,
+  };
+}
+
+describe("GroupDetailsDrawer", () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      user: ADMIN_USER,
+      accessToken: "test-token",
+      status: "authenticated",
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    useAuthStore.getState().reset();
+  });
+
+  it("renders group metadata, member count, role badges, and Admin-only actions", async () => {
+    const group = makeGroup({ description: null, active_member_count: 2 });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockJsonResponse(group));
+
+    const triggerRef = { current: null as HTMLButtonElement | null };
+    const onClose = vi.fn();
+    renderWithProviders(
+      <>
+        <button ref={triggerRef} type="button">
+          Trigger
+        </button>
+        <GroupDetailsDrawer
+          open
+          conversationId="grp-1"
+          restoreFocusRef={triggerRef}
+          onClose={onClose}
+        />
+      </>,
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toBeTruthy();
+    expect(await screen.findByText("Study Group")).toBeTruthy();
+    expect(screen.getByText("No description set.")).toBeTruthy();
+    expect(screen.getByText("2 / 100 members")).toBeTruthy();
+    expect(screen.getByText("Elena")).toBeTruthy();
+    expect(screen.getByText("@elena")).toBeTruthy();
+    expect(screen.getByText("Admin")).toBeTruthy();
+    expect(screen.getByText("Marco")).toBeTruthy();
+    expect(screen.getByText("@marco")).toBeTruthy();
+    expect(screen.getByText("Regular Member")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit group" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add members" })).toBeTruthy();
+  });
+
+  it("hides Edit group and Add members buttons for a Regular Member", async () => {
+    const group = makeGroup({ viewer_role: "member" });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockJsonResponse(group));
+
+    renderWithProviders(
+      <GroupDetailsDrawer open conversationId="grp-1" onClose={vi.fn()} />,
+    );
+
+    await screen.findByText("Study Group");
+    expect(screen.queryByRole("button", { name: "Edit group" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add members" })).toBeNull();
+  });
+
+  it("disables Add members button with limit note when group has 100 active members", async () => {
+    const group = makeGroup({ active_member_count: 100, max_members: 100 });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(mockJsonResponse(group));
+
+    renderWithProviders(
+      <GroupDetailsDrawer open conversationId="grp-1" onClose={vi.fn()} />,
+    );
+
+    await screen.findByText("100 / 100 members");
+    const addBtn = screen.getByRole("button", { name: "Add members" }) as HTMLButtonElement;
+    expect(addBtn.disabled).toBe(true);
+    expect(screen.getByText("This group has reached its 100-member limit.")).toBeTruthy();
+  });
+
+  it("updates live without reload when the group detail cache changes", async () => {
+    const qc = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+        mutations: { retry: false },
+      },
+    });
+    const initial = makeGroup({ name: "Study Group", description: "Old desc" });
+    qc.setQueryData([...GROUP_DETAIL_QUERY_KEY, "grp-1"], initial);
+
+    renderWithProviders(
+      <GroupDetailsDrawer open conversationId="grp-1" onClose={vi.fn()} />,
+      qc,
+    );
+
+    expect(screen.getByText("Study Group")).toBeTruthy();
+    expect(screen.getByText("Old desc")).toBeTruthy();
+
+    qc.setQueryData<GroupDetailResponse>([...GROUP_DETAIL_QUERY_KEY, "grp-1"], {
+      ...initial,
+      name: "Algorithms Study",
+      description: "Updated live desc",
+      active_member_count: 3,
+      members: [
+        ...initial.members,
+        {
+          id: "u-lucia",
+          display_name: "Lucia",
+          username: "lucia",
+          role: "member",
+          joined_at: "2026-12-29T10:05:00Z",
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Algorithms Study")).toBeTruthy();
+      expect(screen.getByText("Updated live desc")).toBeTruthy();
+      expect(screen.getByText("3 / 100 members")).toBeTruthy();
+      expect(screen.getByText("Lucia")).toBeTruthy();
+    });
+  });
+
+  it("switches to EditGroupForm and AddGroupMembersView inline and restores focus on close", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const group = makeGroup();
+    const qc = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+        mutations: { retry: false },
+      },
+    });
+    qc.setQueryData([...GROUP_DETAIL_QUERY_KEY, "grp-1"], group);
+
+    const triggerRef = { current: null as HTMLButtonElement | null };
+    const { rerender } = renderWithProviders(
+      <>
+        <button ref={triggerRef} type="button">
+          Open details
+        </button>
+        <GroupDetailsDrawer
+          open
+          conversationId="grp-1"
+          restoreFocusRef={triggerRef}
+          onClose={onClose}
+        />
+      </>,
+      qc,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit group" }));
+    expect(screen.getByLabelText("Group name")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Group name")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Add members" }));
+    expect(screen.getByLabelText("Search users to add")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByLabelText("Search users to add")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <button ref={triggerRef} type="button">
+            Open details
+          </button>
+          <GroupDetailsDrawer
+            open={false}
+            conversationId="grp-1"
+            restoreFocusRef={triggerRef}
+            onClose={onClose}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(document.activeElement).toBe(triggerRef.current);
+    });
+  });
+
+  it("renders interactive group header trigger without a separate info icon and displays member subtitle", async () => {
+    const user = userEvent.setup();
+    const onOpenGroupDetails = vi.fn();
+
+    renderWithProviders(
+      <ConversationPanel
+        conversation={makeGroupConversation({ activeMemberCount: 3 })}
+        isGroupDetailsOpen={false}
+        onOpenGroupDetails={onOpenGroupDetails}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: "Open group details for Study Group",
+    });
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("3 members")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /info/i })).toBeNull();
+
+    await user.click(trigger);
+    expect(onOpenGroupDetails).toHaveBeenCalledTimes(1);
   });
 });
