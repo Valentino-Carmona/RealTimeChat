@@ -11,7 +11,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings
-from app.core.rate_limit import GROUP_CREATE_USER_RULE, InMemoryRateLimiter
+from app.core.rate_limit import (
+    GROUP_CREATE_USER_RULE,
+    GROUP_MEMBERS_ADD_USER_RULE,
+    InMemoryRateLimiter,
+)
 from app.main import create_app
 from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 from app.modules.blocking.infrastructure.repository import BlockingRepository
@@ -639,3 +643,503 @@ def test_create_group_delivers_live_ws_event_to_all_initial_members(
         assert ev_bob["payload"]["conversation"]["id"] == created_id
         assert ev_bob["payload"]["conversation"]["viewer_role"] == "member"
         assert ev_bob["payload"]["system_notice"]["body"] == "Elena created the group"
+
+
+@pytest.mark.asyncio
+async def test_add_group_members_single_batch_and_post_join_boundary(
+    client: httpx.AsyncClient,
+) -> None:
+    alice_id, alice_headers = await _register_and_login(
+        client,
+        username="agm_alice",
+        display_name="Elena",
+        email="agm_alice@example.com",
+    )
+    bob_id, bob_headers = await _register_and_login(
+        client,
+        username="agm_bob",
+        display_name="Marco",
+        email="agm_bob@example.com",
+    )
+    carol_id, carol_headers = await _register_and_login(
+        client,
+        username="agm_carol",
+        display_name="Lucia",
+        email="agm_carol@example.com",
+    )
+    dave_id, dave_headers = await _register_and_login(
+        client,
+        username="agm_dave",
+        display_name="Tomas",
+        email="agm_dave@example.com",
+    )
+
+    create_res = await client.post(
+        "/api/v1/conversations/groups",
+        headers=alice_headers,
+        json={"name": "History Group", "member_ids": [bob_id]},
+    )
+    assert create_res.status_code == 201, create_res.text
+    group_id = create_res.json()["conversation"]["id"]
+
+    # Send 5 pre-join messages including a unique searchable keyword
+    pre_join_ids: list[str] = []
+    for idx in range(5):
+        msg_res = await client.post(
+            f"/api/v1/conversations/{group_id}/messages",
+            headers=alice_headers if idx % 2 == 0 else bob_headers,
+            json={"body": f"Secret prejoin_{idx} message"},
+        )
+        assert msg_res.status_code == 201, msg_res.text
+        pre_join_ids.append(msg_res.json()["id"])
+
+    # Admin adds Carol and Dave in one batch -> 1 member_added notice per added user
+    add_res = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=alice_headers,
+        json={"user_ids": [carol_id, dave_id, carol_id]},
+    )
+    assert add_res.status_code == 200, add_res.text
+    add_data = add_res.json()
+    assert add_data["group"]["active_member_count"] == 4
+    assert add_data["group"]["max_members"] == 100
+    assert add_data["group"]["viewer_role"] == "admin"
+    added_ids = {m["id"] for m in add_data["added_members"]}
+    assert added_ids == {carol_id, dave_id}
+    assert all(m["role"] == "member" for m in add_data["added_members"])
+    assert len(add_data["system_notices"]) == 2
+    notice_bodies = {n["body"] for n in add_data["system_notices"]}
+    assert notice_bodies == {"Elena added Lucia", "Elena added Tomas"}
+    assert all(n["kind"] == "system_notice" for n in add_data["system_notices"])
+    assert all(n["system_notice_type"] == "member_added" for n in add_data["system_notices"])
+    assert all(n["sender_id"] == alice_id for n in add_data["system_notices"])
+
+    # Newly added member sees group in sidebar with unread_count == 0
+    carol_groups = await client.get("/api/v1/conversations?filter=groups", headers=carol_headers)
+    assert carol_groups.status_code == 200
+    assert len(carol_groups.json()["items"]) == 1
+    assert carol_groups.json()["items"][0]["id"] == group_id
+    assert carol_groups.json()["items"][0]["viewer_role"] == "member"
+    assert carol_groups.json()["items"][0]["unread_count"] == 0
+
+    # Post-join feed: Carol sees 0 pre-join messages and only the 2 member_added notices
+    carol_feed = await client.get(
+        f"/api/v1/conversations/{group_id}/messages?limit=50",
+        headers=carol_headers,
+    )
+    assert carol_feed.status_code == 200, carol_feed.text
+    carol_feed_data = carol_feed.json()
+    assert carol_feed_data["has_more"] is False
+    assert all("prejoin_" not in item["body"] for item in carol_feed_data["items"])
+    assert {item["system_notice_type"] for item in carol_feed_data["items"]} == {"member_added"}
+
+    # Post-join pagination with before_seq cursor cannot reach pre-join messages
+    first_seq = min(item["seq"] for item in carol_feed_data["items"])
+    older_page = await client.get(
+        f"/api/v1/conversations/{group_id}/messages?before_seq={first_seq}&limit=10",
+        headers=carol_headers,
+    )
+    assert older_page.status_code == 200
+    assert older_page.json()["items"] == []
+
+    # Post-join in-conversation search returns 0 pre-join matches
+    search_pre = await client.get(
+        f"/api/v1/conversations/{group_id}/messages/search?q=prejoin_",
+        headers=carol_headers,
+    )
+    assert search_pre.status_code == 200
+    assert search_pre.json()["total_matches"] == 0
+    assert search_pre.json()["items"] == []
+
+    # Older member replies quoting a pre-join message -> Carol sees suppressed snippet
+    quote_reply = await client.post(
+        f"/api/v1/conversations/{group_id}/messages",
+        headers=alice_headers,
+        json={"body": "Following up on earlier note", "quoted_message_id": pre_join_ids[0]},
+    )
+    assert quote_reply.status_code == 201, quote_reply.text
+
+    carol_after_quote = await client.get(
+        f"/api/v1/conversations/{group_id}/messages",
+        headers=carol_headers,
+    )
+    assert carol_after_quote.status_code == 200
+    reply_for_carol = next(
+        i for i in carol_after_quote.json()["items"] if i["id"] == quote_reply.json()["id"]
+    )
+    assert reply_for_carol["quoted_message"] is not None
+    assert reply_for_carol["quoted_message"]["is_visible_to_viewer"] is False
+    assert reply_for_carol["quoted_message"]["body_snippet"] is None
+
+    # Older member still sees full quoted snippet
+    alice_after_quote = await client.get(
+        f"/api/v1/conversations/{group_id}/messages",
+        headers=alice_headers,
+    )
+    reply_for_alice = next(
+        i for i in alice_after_quote.json()["items"] if i["id"] == quote_reply.json()["id"]
+    )
+    assert reply_for_alice["quoted_message"]["is_visible_to_viewer"] is True
+    assert "prejoin_0" in reply_for_alice["quoted_message"]["body_snippet"]
+
+    # Newly added member CAN search post-join messages
+    search_post = await client.get(
+        f"/api/v1/conversations/{group_id}/messages/search?q=Following",
+        headers=dave_headers,
+    )
+    assert search_post.status_code == 200
+    assert search_post.json()["total_matches"] == 1
+
+
+@pytest.mark.asyncio
+async def test_add_group_members_errors_duplicates_auth_and_permissions(
+    client: httpx.AsyncClient,
+) -> None:
+    alice_id, alice_headers = await _register_and_login(
+        client,
+        username="agmerr_alice",
+        display_name="Alice",
+        email="agmerr_alice@example.com",
+    )
+    bob_id, bob_headers = await _register_and_login(
+        client,
+        username="agmerr_bob",
+        display_name="Bob",
+        email="agmerr_bob@example.com",
+    )
+    carol_id, carol_headers = await _register_and_login(
+        client,
+        username="agmerr_carol",
+        display_name="Carol",
+        email="agmerr_carol@example.com",
+    )
+
+    create_res = await client.post(
+        "/api/v1/conversations/groups",
+        headers=alice_headers,
+        json={"name": "Perm Group", "member_ids": [bob_id]},
+    )
+    assert create_res.status_code == 201
+    group_id = create_res.json()["conversation"]["id"]
+
+    # Unauthenticated -> 401
+    unauth = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        json={"user_ids": [carol_id]},
+    )
+    assert unauth.status_code == 401
+
+    # Non-member -> 404 conversation_unavailable
+    non_member = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=carol_headers,
+        json={"user_ids": [carol_id]},
+    )
+    assert non_member.status_code == 404
+    assert non_member.json()["error"]["code"] == "conversation_unavailable"
+
+    # Regular Member -> 403 group_admin_required
+    reg_member = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=bob_headers,
+        json={"user_ids": [carol_id]},
+    )
+    assert reg_member.status_code == 403
+    assert reg_member.json()["error"]["code"] == "group_admin_required"
+
+    # Empty user_ids -> 422
+    empty = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=alice_headers,
+        json={"user_ids": []},
+    )
+    assert empty.status_code == 422
+
+    # Duplicate active member (bob) and self (alice) -> 409 group_member_already_exists
+    dup_bob = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=alice_headers,
+        json={"user_ids": [bob_id]},
+    )
+    assert dup_bob.status_code == 409
+    assert dup_bob.json()["error"]["code"] == "group_member_already_exists"
+
+    dup_self = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=alice_headers,
+        json={"user_ids": [alice_id]},
+    )
+    assert dup_self.status_code == 409
+    assert dup_self.json()["error"]["code"] == "group_member_already_exists"
+
+    # Non-existent and malformed user IDs -> 400 group_invalid_members
+    missing = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=alice_headers,
+        json={"user_ids": [str(uuid4())]},
+    )
+    assert missing.status_code == 400
+    assert missing.json()["error"]["code"] == "group_invalid_members"
+
+    malformed = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=alice_headers,
+        json={"user_ids": ["not-a-uuid"]},
+    )
+    assert malformed.status_code == 400
+    assert malformed.json()["error"]["code"] == "group_invalid_members"
+
+    # DM conversation ID -> 404 conversation_unavailable
+    dm_res = await client.post(
+        "/api/v1/conversations/dm",
+        headers=alice_headers,
+        json={"recipient_id": bob_id},
+    )
+    assert dm_res.status_code in (200, 201)
+    dm_id = dm_res.json()["conversation"]["id"]
+    on_dm = await client.post(
+        f"/api/v1/conversations/{dm_id}/members",
+        headers=alice_headers,
+        json={"user_ids": [carol_id]},
+    )
+    assert on_dm.status_code == 404
+    assert on_dm.json()["error"]["code"] == "conversation_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_add_group_members_100_cap_atomic_batch_and_concurrent_race(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    import asyncio
+
+    _, alice_headers = await _register_and_login(
+        client,
+        username="agmcap_alice",
+        display_name="Owner",
+        email="agmcap_alice@example.com",
+    )
+    admin2_id, admin2_headers = await _register_and_login(
+        client,
+        username="agmcap_admin2",
+        display_name="CoAdmin",
+        email="agmcap_admin2@example.com",
+    )
+    # Create 99 more users: 96 initial + 3 overflow candidates
+    extra_ids: list[str] = []
+    for i in range(99):
+        uid = await _create_user(db_session, f"agmcap_u{i}")
+        extra_ids.append(str(uid))
+    await db_session.commit()
+
+    # Initial group: alice + admin2 + 96 users = 98 active members
+    create_res = await client.post(
+        "/api/v1/conversations/groups",
+        headers=alice_headers,
+        json={"name": "Cap Group", "member_ids": [admin2_id, *extra_ids[:96]]},
+    )
+    assert create_res.status_code == 201, create_res.text
+    group_id = create_res.json()["conversation"]["id"]
+
+    # Promote admin2 directly in DB so two Admins can race concurrently (US-19 lands in Sprint 7)
+    await db_session.execute(
+        text(
+            """
+            UPDATE conversation_members
+            SET role = 'admin'
+            WHERE conversation_id = :cid AND user_id = :uid
+            """
+        ),
+        {"cid": group_id, "uid": admin2_id},
+    )
+    await db_session.commit()
+
+    overflow_3 = extra_ids[96:99]
+
+    # 98 + 3 = 101 > 100 -> atomic 409 rejection, 0 added
+    batch_fail = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=alice_headers,
+        json={"user_ids": overflow_3},
+    )
+    assert batch_fail.status_code == 409, batch_fail.text
+    assert batch_fail.json()["error"]["code"] == "group_member_limit_reached"
+
+    # Verify still 98 active members
+    cnt_row = await db_session.execute(
+        text(
+            "SELECT COUNT(*)::int FROM conversation_members "
+            "WHERE conversation_id = :cid AND status = 'active'"
+        ),
+        {"cid": group_id},
+    )
+    assert cnt_row.scalar_one() == 98
+
+    # Bring to 99 members
+    to_99 = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=alice_headers,
+        json={"user_ids": [overflow_3[0]]},
+    )
+    assert to_99.status_code == 200, to_99.text
+    assert to_99.json()["group"]["active_member_count"] == 99
+
+    # Concurrent 99+1 race between two Admins adding different users
+    res_a, res_b = await asyncio.gather(
+        client.post(
+            f"/api/v1/conversations/{group_id}/members",
+            headers=alice_headers,
+            json={"user_ids": [overflow_3[1]]},
+        ),
+        client.post(
+            f"/api/v1/conversations/{group_id}/members",
+            headers=admin2_headers,
+            json={"user_ids": [overflow_3[2]]},
+        ),
+    )
+    statuses = sorted([res_a.status_code, res_b.status_code])
+    assert statuses == [200, 409], f"Expected [200, 409], got {statuses}"
+    failed = res_a if res_a.status_code == 409 else res_b
+    assert failed.json()["error"]["code"] == "group_member_limit_reached"
+
+    final_cnt = await db_session.execute(
+        text(
+            "SELECT COUNT(*)::int FROM conversation_members "
+            "WHERE conversation_id = :cid AND status = 'active'"
+        ),
+        {"cid": group_id},
+    )
+    assert final_cnt.scalar_one() == 100
+
+
+@pytest.mark.asyncio
+async def test_add_group_members_rate_limit(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    _, alice_headers = await _register_and_login(
+        client,
+        username="agmrl_alice",
+        display_name="Alice",
+        email="agmrl_alice@example.com",
+    )
+    bob_id, _ = await _register_and_login(
+        client,
+        username="agmrl_bob",
+        display_name="Bob",
+        email="agmrl_bob@example.com",
+    )
+    create_res = await client.post(
+        "/api/v1/conversations/groups",
+        headers=alice_headers,
+        json={"name": "RL Group", "member_ids": [bob_id]},
+    )
+    assert create_res.status_code == 201
+    group_id = create_res.json()["conversation"]["id"]
+
+    user_ids: list[str] = []
+    for i in range(GROUP_MEMBERS_ADD_USER_RULE.max_attempts + 1):
+        uid = await _create_user(db_session, f"agmrl_u{i}")
+        user_ids.append(str(uid))
+    await db_session.commit()
+
+    for i in range(GROUP_MEMBERS_ADD_USER_RULE.max_attempts):
+        res = await client.post(
+            f"/api/v1/conversations/{group_id}/members",
+            headers=alice_headers,
+            json={"user_ids": [user_ids[i]]},
+        )
+        assert res.status_code == 200, res.text
+
+    limited = await client.post(
+        f"/api/v1/conversations/{group_id}/members",
+        headers=alice_headers,
+        json={"user_ids": [user_ids[-1]]},
+    )
+    assert limited.status_code == 429
+    assert limited.headers.get("retry-after") is not None
+
+
+def test_add_group_members_delivers_live_ws_event_to_existing_and_new_members(
+    group_ws_env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = group_ws_env
+    alice = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Elena",
+            "username": "agmws_alice",
+            "email": "agmws_alice@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+    bob = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Marco",
+            "username": "agmws_bob",
+            "email": "agmws_bob@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+    carol = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "display_name": "Lucia",
+            "username": "agmws_carol",
+            "email": "agmws_carol@example.com",
+            "password": "StrongPass123!",
+        },
+    ).json()
+
+    alice_headers = {"Authorization": f"Bearer {alice['access_token']}"}
+    bob_headers = {"Authorization": f"Bearer {bob['access_token']}"}
+    carol_headers = {"Authorization": f"Bearer {carol['access_token']}"}
+
+    create_res = tc.post(
+        "/api/v1/conversations/groups",
+        headers=alice_headers,
+        json={"name": "WS Members Group", "member_ids": [bob["user"]["id"]]},
+    )
+    assert create_res.status_code == 201
+    group_id = create_res.json()["conversation"]["id"]
+
+    alice_ticket = tc.post("/api/v1/auth/ws-ticket", headers=alice_headers).json()["ticket"]
+    bob_ticket = tc.post("/api/v1/auth/ws-ticket", headers=bob_headers).json()["ticket"]
+    carol_ticket = tc.post("/api/v1/auth/ws-ticket", headers=carol_headers).json()["ticket"]
+
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_ticket}",
+            headers={"origin": _ALLOWED_ORIGIN},
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_ticket}",
+            headers={"origin": _ALLOWED_ORIGIN},
+        ) as ws_bob,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={carol_ticket}",
+            headers={"origin": _ALLOWED_ORIGIN},
+        ) as ws_carol,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+        assert ws_carol.receive_json()["type"] == "connected"
+
+        add_res = tc.post(
+            f"/api/v1/conversations/{group_id}/members",
+            headers=alice_headers,
+            json={"user_ids": [carol["user"]["id"]]},
+        )
+        assert add_res.status_code == 200, add_res.text
+
+        for ws, expected_role in ((ws_alice, "admin"), (ws_bob, "member"), (ws_carol, "member")):
+            ev = ws.receive_json()
+            assert ev["v"] == 1
+            assert ev["type"] == "group_members_added"
+            assert ev["payload"]["conversation"]["id"] == group_id
+            assert ev["payload"]["conversation"]["viewer_role"] == expected_role
+            assert ev["payload"]["active_member_count"] == 3
+            assert [m["id"] for m in ev["payload"]["added_members"]] == [carol["user"]["id"]]
+            assert len(ev["payload"]["system_notices"]) == 1
+            assert ev["payload"]["system_notices"][0]["body"] == "Elena added Lucia"
