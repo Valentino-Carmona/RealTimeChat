@@ -162,17 +162,17 @@ class ConversationSnapshotPayload:
 class QuotedMessagePayload:
     id: UUID
     seq: int
-    sender_id: UUID
-    sender_display_name: str
+    sender_id: UUID | None
+    sender_display_name: str | None
     body_snippet: str | None
-    is_deleted: bool
+    is_deleted: bool | None
     is_visible_to_viewer: bool
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": str(self.id),
             "seq": self.seq,
-            "sender_id": str(self.sender_id),
+            "sender_id": None if self.sender_id is None else str(self.sender_id),
             "sender_display_name": self.sender_display_name,
             "body_snippet": self.body_snippet,
             "is_deleted": self.is_deleted,

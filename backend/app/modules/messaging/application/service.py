@@ -207,12 +207,14 @@ class MessagingService:
                         quoted_payload = QuotedMessagePayload(
                             id=record.quoted_message.id,
                             seq=record.quoted_message.seq,
-                            sender_id=record.quoted_message.sender_id,
-                            sender_display_name=record.quoted_message.sender_display_name,
+                            sender_id=record.quoted_message.sender_id if is_visible else None,
+                            sender_display_name=(
+                                record.quoted_message.sender_display_name if is_visible else None
+                            ),
                             body_snippet=(
                                 record.quoted_message.body_snippet if is_visible else None
                             ),
-                            is_deleted=record.quoted_message.is_deleted,
+                            is_deleted=record.quoted_message.is_deleted if is_visible else None,
                             is_visible_to_viewer=is_visible,
                         )
                     message_payload = MessageItemPayload(

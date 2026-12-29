@@ -438,10 +438,10 @@ class MessagingRepository:
                 quoted_record = QuotedMessageRecord(
                     id=row.quoted_id,
                     seq=row.quoted_seq,
-                    sender_id=row.quoted_sender_id,
-                    sender_display_name=row.quoted_sender_display_name,
+                    sender_id=row.quoted_sender_id if is_visible else None,
+                    sender_display_name=row.quoted_sender_display_name if is_visible else None,
                     body_snippet=quoted_snippet,
-                    is_deleted=is_quoted_deleted,
+                    is_deleted=is_quoted_deleted if is_visible else None,
                     is_visible_to_viewer=is_visible,
                 )
 
@@ -612,10 +612,10 @@ class MessagingRepository:
         return QuotedMessageRecord(
             id=quoted_row.id,
             seq=quoted_row.seq,
-            sender_id=quoted_row.sender_id,
-            sender_display_name=quoted_row.display_name,
+            sender_id=quoted_row.sender_id if is_visible else None,
+            sender_display_name=quoted_row.display_name if is_visible else None,
             body_snippet=quoted_snippet,
-            is_deleted=is_quoted_deleted,
+            is_deleted=is_quoted_deleted if is_visible else None,
             is_visible_to_viewer=is_visible,
         )
 
