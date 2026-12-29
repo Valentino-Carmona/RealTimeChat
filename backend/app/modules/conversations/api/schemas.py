@@ -17,6 +17,7 @@ from app.modules.conversations.domain.entities import (
     GroupMemberEntry,
     GroupRole,
     HideConversationResult,
+    MembershipStatus,
     OpenDmResult,
     ReadStateResult,
     UpdateGroupResult,
@@ -107,6 +108,7 @@ class ConversationSummaryResponse(BaseModel):
     group_description: str | None = None
     active_member_count: int | None = None
     viewer_role: GroupRole | None = None
+    membership_status: MembershipStatus | None = None
 
     @classmethod
     def from_entity(cls, entity: ConversationSummary) -> ConversationSummaryResponse:
@@ -136,6 +138,7 @@ class ConversationSummaryResponse(BaseModel):
             group_description=entity.group_description,
             active_member_count=entity.active_member_count,
             viewer_role=entity.viewer_role,
+            membership_status=entity.membership_status,
         )
 
 

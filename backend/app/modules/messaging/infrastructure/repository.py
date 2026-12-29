@@ -558,7 +558,8 @@ class MessagingRepository:
 
         if is_group:
             member_visibility_cond = exists(
-                select(1).where(
+                select(1)
+                .where(
                     GroupMembershipIntervalModel.conversation_id == conversation_id,
                     GroupMembershipIntervalModel.user_id == ConversationMemberModel.user_id,
                     GroupMembershipIntervalModel.is_discarded.is_(False),
@@ -569,6 +570,7 @@ class MessagingRepository:
                         MessageModel.seq <= GroupMembershipIntervalModel.end_seq,
                     ),
                 )
+                .correlate(ConversationMemberModel, MessageModel)
             )
         else:
             member_visibility_cond = or_(
