@@ -108,6 +108,11 @@ class MessageModel(Base):
             postgresql_where=text("quoted_message_id IS NOT NULL"),
         ),
         Index(
+            "idx_messages_system_target_user_id",
+            "system_target_user_id",
+            postgresql_where=text("system_target_user_id IS NOT NULL"),
+        ),
+        Index(
             "idx_messages_body_lower_trgm",
             text("lower(body) gin_trgm_ops"),
             postgresql_using="gin",
@@ -169,7 +174,7 @@ class MessageModel(Base):
     )
     system_target_user_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="RESTRICT"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,
     )
     system_new_group_name: Mapped[str | None] = mapped_column(

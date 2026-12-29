@@ -158,7 +158,7 @@ def upgrade() -> None:
         sa.Column(
             "system_target_user_id",
             postgresql.UUID(as_uuid=True),
-            sa.ForeignKey("users.id", ondelete="RESTRICT"),
+            sa.ForeignKey("users.id", ondelete="CASCADE"),
             nullable=True,
         ),
     )
@@ -255,10 +255,18 @@ def upgrade() -> None:
             WHERE status = 'active'
             """
         )
+        op.execute(
+            """
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_messages_system_target_user_id
+            ON messages (system_target_user_id)
+            WHERE system_target_user_id IS NOT NULL
+            """
+        )
 
 
 def downgrade() -> None:
     with op.get_context().autocommit_block():
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_messages_system_target_user_id")
         op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_conversation_members_active_conv")
         op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_conversations_group_name_lower_trgm")
 
