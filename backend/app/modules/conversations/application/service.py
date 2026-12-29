@@ -30,7 +30,7 @@ from app.modules.accounts.domain.entities import (
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.blocking.domain.ports import BlockingQueryPort
 from app.modules.blocking.infrastructure.repository import BlockingRepository
-from app.modules.conversations.application.cursor import decode_sidebar_cursor
+from app.modules.conversations.domain.cursor import decode_sidebar_cursor
 from app.modules.conversations.domain.entities import (
     GROUP_MAX_MEMBERS,
     AddGroupMembersResult,
@@ -119,6 +119,29 @@ class ConversationsService:
             blocking_queries if blocking_queries is not None else BlockingRepository(session)
         )
         self._realtime_broker = realtime_broker
+
+    async def _publish_realtime_best_effort(
+        self,
+        *,
+        user_id: UUID,
+        event_type: str,
+        conversation_id: UUID,
+        payload: dict[str, object],
+    ) -> None:
+        if self._realtime_broker is None:
+            return
+        try:
+            await self._realtime_broker.publish_to_user(user_id, payload)
+        except Exception:
+            logger.warning(
+                "Post-commit realtime publish failed for %s",
+                event_type,
+                extra={
+                    "event": "realtime_publish_failed",
+                    "event_type": event_type,
+                    "conversation_id": str(conversation_id),
+                },
+            )
 
     def _to_snapshot_payload(self, summary: ConversationSummary) -> ConversationSnapshotPayload:
         return ConversationSnapshotPayload(
@@ -260,50 +283,44 @@ class ConversationsService:
                 system_notice_type="group_created",
             )
             for viewer_id in all_member_ids:
-                try:
-                    viewer_role: GroupRole = "admin" if viewer_id == current_user_id else "member"
-                    viewer_summary = ConversationSummary(
-                        id=summary.id,
-                        type="group",
-                        title=summary.resolved_title,
-                        partner=None,
-                        created_at=summary.created_at,
-                        last_message_at=summary.last_message_at,
-                        effective_activity_at=summary.resolved_effective_activity_at,
-                        last_message_preview=notice_body,
-                        last_message_sender_id=current_user_id,
-                        last_message_sender_display_name=creator_display_name,
-                        last_message_kind="system_notice",
-                        unread_count=0,
-                        first_unread_seq=None,
-                        last_read_seq=None,
-                        is_hidden=False,
-                        is_blocked_by_me=False,
-                        last_message_is_deleted=False,
-                        can_modify_messages=True,
-                        group_description=normalized_description,
-                        active_member_count=len(members),
-                        viewer_role=viewer_role,
-                        membership_status="active",
-                    )
-                    event = build_event_envelope(
-                        "group_created",
-                        GroupCreatedPayload(
-                            conversation=self._to_snapshot_payload(viewer_summary),
-                            system_notice=notice_payload,
-                        ),
-                    )
-                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
-                except Exception:
-                    logger.warning(
-                        "Post-commit realtime publish failed for group_created",
-                        extra={
-                            "event": "realtime_publish_failed",
-                            "event_type": "group_created",
-                            "conversation_id": str(conversation_id),
-                        },
-                    )
-
+                viewer_role: GroupRole = "admin" if viewer_id == current_user_id else "member"
+                viewer_summary = ConversationSummary(
+                    id=summary.id,
+                    type="group",
+                    title=summary.resolved_title,
+                    partner=None,
+                    created_at=summary.created_at,
+                    last_message_at=summary.last_message_at,
+                    effective_activity_at=summary.resolved_effective_activity_at,
+                    last_message_preview=notice_body,
+                    last_message_sender_id=current_user_id,
+                    last_message_sender_display_name=creator_display_name,
+                    last_message_kind="system_notice",
+                    unread_count=0,
+                    first_unread_seq=None,
+                    last_read_seq=None,
+                    is_hidden=False,
+                    is_blocked_by_me=False,
+                    last_message_is_deleted=False,
+                    can_modify_messages=True,
+                    group_description=normalized_description,
+                    active_member_count=len(members),
+                    viewer_role=viewer_role,
+                    membership_status="active",
+                )
+                event = build_event_envelope(
+                    "group_created",
+                    GroupCreatedPayload(
+                        conversation=self._to_snapshot_payload(viewer_summary),
+                        system_notice=notice_payload,
+                    ),
+                )
+                await self._publish_realtime_best_effort(
+                    user_id=viewer_id,
+                    event_type="group_created",
+                    conversation_id=conversation_id,
+                    payload=event.to_dict(),
+                )
         return CreateGroupResult(
             conversation=summary,
             group=group_detail,
@@ -431,31 +448,25 @@ class ConversationsService:
                 user_ids=active_member_ids,
             )
             for viewer_id in active_member_ids:
-                try:
-                    viewer_summary = summaries_by_user.get(viewer_id)
-                    if viewer_summary is None:
-                        continue
-                    event = build_event_envelope(
-                        "group_members_added",
-                        GroupMembersAddedPayload(
-                            conversation=self._to_snapshot_payload(viewer_summary),
-                            active_member_count=len(members),
-                            added_members=added_payloads,
-                            system_notices=notice_payloads,
-                            effective_activity_at=effective_now,
-                        ),
-                    )
-                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
-                except Exception:
-                    logger.warning(
-                        "Post-commit realtime publish failed for group_members_added",
-                        extra={
-                            "event": "realtime_publish_failed",
-                            "event_type": "group_members_added",
-                            "conversation_id": str(conversation_id),
-                        },
-                    )
-
+                viewer_summary = summaries_by_user.get(viewer_id)
+                if viewer_summary is None:
+                    continue
+                event = build_event_envelope(
+                    "group_members_added",
+                    GroupMembersAddedPayload(
+                        conversation=self._to_snapshot_payload(viewer_summary),
+                        active_member_count=len(members),
+                        added_members=added_payloads,
+                        system_notices=notice_payloads,
+                        effective_activity_at=effective_now,
+                    ),
+                )
+                await self._publish_realtime_best_effort(
+                    user_id=viewer_id,
+                    event_type="group_members_added",
+                    conversation_id=conversation_id,
+                    payload=event.to_dict(),
+                )
         return AddGroupMembersResult(
             group=group_detail,
             added_members=added_members,
@@ -577,17 +588,12 @@ class ConversationsService:
             )
             event_dict = event.to_dict()
             for viewer_id in active_member_ids:
-                try:
-                    await self._realtime_broker.publish_to_user(viewer_id, event_dict)
-                except Exception:
-                    logger.warning(
-                        "Post-commit realtime publish failed for group_updated",
-                        extra={
-                            "event": "realtime_publish_failed",
-                            "event_type": "group_updated",
-                            "conversation_id": str(conversation_id),
-                        },
-                    )
+                await self._publish_realtime_best_effort(
+                    user_id=viewer_id,
+                    event_type="group_updated",
+                    conversation_id=conversation_id,
+                    payload=event_dict,
+                )
 
         return UpdateGroupResult(
             group=group_detail,
@@ -658,8 +664,6 @@ class ConversationsService:
             current_last_message_at=current_last_message_at,
             now_utc=now_utc,
         )
-        await self._session.commit()
-
         members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
         remaining_active_ids = [member.id for member in members]
         remaining_roles: dict[UUID, GroupRole] = {member.id: member.role for member in members}
@@ -679,6 +683,7 @@ class ConversationsService:
         )
         if removed_summary is None:
             raise ConversationUnavailableError()
+        await self._session.commit()
 
         if self._realtime_broker is not None:
             notice_payload = MessageItemPayload(
@@ -693,61 +698,50 @@ class ConversationsService:
                 system_notice_type="member_removed",
             )
             for viewer_id in remaining_active_ids:
-                try:
-                    event = build_event_envelope(
-                        "group_updated",
-                        GroupUpdatedPayload(
-                            conversation_id=conversation_id,
-                            action="member_removed",
-                            group_name=group_name,
-                            group_description=group_description,
-                            read_only_for_viewer=False,
-                            active_member_count=len(members),
-                            viewer_role=remaining_roles[viewer_id],
-                            membership_status="active",
-                            system_notice=notice_payload,
-                            effective_activity_at=effective_now,
-                            affected_user_ids=[target_user_id],
-                        ),
-                    )
-                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
-                except Exception:
-                    logger.warning(
-                        "Post-commit realtime publish failed for group_updated",
-                        extra={
-                            "event": "realtime_publish_failed",
-                            "event_type": "group_updated",
-                            "conversation_id": str(conversation_id),
-                        },
-                    )
-            try:
-                removed_event = build_event_envelope(
+                event = build_event_envelope(
                     "group_updated",
                     GroupUpdatedPayload(
                         conversation_id=conversation_id,
                         action="member_removed",
                         group_name=group_name,
-                        group_description=None,
-                        read_only_for_viewer=True,
-                        active_member_count=None,
-                        viewer_role=None,
-                        membership_status="removed",
+                        group_description=group_description,
+                        read_only_for_viewer=False,
+                        active_member_count=len(members),
+                        viewer_role=remaining_roles[viewer_id],
+                        membership_status="active",
                         system_notice=notice_payload,
                         effective_activity_at=effective_now,
                         affected_user_ids=[target_user_id],
                     ),
                 )
-                await self._realtime_broker.publish_to_user(target_user_id, removed_event.to_dict())
-            except Exception:
-                logger.warning(
-                    "Post-commit realtime publish failed for group_updated",
-                    extra={
-                        "event": "realtime_publish_failed",
-                        "event_type": "group_updated",
-                        "conversation_id": str(conversation_id),
-                    },
+                await self._publish_realtime_best_effort(
+                    user_id=viewer_id,
+                    event_type="group_updated",
+                    conversation_id=conversation_id,
+                    payload=event.to_dict(),
                 )
-
+            removed_event = build_event_envelope(
+                "group_updated",
+                GroupUpdatedPayload(
+                    conversation_id=conversation_id,
+                    action="member_removed",
+                    group_name=group_name,
+                    group_description=None,
+                    read_only_for_viewer=True,
+                    active_member_count=None,
+                    viewer_role=None,
+                    membership_status="removed",
+                    system_notice=notice_payload,
+                    effective_activity_at=effective_now,
+                    affected_user_ids=[target_user_id],
+                ),
+            )
+            await self._publish_realtime_best_effort(
+                user_id=target_user_id,
+                event_type="group_updated",
+                conversation_id=conversation_id,
+                payload=removed_event.to_dict(),
+            )
         return RemoveGroupMemberResult(
             group=group_detail,
             removed_user_id=target_user_id,
@@ -798,21 +792,16 @@ class ConversationsService:
         await self._session.commit()
 
         if self._realtime_broker is not None:
-            try:
-                event = build_event_envelope(
-                    "group_sidebar_removed",
-                    GroupSidebarRemovedPayload(conversation_id=conversation_id),
-                )
-                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
-            except Exception:
-                logger.warning(
-                    "Post-commit realtime publish failed for group_sidebar_removed",
-                    extra={
-                        "event": "realtime_publish_failed",
-                        "event_type": "group_sidebar_removed",
-                        "conversation_id": str(conversation_id),
-                    },
-                )
+            event = build_event_envelope(
+                "group_sidebar_removed",
+                GroupSidebarRemovedPayload(conversation_id=conversation_id),
+            )
+            await self._publish_realtime_best_effort(
+                user_id=current_user_id,
+                event_type="group_sidebar_removed",
+                conversation_id=conversation_id,
+                payload=event.to_dict(),
+            )
 
         return RemoveDepartedGroupResult(conversation_id=conversation_id, removed=True)
 
@@ -868,8 +857,6 @@ class ConversationsService:
             current_last_message_at=current_last_message_at,
             now_utc=now_utc,
         )
-        await self._session.commit()
-
         members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
         remaining_active_ids = [member.id for member in members]
         remaining_roles_after: dict[UUID, GroupRole] = {
@@ -881,6 +868,7 @@ class ConversationsService:
         )
         if departed_summary is None:
             raise ConversationUnavailableError()
+        await self._session.commit()
 
         if self._realtime_broker is not None:
             left_notice_payload = MessageItemPayload(
@@ -895,34 +883,28 @@ class ConversationsService:
                 system_notice_type="member_left",
             )
             # 1. Notify leaver with read_only_for_viewer=True (never exposing promotion)
-            try:
-                leaver_event = build_event_envelope(
-                    "group_updated",
-                    GroupUpdatedPayload(
-                        conversation_id=conversation_id,
-                        action="member_left",
-                        group_name=group_name,
-                        group_description=None,
-                        read_only_for_viewer=True,
-                        active_member_count=None,
-                        viewer_role=None,
-                        membership_status="left",
-                        system_notice=left_notice_payload,
-                        effective_activity_at=effective_now,
-                        affected_user_ids=[current_user_id],
-                    ),
-                )
-                await self._realtime_broker.publish_to_user(current_user_id, leaver_event.to_dict())
-            except Exception:
-                logger.warning(
-                    "Post-commit realtime publish failed for group_updated",
-                    extra={
-                        "event": "realtime_publish_failed",
-                        "event_type": "group_updated",
-                        "conversation_id": str(conversation_id),
-                    },
-                )
-
+            leaver_event = build_event_envelope(
+                "group_updated",
+                GroupUpdatedPayload(
+                    conversation_id=conversation_id,
+                    action="member_left",
+                    group_name=group_name,
+                    group_description=None,
+                    read_only_for_viewer=True,
+                    active_member_count=None,
+                    viewer_role=None,
+                    membership_status="left",
+                    system_notice=left_notice_payload,
+                    effective_activity_at=effective_now,
+                    affected_user_ids=[current_user_id],
+                ),
+            )
+            await self._publish_realtime_best_effort(
+                user_id=current_user_id,
+                event_type="group_updated",
+                conversation_id=conversation_id,
+                payload=leaver_event.to_dict(),
+            )
             # 2. Notify remaining active members of member_left
             for viewer_id in remaining_active_ids:
                 role_at_leave: GroupRole = (
@@ -930,34 +912,28 @@ class ConversationsService:
                     if promoted_user_id is not None and viewer_id == promoted_user_id
                     else remaining_roles_after[viewer_id]
                 )
-                try:
-                    event = build_event_envelope(
-                        "group_updated",
-                        GroupUpdatedPayload(
-                            conversation_id=conversation_id,
-                            action="member_left",
-                            group_name=group_name,
-                            group_description=group_description,
-                            read_only_for_viewer=False,
-                            active_member_count=len(members),
-                            viewer_role=role_at_leave,
-                            membership_status="active",
-                            system_notice=left_notice_payload,
-                            effective_activity_at=effective_now,
-                            affected_user_ids=[current_user_id],
-                        ),
-                    )
-                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
-                except Exception:
-                    logger.warning(
-                        "Post-commit realtime publish failed for group_updated",
-                        extra={
-                            "event": "realtime_publish_failed",
-                            "event_type": "group_updated",
-                            "conversation_id": str(conversation_id),
-                        },
-                    )
-
+                event = build_event_envelope(
+                    "group_updated",
+                    GroupUpdatedPayload(
+                        conversation_id=conversation_id,
+                        action="member_left",
+                        group_name=group_name,
+                        group_description=group_description,
+                        read_only_for_viewer=False,
+                        active_member_count=len(members),
+                        viewer_role=role_at_leave,
+                        membership_status="active",
+                        system_notice=left_notice_payload,
+                        effective_activity_at=effective_now,
+                        affected_user_ids=[current_user_id],
+                    ),
+                )
+                await self._publish_realtime_best_effort(
+                    user_id=viewer_id,
+                    event_type="group_updated",
+                    conversation_id=conversation_id,
+                    payload=event.to_dict(),
+                )
             # 3. Notify remaining active members of automatic Admin promotion if it occurred
             if (
                 promoted_user_id is not None
@@ -978,35 +954,28 @@ class ConversationsService:
                     system_notice_type="member_promoted",
                 )
                 for viewer_id in remaining_active_ids:
-                    try:
-                        promo_event = build_event_envelope(
-                            "group_updated",
-                            GroupUpdatedPayload(
-                                conversation_id=conversation_id,
-                                action="role_promoted",
-                                group_name=group_name,
-                                group_description=group_description,
-                                read_only_for_viewer=False,
-                                active_member_count=len(members),
-                                viewer_role=remaining_roles_after[viewer_id],
-                                membership_status="active",
-                                system_notice=promo_notice_payload,
-                                effective_activity_at=effective_now,
-                                affected_user_ids=[promoted_user_id],
-                            ),
-                        )
-                        await self._realtime_broker.publish_to_user(
-                            viewer_id, promo_event.to_dict()
-                        )
-                    except Exception:
-                        logger.warning(
-                            "Post-commit realtime publish failed for group_updated",
-                            extra={
-                                "event": "realtime_publish_failed",
-                                "event_type": "group_updated",
-                                "conversation_id": str(conversation_id),
-                            },
-                        )
+                    promo_event = build_event_envelope(
+                        "group_updated",
+                        GroupUpdatedPayload(
+                            conversation_id=conversation_id,
+                            action="role_promoted",
+                            group_name=group_name,
+                            group_description=group_description,
+                            read_only_for_viewer=False,
+                            active_member_count=len(members),
+                            viewer_role=remaining_roles_after[viewer_id],
+                            membership_status="active",
+                            system_notice=promo_notice_payload,
+                            effective_activity_at=effective_now,
+                            affected_user_ids=[promoted_user_id],
+                        ),
+                    )
+                    await self._publish_realtime_best_effort(
+                        user_id=viewer_id,
+                        event_type="group_updated",
+                        conversation_id=conversation_id,
+                        payload=promo_event.to_dict(),
+                    )
 
         return LeaveGroupResult(
             departed_summary=departed_summary,
@@ -1125,14 +1094,13 @@ class ConversationsService:
             current_last_message_at=current_last_message_at,
             now_utc=now_utc,
         )
-        await self._session.commit()
-
         members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
         roles_after: dict[UUID, GroupRole] = {m.id: m.role for m in members}
         active_member_ids = [m.id for m in members]
         target_entry = next((m for m in members if m.id == target_user_id), None)
         if target_entry is None:
             raise GroupMemberNotActiveError()
+        await self._session.commit()
 
         viewer_role_after: GroupRole = roles_after.get(current_user_id, "member")
         group_detail = GroupDetail(
@@ -1162,34 +1130,28 @@ class ConversationsService:
                 system_notice_type=notice_type,
             )
             for viewer_id in active_member_ids:
-                try:
-                    event = build_event_envelope(
-                        "group_updated",
-                        GroupUpdatedPayload(
-                            conversation_id=conversation_id,
-                            action=action,
-                            group_name=group_name,
-                            group_description=group_description,
-                            read_only_for_viewer=False,
-                            active_member_count=len(members),
-                            viewer_role=roles_after[viewer_id],
-                            membership_status="active",
-                            system_notice=notice_payload,
-                            effective_activity_at=effective_now,
-                            affected_user_ids=[target_user_id],
-                        ),
-                    )
-                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
-                except Exception:
-                    logger.warning(
-                        "Post-commit realtime publish failed for group_updated",
-                        extra={
-                            "event": "realtime_publish_failed",
-                            "event_type": "group_updated",
-                            "conversation_id": str(conversation_id),
-                        },
-                    )
-
+                event = build_event_envelope(
+                    "group_updated",
+                    GroupUpdatedPayload(
+                        conversation_id=conversation_id,
+                        action=action,
+                        group_name=group_name,
+                        group_description=group_description,
+                        read_only_for_viewer=False,
+                        active_member_count=len(members),
+                        viewer_role=roles_after[viewer_id],
+                        membership_status="active",
+                        system_notice=notice_payload,
+                        effective_activity_at=effective_now,
+                        affected_user_ids=[target_user_id],
+                    ),
+                )
+                await self._publish_realtime_best_effort(
+                    user_id=viewer_id,
+                    event_type="group_updated",
+                    conversation_id=conversation_id,
+                    payload=event.to_dict(),
+                )
         return UpdateGroupMemberRoleResult(
             group=group_detail,
             member=target_entry,
@@ -1259,24 +1221,18 @@ class ConversationsService:
             raise ConversationUnavailableError()
 
         if unhidden and self._realtime_broker is not None:
-            try:
-                event = build_event_envelope(
-                    "dm_unhidden",
-                    DmUnhiddenPayload(
-                        conversation=self._to_snapshot_payload(summary),
-                    ),
-                )
-                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
-            except Exception:
-                logger.warning(
-                    "Post-commit realtime publish failed for dm_unhidden",
-                    extra={
-                        "event": "realtime_publish_failed",
-                        "event_type": "dm_unhidden",
-                        "conversation_id": str(summary.id),
-                    },
-                )
-
+            event = build_event_envelope(
+                "dm_unhidden",
+                DmUnhiddenPayload(
+                    conversation=self._to_snapshot_payload(summary),
+                ),
+            )
+            await self._publish_realtime_best_effort(
+                user_id=current_user_id,
+                event_type="dm_unhidden",
+                conversation_id=summary.id,
+                payload=event.to_dict(),
+            )
         return OpenDmResult(conversation=summary, created=created, unhidden=unhidden)
 
     async def get_conversation(
@@ -1374,22 +1330,16 @@ class ConversationsService:
         await self._session.commit()
 
         if result.changed and self._realtime_broker is not None:
-            try:
-                event = build_event_envelope(
-                    "dm_hidden",
-                    DmHiddenPayload(conversation_id=result.conversation_id),
-                )
-                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
-            except Exception:
-                logger.warning(
-                    "Post-commit realtime publish failed for dm_hidden",
-                    extra={
-                        "event": "realtime_publish_failed",
-                        "event_type": "dm_hidden",
-                        "conversation_id": str(result.conversation_id),
-                    },
-                )
-
+            event = build_event_envelope(
+                "dm_hidden",
+                DmHiddenPayload(conversation_id=result.conversation_id),
+            )
+            await self._publish_realtime_best_effort(
+                user_id=current_user_id,
+                event_type="dm_hidden",
+                conversation_id=result.conversation_id,
+                payload=event.to_dict(),
+            )
         return result
 
     async def clear_conversation(
@@ -1419,28 +1369,22 @@ class ConversationsService:
         await self._session.commit()
 
         if self._realtime_broker is not None:
-            try:
-                event = build_event_envelope(
-                    "dm_cleared",
-                    DmClearedPayload(
-                        conversation_id=result.conversation_id,
-                        cleared_at=result.cleared_at,
-                        cleared_before_seq=result.cleared_before_seq,
-                        last_read_seq=result.last_read_seq,
-                        unread_count=result.unread_count,
-                    ),
-                )
-                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
-            except Exception:
-                logger.warning(
-                    "Post-commit realtime publish failed for dm_cleared",
-                    extra={
-                        "event": "realtime_publish_failed",
-                        "event_type": "dm_cleared",
-                        "conversation_id": str(result.conversation_id),
-                    },
-                )
-
+            event = build_event_envelope(
+                "dm_cleared",
+                DmClearedPayload(
+                    conversation_id=result.conversation_id,
+                    cleared_at=result.cleared_at,
+                    cleared_before_seq=result.cleared_before_seq,
+                    last_read_seq=result.last_read_seq,
+                    unread_count=result.unread_count,
+                ),
+            )
+            await self._publish_realtime_best_effort(
+                user_id=current_user_id,
+                event_type="dm_cleared",
+                conversation_id=result.conversation_id,
+                payload=event.to_dict(),
+            )
         return result
 
     async def get_participant_summaries_for_message(
@@ -1487,28 +1431,22 @@ class ConversationsService:
         await self._session.commit()
 
         if result.advanced and self._realtime_broker is not None:
-            try:
-                event = build_event_envelope(
-                    "read_state_updated",
-                    ReadStateUpdatedPayload(
-                        conversation_id=result.conversation_id,
-                        last_read_seq=result.last_read_seq,
-                        unread_count=result.unread_count,
-                        first_unread_seq=result.first_unread_seq,
-                        last_read_at=result.last_read_at,
-                    ),
-                )
-                await self._realtime_broker.publish_to_user(current_user_id, event.to_dict())
-            except Exception:
-                logger.warning(
-                    "Post-commit realtime publish failed for read_state_updated",
-                    extra={
-                        "event": "realtime_publish_failed",
-                        "event_type": "read_state_updated",
-                        "conversation_id": str(result.conversation_id),
-                    },
-                )
-
+            event = build_event_envelope(
+                "read_state_updated",
+                ReadStateUpdatedPayload(
+                    conversation_id=result.conversation_id,
+                    last_read_seq=result.last_read_seq,
+                    unread_count=result.unread_count,
+                    first_unread_seq=result.first_unread_seq,
+                    last_read_at=result.last_read_at,
+                ),
+            )
+            await self._publish_realtime_best_effort(
+                user_id=current_user_id,
+                event_type="read_state_updated",
+                conversation_id=result.conversation_id,
+                payload=event.to_dict(),
+            )
         return result
 
     async def search_combined(

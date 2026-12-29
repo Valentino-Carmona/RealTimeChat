@@ -28,7 +28,7 @@ import type {
   UpdateGroupRequest,
   UpdateGroupResponse,
 } from "@/features/conversations/types";
-import { getMessagesQueryKey } from "@/features/messaging/api";
+import { getMessagesQueryKey, MESSAGE_SEARCH_QUERY_KEY } from "@/features/messaging/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import type { MessagePageResponse } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
@@ -495,6 +495,18 @@ export function useLeaveGroup(conversationId: string) {
   });
 }
 
+export function purgeDepartedGroupCaches(
+  queryClient: ReturnType<typeof useQueryClient>,
+  conversationId: string,
+): void {
+  removeConversationFromCaches(queryClient, conversationId);
+  queryClient.removeQueries({ queryKey: getMessagesQueryKey(conversationId), exact: true });
+  queryClient.removeQueries({ queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversationId] });
+  queryClient.removeQueries({ queryKey: [...GROUP_DETAIL_QUERY_KEY, conversationId], exact: true });
+  useDraftStore.getState().clearReplyTarget(conversationId);
+  void queryClient.invalidateQueries({ queryKey: COMBINED_SEARCH_QUERY_KEY });
+}
+
 export function useRemoveDepartedGroupFromSidebar() {
   const queryClient = useQueryClient();
 
@@ -507,10 +519,7 @@ export function useRemoveDepartedGroupFromSidebar() {
         },
       ),
     onSuccess: (data) => {
-      removeConversationFromCaches(queryClient, data.conversation_id);
-      queryClient.removeQueries({ queryKey: getMessagesQueryKey(data.conversation_id) });
-      queryClient.removeQueries({ queryKey: ["message-search", data.conversation_id] });
-      void queryClient.invalidateQueries({ queryKey: ["combinedSearch"] });
+      purgeDepartedGroupCaches(queryClient, data.conversation_id);
     },
   });
 }

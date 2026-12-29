@@ -143,7 +143,7 @@ def upgrade() -> None:
         ),
     )
 
-    # Backfill initial open intervals for all existing group members
+    # Backfill initial open intervals for active group members only
     op.execute(
         """
         INSERT INTO group_membership_intervals
@@ -158,6 +158,38 @@ def upgrade() -> None:
         FROM conversation_members cm
         JOIN conversations c ON c.id = cm.conversation_id
         WHERE c.type = 'group'
+          AND cm.status = 'active'
+        """
+    )
+
+    # Backfill closed intervals for pre-existing departed/removed group members
+    op.execute(
+        """
+        INSERT INTO group_membership_intervals
+            (conversation_id, user_id, start_seq, start_at, end_seq, end_at, is_discarded)
+        SELECT cm.conversation_id,
+               cm.user_id,
+               COALESCE(cm.joined_after_seq, 0),
+               cm.joined_at,
+               GREATEST(
+                   COALESCE(cm.joined_after_seq, 0),
+                   COALESCE(
+                       (
+                           SELECT MAX(m.seq)
+                           FROM messages m
+                           WHERE m.conversation_id = cm.conversation_id
+                             AND m.created_at <= cm.left_at
+                       ),
+                       0
+                   )
+               ),
+               GREATEST(cm.left_at, cm.joined_at),
+               FALSE
+        FROM conversation_members cm
+        JOIN conversations c ON c.id = cm.conversation_id
+        WHERE c.type = 'group'
+          AND cm.status IN ('left', 'removed')
+          AND cm.left_at IS NOT NULL
         """
     )
 

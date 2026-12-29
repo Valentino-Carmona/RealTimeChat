@@ -11,6 +11,7 @@ from app.core.rate_limit import (
     DIRECTORY_SEARCH_USER_RULE,
     LOGIN_FAIL_KEY_RULE,
     LOGIN_IP_RULE,
+    PROFILE_UPDATE_USER_RULE,
     RECOVERY_CONFIRM_IP_RULE,
     RECOVERY_REQUEST_EMAIL_RULE,
     RECOVERY_REQUEST_IP_RULE,
@@ -19,7 +20,7 @@ from app.core.rate_limit import (
     REGISTER_IP_RULE,
     RateLimiter,
 )
-from app.modules.accounts.api.schemas import (
+from app.modules.accounts.application.schemas import (
     AuthSessionResponse,
     LoginRequest,
     MessageResponse,
@@ -593,6 +594,13 @@ class AccountsService:
         user_id: UUID,
         payload: UpdateDisplayNameRequest,
     ) -> UserProfile:
+        decision = self._rate_limiter.check(
+            f"profile_update:user:{user_id}",
+            PROFILE_UPDATE_USER_RULE,
+        )
+        if not decision.allowed:
+            raise RateLimitedError(decision.retry_after_seconds)
+
         trimmed, errors = validate_display_name(payload.display_name)
         if errors:
             raise AccountValidationError({"display_name": errors})
