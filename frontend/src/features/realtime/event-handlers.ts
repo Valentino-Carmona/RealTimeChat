@@ -4,18 +4,24 @@ import {
   applyUserUnblockedToCache,
 } from "@/features/blocking/api";
 import {
+  COMBINED_SEARCH_QUERY_KEY,
   CONVERSATIONS_QUERY_KEY,
+  GROUP_DETAIL_QUERY_KEY,
   applyConversationClearedToCaches,
   removeConversationFromCaches,
 } from "@/features/conversations/api";
 import type {
   ConversationListResponse,
   ConversationSummaryResponse,
+  GroupDetailResponse,
+  GroupMemberResponse,
 } from "@/features/conversations/types";
 import { MESSAGE_SEARCH_QUERY_KEY, getMessagesQueryKey } from "@/features/messaging/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
 import type {
+  GroupCreatedEvent,
+  GroupMembersAddedEvent,
   GroupSystemNotice,
   GroupUpdatedEvent,
   MessageCreatedEvent,
@@ -23,6 +29,7 @@ import type {
   MessageEditedEvent,
   ReadStateUpdatedEvent,
   RealtimeConversationSummary,
+  RealtimeMessagePayload,
   RealtimeServerEvent,
 } from "@/features/realtime/types";
 
@@ -38,7 +45,9 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   "user_unblocked",
   "message_edited",
   "message_deleted",
+  "group_created",
   "group_updated",
+  "group_members_added",
 ]);
 
 type ExtendedConversationItem = ConversationSummaryResponse & {
@@ -141,8 +150,22 @@ function hasValidPayload(type: string, payload: unknown): boolean {
         isNonEmptyString(payload.conversation_id) &&
         isNonEmptyString(payload.message_id)
       );
+    case "group_created": {
+      const conv = payload.conversation;
+      const notice = payload.system_notice;
+      return isRecord(conv) && isNonEmptyString(conv.id) && isRecord(notice) && isNonEmptyString(notice.id);
+    }
     case "group_updated":
       return isNonEmptyString(payload.conversation_id) && isNonEmptyString(payload.group_name);
+    case "group_members_added": {
+      const conv = payload.conversation;
+      return (
+        isRecord(conv) &&
+        isNonEmptyString(conv.id) &&
+        typeof payload.active_member_count === "number" &&
+        Array.isArray(payload.added_members)
+      );
+    }
     default:
       return false;
   }
@@ -210,19 +233,21 @@ function matchesFilter(
 }
 
 function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversationItem | null {
-  if (conv.type !== "dm" || !conv.partner) {
+  if (conv.type === "dm" && !conv.partner) {
     return null;
   }
   return {
     id: conv.id,
-    type: "dm",
-    partner: conv.partner,
+    type: conv.type,
+    partner: conv.type === "dm" ? conv.partner : null,
     created_at: conv.created_at,
     last_message_at: conv.last_message_at,
     title: conv.title,
     effective_activity_at: conv.effective_activity_at,
     last_message_preview: conv.last_message_preview,
     last_message_sender_id: conv.last_message_sender_id,
+    last_message_sender_display_name: conv.last_message_sender_display_name ?? null,
+    last_message_kind: conv.last_message_kind ?? null,
     unread_count: conv.unread_count,
     first_unread_seq: conv.first_unread_seq,
     last_read_seq: conv.last_read_seq,
@@ -230,6 +255,9 @@ function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversatio
     is_blocked_by_me: conv.is_blocked_by_me ?? false,
     last_message_is_deleted: conv.last_message_is_deleted ?? false,
     can_modify_messages: conv.can_modify_messages ?? true,
+    group_description: conv.group_description ?? null,
+    active_member_count: conv.active_member_count ?? null,
+    viewer_role: conv.viewer_role ?? null,
   };
 }
 
@@ -319,6 +347,8 @@ function applyMessageCreatedToMessagesCache(
     id: msg.id,
     seq: msg.seq,
     conversation_id: msg.conversation_id,
+    kind: msg.kind ?? "user_message",
+    system_notice_type: msg.system_notice_type ?? null,
     sender_id: msg.sender_id,
     sender_display_name: msg.sender_display_name,
     body: msg.body,
@@ -573,6 +603,238 @@ function applyMessageDeletedToCaches(
   });
 }
 
+function sortGroupMembers(members: readonly GroupMemberResponse[]): GroupMemberResponse[] {
+  return [...members].sort((a, b) => {
+    const roleDiff = (a.role === "admin" ? 0 : 1) - (b.role === "admin" ? 0 : 1);
+    if (roleDiff !== 0) {
+      return roleDiff;
+    }
+    const nameDiff = a.display_name.toLowerCase().localeCompare(b.display_name.toLowerCase());
+    if (nameDiff !== 0) {
+      return nameDiff;
+    }
+    const userDiff = a.username.toLowerCase().localeCompare(b.username.toLowerCase());
+    if (userDiff !== 0) {
+      return userDiff;
+    }
+    return a.id.localeCompare(b.id);
+  });
+}
+
+function isLegacyGroupSystemNotice(
+  notice: RealtimeMessagePayload | GroupSystemNotice,
+): notice is GroupSystemNotice {
+  return "text" in notice && !("body" in notice);
+}
+
+function toMessageItemFromNotice(
+  conversationId: string,
+  notice: RealtimeMessagePayload | GroupSystemNotice,
+): MessageItemResponse {
+  if (isLegacyGroupSystemNotice(notice)) {
+    return {
+      id: notice.id,
+      seq: notice.seq,
+      conversation_id: conversationId,
+      kind: "system_notice",
+      system_notice_type: "group_renamed",
+      sender_id: "",
+      sender_display_name: "",
+      body: notice.text,
+      created_at: notice.created_at,
+      edited_at: null,
+      is_deleted: false,
+      deleted_at: null,
+      quoted_message: null,
+    };
+  }
+  return {
+    id: notice.id,
+    seq: notice.seq,
+    conversation_id: notice.conversation_id,
+    kind: notice.kind ?? "system_notice",
+    system_notice_type: notice.system_notice_type ?? null,
+    sender_id: notice.sender_id,
+    sender_display_name: notice.sender_display_name,
+    body: notice.body,
+    created_at: notice.created_at,
+    edited_at: null,
+    is_deleted: false,
+    deleted_at: null,
+    quoted_message: null,
+  };
+}
+
+function appendMessagesToCache(
+  queryClient: QueryClient,
+  conversationId: string,
+  incoming: readonly MessageItemResponse[],
+): void {
+  if (incoming.length === 0) {
+    return;
+  }
+  const key = getMessagesQueryKey(conversationId);
+  const current = queryClient.getQueryData<InfiniteData<MessagePageResponse, string | undefined>>(
+    key,
+  );
+  if (!current || current.pages.length === 0) {
+    return;
+  }
+  const existingIds = new Set(
+    current.pages.flatMap((page) => page.items.map((item) => item.id)),
+  );
+  const toAppend = incoming.filter((item) => !existingIds.has(item.id));
+  if (toAppend.length === 0) {
+    return;
+  }
+  const firstPage = current.pages[0]!;
+  queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(key, {
+    ...current,
+    pages: [
+      {
+        ...firstPage,
+        items: [...firstPage.items, ...toAppend],
+      },
+      ...current.pages.slice(1),
+    ],
+  });
+}
+
+function applyGroupCreatedToCaches(
+  queryClient: QueryClient,
+  event: GroupCreatedEvent,
+): void {
+  upsertConversationSnapshotInCache(queryClient, event.payload.conversation);
+  appendMessagesToCache(queryClient, event.payload.conversation.id, [
+    toMessageItemFromNotice(event.payload.conversation.id, event.payload.system_notice),
+  ]);
+}
+
+function applyGroupUpdatedToCaches(
+  queryClient: QueryClient,
+  event: GroupUpdatedEvent,
+): void {
+  const {
+    conversation_id,
+    action,
+    group_name,
+    group_description,
+    system_notice,
+    effective_activity_at,
+  } = event.payload;
+  const hasDescription = group_description !== undefined;
+  const noticeText = system_notice
+    ? isLegacyGroupSystemNotice(system_notice)
+      ? system_notice.text
+      : system_notice.body
+    : null;
+
+  const queries = queryClient.getQueriesData<CachedConversationList>({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+  });
+  for (const [queryKey, data] of queries) {
+    if (!data) {
+      continue;
+    }
+    const updateItem = (item: ExtendedConversationItem): ExtendedConversationItem => {
+      if (item.id !== conversation_id) {
+        return item;
+      }
+      return {
+        ...item,
+        title: group_name,
+        ...(hasDescription ? { group_description } : {}),
+        ...(system_notice
+          ? {
+              last_message_preview: noticeText,
+              last_message_kind: "system_notice" as const,
+              last_message_is_deleted: false,
+              last_message_at: system_notice.created_at,
+              effective_activity_at,
+            }
+          : {}),
+      };
+    };
+
+    if (queryKey[1] === "detail") {
+      if (queryKey[2] === conversation_id) {
+        queryClient.setQueryData(
+          queryKey,
+          updateItem(data as unknown as ExtendedConversationItem),
+        );
+      }
+      continue;
+    }
+    if (isInfiniteData(data)) {
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        pages: data.pages.map((page, index) => {
+          const mapped = (page.items as ExtendedConversationItem[]).map(updateItem);
+          return {
+            ...page,
+            items: index === 0 && system_notice ? sortByEffectiveActivity(mapped) : mapped,
+          };
+        }),
+      });
+    } else if ("items" in data && Array.isArray(data.items)) {
+      const mapped = (data.items as ExtendedConversationItem[]).map(updateItem);
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        items: system_notice ? sortByEffectiveActivity(mapped) : mapped,
+      });
+    }
+  }
+
+  const detailKey = [...GROUP_DETAIL_QUERY_KEY, conversation_id] as const;
+  const currentDetail = queryClient.getQueryData<GroupDetailResponse>(detailKey);
+  if (currentDetail) {
+    queryClient.setQueryData<GroupDetailResponse>(detailKey, {
+      ...currentDetail,
+      name: group_name,
+      ...(hasDescription ? { description: group_description } : {}),
+    });
+  }
+
+  if (system_notice) {
+    appendMessagesToCache(queryClient, conversation_id, [
+      toMessageItemFromNotice(conversation_id, system_notice),
+    ]);
+  }
+  if (action === "renamed") {
+    void queryClient.invalidateQueries({ queryKey: COMBINED_SEARCH_QUERY_KEY });
+  }
+}
+
+function applyGroupMembersAddedToCaches(
+  queryClient: QueryClient,
+  event: GroupMembersAddedEvent,
+): void {
+  const { conversation, active_member_count, added_members, system_notices } = event.payload;
+  upsertConversationSnapshotInCache(queryClient, conversation);
+  appendMessagesToCache(
+    queryClient,
+    conversation.id,
+    system_notices.map((notice) => toMessageItemFromNotice(conversation.id, notice)),
+  );
+
+  const detailKey = [...GROUP_DETAIL_QUERY_KEY, conversation.id] as const;
+  const currentDetail = queryClient.getQueryData<GroupDetailResponse>(detailKey);
+  if (currentDetail) {
+    const byId = new Map<string, GroupMemberResponse>();
+    for (const member of currentDetail.members) {
+      byId.set(member.id, member);
+    }
+    for (const member of added_members) {
+      byId.set(member.id, member);
+    }
+    queryClient.setQueryData<GroupDetailResponse>(detailKey, {
+      ...currentDetail,
+      active_member_count,
+      members: sortGroupMembers(Array.from(byId.values())),
+    });
+  }
+}
+
 export function applyRealtimeServerEvent(
   queryClient: QueryClient,
   event: RealtimeServerEvent,
@@ -609,9 +871,17 @@ export function applyRealtimeServerEvent(
     case "user_unblocked":
       applyUserUnblockedToCache(queryClient, event.payload.unblocked_user_id);
       return;
+    case "group_created":
+      applyGroupCreatedToCaches(queryClient, event);
+      return;
+    case "group_updated":
+      applyGroupUpdatedToCaches(queryClient, event);
+      return;
+    case "group_members_added":
+      applyGroupMembersAddedToCaches(queryClient, event);
+      return;
     case "connected":
     case "pong":
-    case "group_updated":
       return;
   }
 }
@@ -677,9 +947,19 @@ export function applyGroupUpdatedSeam(
   event: GroupUpdatedEvent,
 ): SeamGroupState {
   const { group_name, read_only_for_viewer, system_notice, effective_activity_at } = event.payload;
+  const normalizedNotice: GroupSystemNotice | null = system_notice
+    ? isLegacyGroupSystemNotice(system_notice)
+      ? system_notice
+      : {
+          id: system_notice.id,
+          seq: system_notice.seq,
+          text: system_notice.body,
+          created_at: system_notice.created_at,
+        }
+    : null;
   const nextNotices =
-    system_notice && !state.systemNotices.some((notice) => notice.id === system_notice.id)
-      ? [...state.systemNotices, system_notice]
+    normalizedNotice && !state.systemNotices.some((notice) => notice.id === normalizedNotice.id)
+      ? [...state.systemNotices, normalizedNotice]
       : state.systemNotices;
 
   return {

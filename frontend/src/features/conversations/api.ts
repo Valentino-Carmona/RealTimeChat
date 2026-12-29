@@ -26,24 +26,31 @@ import { apiRequest } from "@/lib/api-client";
 export const DIRECTORY_SEARCH_QUERY_KEY = ["directorySearch"] as const;
 export const COMBINED_SEARCH_QUERY_KEY = ["combinedSearch"] as const;
 export const CONVERSATIONS_QUERY_KEY = ["conversations"] as const;
+export const GROUP_DETAIL_QUERY_KEY = ["group-detail"] as const;
 export const DEFAULT_SIDEBAR_PAGE_SIZE = 50;
 
 export function toConversationSummary(dto: ConversationSummaryResponse): ConversationSummary {
+  const isGroup = dto.type === "group";
   return {
     id: dto.id,
-    title: dto.title ?? dto.partner.display_name,
-    partnerId: dto.partner.id,
-    partnerUsername: dto.partner.username,
+    title: dto.title ?? dto.partner?.display_name ?? (isGroup ? "Group" : ""),
+    partnerId: dto.partner?.id,
+    partnerUsername: dto.partner?.username,
     type: dto.type,
     effectiveActivityAt: dto.effective_activity_at ?? dto.last_message_at ?? dto.created_at,
     lastMessagePreview: dto.last_message_preview ?? null,
     lastMessageSenderId: dto.last_message_sender_id ?? null,
+    lastMessageSenderDisplayName: dto.last_message_sender_display_name ?? null,
+    lastMessageKind: dto.last_message_kind ?? null,
     unreadCount: dto.unread_count ?? 0,
     firstUnreadSeq: dto.first_unread_seq ?? null,
     lastReadSeq: dto.last_read_seq ?? null,
     isBlockedByMe: dto.is_blocked_by_me ?? false,
     lastMessageIsDeleted: dto.last_message_is_deleted ?? false,
     canModifyMessages: dto.can_modify_messages ?? true,
+    groupDescription: dto.group_description ?? null,
+    activeMemberCount: dto.active_member_count ?? null,
+    viewerRole: dto.viewer_role ?? null,
   };
 }
 

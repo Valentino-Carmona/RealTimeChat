@@ -399,7 +399,14 @@ describe("realtime event handlers", () => {
     });
 
     expect(
-      queryClient.getQueryData<ConversationListResponse>(["conversations"])?.items[0]?.unread_count,
+      queryClient.getQueryData<ConversationListResponse>(["conversations"])?.items.find(
+        (item) => item.id === "conv-flat",
+      )?.unread_count,
     ).toBe(0);
+    expect(
+      queryClient.getQueryData<ConversationListResponse>(["conversations"])?.items.find(
+        (item) => item.id === "grp-1",
+      )?.type,
+    ).toBe("group");
   });
 });
