@@ -191,6 +191,14 @@ class ConversationMemberModel(Base):
             "departed_last_activity_at IS NULL OR departed_last_activity_at >= joined_at",
             name="ck_conversation_members_departed_activity_after_join",
         ),
+        CheckConstraint(
+            "status = 'active' OR role = 'member'",
+            name="ck_conversation_members_departed_role_member",
+        ),
+        CheckConstraint(
+            "departed_group_name_snapshot IS NULL OR btrim(departed_group_name_snapshot) <> ''",
+            name="ck_conversation_members_departed_name_nonblank",
+        ),
     )
 
     conversation_id: Mapped[UUID] = mapped_column(
@@ -289,6 +297,10 @@ class GroupMembershipIntervalModel(Base):
             "OR (end_seq IS NOT NULL AND end_at IS NOT NULL "
             "AND end_seq >= start_seq AND end_at >= start_at)",
             name="ck_gmi_end_pair",
+        ),
+        CheckConstraint(
+            "NOT (is_discarded = TRUE AND end_seq IS NULL)",
+            name="ck_gmi_discarded_requires_closed",
         ),
         Index(
             "uq_gmi_one_open_interval",
