@@ -702,14 +702,33 @@ class ConversationsRepository:
         joined_after_seq: int | None = member_row.joined_after_seq
 
         max_seq_stmt = text(
-            "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM messages "
-            "WHERE conversation_id = :conversation_id "
-            "AND (visible_only_to_user_id IS NULL OR visible_only_to_user_id = :user_id)"
+            """
+            SELECT COALESCE(MAX(m.seq), 0) AS max_seq
+            FROM messages m
+            WHERE m.conversation_id = :conversation_id
+              AND (m.visible_only_to_user_id IS NULL OR m.visible_only_to_user_id = :user_id)
+              AND (
+                  CAST(:cleared_at AS TIMESTAMPTZ) IS NULL
+                  OR (m.created_at, m.seq) > (CAST(:cleared_at AS TIMESTAMPTZ), :cleared_before_seq)
+              )
+              AND (
+                  CAST(:joined_after_seq AS BIGINT) IS NULL
+                  OR (m.seq > CAST(:joined_after_seq AS BIGINT) AND m.created_at >= :joined_at)
+              )
+            """
         )
         max_seq = int(
             (
                 await self._session.execute(
-                    max_seq_stmt, {"conversation_id": conversation_id, "user_id": user_id}
+                    max_seq_stmt,
+                    {
+                        "conversation_id": conversation_id,
+                        "user_id": user_id,
+                        "cleared_at": cleared_at,
+                        "cleared_before_seq": cleared_before_seq,
+                        "joined_after_seq": joined_after_seq,
+                        "joined_at": joined_at,
+                    },
                 )
             ).scalar_one()
         )
@@ -719,7 +738,11 @@ class ConversationsRepository:
         new_read_at = prev_read_at
         advanced = False
 
-        if max_seq > 0 and effective_seq > 0:
+        if (
+            max_seq > 0
+            and effective_seq > 0
+            and (joined_after_seq is None or effective_seq > joined_after_seq)
+        ):
             prev_coalesced = prev_seq if prev_seq is not None else 0
             if effective_seq > prev_coalesced:
                 update_stmt = text(
