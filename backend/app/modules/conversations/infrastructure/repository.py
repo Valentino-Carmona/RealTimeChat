@@ -1380,3 +1380,93 @@ class ConversationsRepository:
             {"effective_now": effective_now, "conversation_id": conversation_id},
         )
         return effective_now, added_entries, system_notices
+
+    async def update_group(
+        self,
+        *,
+        conversation_id: UUID,
+        actor_id: UUID,
+        actor_display_name: str,
+        new_name: str,
+        new_description: str | None,
+        renamed: bool,
+        description_changed: bool,
+        created_at: datetime,
+        current_last_message_at: datetime | None,
+        now_utc: datetime,
+    ) -> tuple[datetime, tuple[UUID, int, str, datetime] | None]:
+        baseline_ts = current_last_message_at if current_last_message_at is not None else created_at
+        if not renamed and not description_changed:
+            return baseline_ts, None
+
+        if not renamed:
+            await self._session.execute(
+                text(
+                    "UPDATE conversations SET group_description = :group_description "
+                    "WHERE id = :conversation_id"
+                ),
+                {
+                    "group_description": new_description,
+                    "conversation_id": conversation_id,
+                },
+            )
+            return baseline_ts, None
+
+        effective_now = max(now_utc, baseline_ts)
+        await self._session.execute(
+            text(
+                """
+                UPDATE conversations
+                SET group_name = :group_name,
+                    group_description = :group_description,
+                    last_message_at = :effective_now
+                WHERE id = :conversation_id
+                """
+            ),
+            {
+                "group_name": new_name,
+                "group_description": new_description,
+                "effective_now": effective_now,
+                "conversation_id": conversation_id,
+            },
+        )
+        notice_body = format_system_notice_text(
+            notice_type="group_renamed",
+            actor_display_name=actor_display_name,
+            new_group_name=new_name,
+        )
+        notice_row = (
+            await self._session.execute(
+                text(
+                    """
+                    INSERT INTO messages (
+                        conversation_id,
+                        sender_id,
+                        body,
+                        kind,
+                        system_notice_type,
+                        system_new_group_name,
+                        created_at
+                    )
+                    VALUES (
+                        :conversation_id,
+                        :sender_id,
+                        :body,
+                        'system_notice',
+                        'group_renamed',
+                        :new_group_name,
+                        :created_at
+                    )
+                    RETURNING id, seq
+                    """
+                ),
+                {
+                    "conversation_id": conversation_id,
+                    "sender_id": actor_id,
+                    "body": notice_body,
+                    "new_group_name": new_name,
+                    "created_at": effective_now,
+                },
+            )
+        ).one()
+        return effective_now, (notice_row.id, int(notice_row.seq), notice_body, effective_now)

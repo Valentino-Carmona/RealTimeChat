@@ -1625,7 +1625,9 @@ async def test_update_group_rename_description_noop_and_auth(
     member_conv = await client.get(f"/api/v1/conversations/{group_id}", headers=member_headers)
     assert member_conv.status_code == 200
     assert member_conv.json()["title"] == "Algorithms Study"
-    assert member_conv.json()["last_message_preview"] == "Elena renamed the group to Algorithms Study"
+    assert (
+        member_conv.json()["last_message_preview"] == "Elena renamed the group to Algorithms Study"
+    )
     assert member_conv.json()["last_message_kind"] == "system_notice"
     assert member_conv.json()["unread_count"] == 0
 
