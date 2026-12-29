@@ -30,6 +30,23 @@ def format_message_preview(body: str | None) -> str | None:
     return f"{collapsed[:MESSAGE_PREVIEW_MAX_LENGTH]}…"
 
 
+def format_system_notice_text(
+    *,
+    notice_type: str | None,
+    actor_display_name: str,
+    target_display_name: str | None = None,
+    new_group_name: str | None = None,
+    fallback_body: str = "",
+) -> str:
+    if notice_type == "group_created":
+        return f"{actor_display_name} created the group"
+    if notice_type == "group_renamed" and new_group_name:
+        return f"{actor_display_name} renamed the group to {new_group_name}"
+    if notice_type == "member_added" and target_display_name:
+        return f"{actor_display_name} added {target_display_name}"
+    return fallback_body
+
+
 @dataclass(frozen=True, slots=True)
 class GroupMemberEntry:
     id: UUID

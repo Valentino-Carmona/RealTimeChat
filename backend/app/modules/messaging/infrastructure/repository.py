@@ -13,6 +13,7 @@ from app.modules.blocking.domain.ports import BlockingQueryPort
 from app.modules.conversations.domain.entities import (
     ParticipantVisibility,
     format_message_preview,
+    format_system_notice_text,
 )
 from app.modules.conversations.infrastructure.models import (
     ConversationMemberModel,
@@ -51,9 +52,9 @@ def apply_message_visibility_cutoff[*Ts](
     *,
     viewer_id: UUID,
 ) -> Select[*Ts]:
-    """Apply the authoritative per-user visibility and DM clear cutoff to any message query.
+    """Apply the authoritative per-user visibility, DM clear cutoff, and group join cutoff.
 
-    Shared seam for feed pagination and Sprint 5 (US-34) in-conversation search.
+    Shared seam for feed pagination and in-conversation search (US-34).
     """
     stmt = stmt.where(
         or_(
@@ -61,15 +62,22 @@ def apply_message_visibility_cutoff[*Ts](
             MessageModel.visible_only_to_user_id == viewer_id,
         )
     )
-    if visibility is None or visibility.cleared_at is None:
+    if visibility is None:
         return stmt
-    cleared_before_seq = (
-        visibility.cleared_before_seq if visibility.cleared_before_seq is not None else 0
-    )
-    return stmt.where(
-        tuple_(MessageModel.created_at, MessageModel.seq)
-        > (visibility.cleared_at, cleared_before_seq)
-    )
+    if visibility.cleared_at is not None:
+        cleared_before_seq = (
+            visibility.cleared_before_seq if visibility.cleared_before_seq is not None else 0
+        )
+        stmt = stmt.where(
+            tuple_(MessageModel.created_at, MessageModel.seq)
+            > (visibility.cleared_at, cleared_before_seq)
+        )
+    if visibility.joined_after_seq is not None and visibility.joined_at is not None:
+        stmt = stmt.where(
+            MessageModel.seq > visibility.joined_after_seq,
+            MessageModel.created_at >= visibility.joined_at,
+        )
+    return stmt
 
 
 class MessagingRepository:
@@ -119,6 +127,7 @@ class MessagingRepository:
                         MessageModel.created_at,
                         MessageModel.deleted_at,
                         MessageModel.visible_only_to_user_id,
+                        MessageModel.kind,
                     )
                     .join(UserModel, UserModel.id == MessageModel.sender_id)
                     .where(
@@ -128,7 +137,11 @@ class MessagingRepository:
                     .with_for_update(read=True, of=MessageModel)
                 )
             ).one_or_none()
-            if quoted_row is None or quoted_row.deleted_at is not None:
+            if (
+                quoted_row is None
+                or quoted_row.deleted_at is not None
+                or quoted_row.kind == "system_notice"
+            ):
                 raise InvalidQuotedMessageError()
             if (
                 quoted_row.visible_only_to_user_id is not None
@@ -146,6 +159,16 @@ class MessagingRepository:
                     cleared_seq,
                 ):
                     raise InvalidQuotedMessageError()
+            if (
+                sender_visibility is not None
+                and sender_visibility.joined_after_seq is not None
+                and sender_visibility.joined_at is not None
+                and (
+                    quoted_row.seq <= sender_visibility.joined_after_seq
+                    or quoted_row.created_at < sender_visibility.joined_at
+                )
+            ):
+                raise InvalidQuotedMessageError()
             quoted_record = QuotedMessageRecord(
                 id=quoted_row.id,
                 seq=quoted_row.seq,
@@ -286,6 +309,7 @@ class MessagingRepository:
     ) -> tuple[list[MessageRecord], bool]:
         quoted_msg = aliased(MessageModel, name="quoted_msg")
         quoted_sender = aliased(UserModel, name="quoted_sender")
+        target_user = aliased(UserModel, name="target_user")
         stmt = (
             select(
                 MessageModel.id,
@@ -297,6 +321,10 @@ class MessagingRepository:
                 MessageModel.created_at,
                 MessageModel.edited_at,
                 MessageModel.deleted_at,
+                MessageModel.kind,
+                MessageModel.system_notice_type,
+                MessageModel.system_new_group_name,
+                target_user.display_name.label("system_target_display_name"),
                 quoted_msg.id.label("quoted_id"),
                 quoted_msg.seq.label("quoted_seq"),
                 quoted_msg.sender_id.label("quoted_sender_id"),
@@ -307,6 +335,7 @@ class MessagingRepository:
                 quoted_msg.visible_only_to_user_id.label("quoted_visible_only_to_user_id"),
             )
             .join(UserModel, UserModel.id == MessageModel.sender_id)
+            .outerjoin(target_user, target_user.id == MessageModel.system_target_user_id)
             .outerjoin(
                 quoted_msg,
                 (quoted_msg.id == MessageModel.quoted_message_id)
@@ -349,6 +378,17 @@ class MessagingRepository:
                         cleared_seq,
                     ):
                         is_visible = False
+                if (
+                    is_visible
+                    and visibility is not None
+                    and visibility.joined_after_seq is not None
+                    and visibility.joined_at is not None
+                    and (
+                        row.quoted_seq <= visibility.joined_after_seq
+                        or row.quoted_created_at < visibility.joined_at
+                    )
+                ):
+                    is_visible = False
                 quoted_snippet = (
                     None
                     if (is_quoted_deleted or not is_visible)
@@ -364,6 +404,19 @@ class MessagingRepository:
                     is_visible_to_viewer=is_visible,
                 )
 
+            if row.kind == "system_notice":
+                body_text = format_system_notice_text(
+                    notice_type=row.system_notice_type,
+                    actor_display_name=row.display_name,
+                    target_display_name=row.system_target_display_name,
+                    new_group_name=row.system_new_group_name,
+                    fallback_body=row.body,
+                )
+            elif row.deleted_at is not None:
+                body_text = DELETED_MESSAGE_PLACEHOLDER
+            else:
+                body_text = row.body
+
             items.append(
                 MessageRecord(
                     id=row.id,
@@ -371,11 +424,13 @@ class MessagingRepository:
                     conversation_id=row.conversation_id,
                     sender_id=row.sender_id,
                     sender_display_name=row.display_name,
-                    body=DELETED_MESSAGE_PLACEHOLDER if row.deleted_at is not None else row.body,
+                    body=body_text,
                     created_at=row.created_at,
                     edited_at=row.edited_at,
                     deleted_at=row.deleted_at,
                     quoted_message=quoted_record,
+                    kind="system_notice" if row.kind == "system_notice" else "user_message",
+                    system_notice_type=row.system_notice_type,
                 )
             )
         return items, has_more
@@ -410,7 +465,12 @@ class MessagingRepository:
                     ConversationMemberModel.user_id,
                     ConversationMemberModel.cleared_at,
                     ConversationMemberModel.cleared_before_seq,
-                ).where(ConversationMemberModel.conversation_id == conversation_id)
+                    ConversationMemberModel.joined_at,
+                    ConversationMemberModel.joined_after_seq,
+                ).where(
+                    ConversationMemberModel.conversation_id == conversation_id,
+                    ConversationMemberModel.status == "active",
+                )
             )
         ).all()
         recipient_ids: list[UUID] = []
@@ -423,6 +483,11 @@ class MessagingRepository:
             if member.cleared_at is not None and (message_created_at, message_seq) <= (
                 member.cleared_at,
                 cleared_seq,
+            ):
+                continue
+            if (
+                member.joined_after_seq is not None
+                and (message_seq <= member.joined_after_seq or message_created_at < member.joined_at)
             ):
                 continue
             recipient_ids.append(viewer_id)
@@ -440,6 +505,11 @@ class MessagingRepository:
                 latest_stmt = latest_stmt.where(
                     tuple_(MessageModel.created_at, MessageModel.seq)
                     > (member.cleared_at, cleared_seq)
+                )
+            if member.joined_after_seq is not None:
+                latest_stmt = latest_stmt.where(
+                    MessageModel.seq > member.joined_after_seq,
+                    MessageModel.created_at >= member.joined_at,
                 )
             latest_id = (
                 await self._session.execute(
@@ -531,6 +601,7 @@ class MessagingRepository:
                     MessageModel.deleted_at,
                     MessageModel.visible_only_to_user_id,
                     MessageModel.quoted_message_id,
+                    MessageModel.kind,
                     UserModel.display_name,
                 )
                 .join(UserModel, UserModel.id == MessageModel.sender_id)
@@ -544,6 +615,9 @@ class MessagingRepository:
         if row is None:
             raise MessageNotFoundError()
 
+        if row.kind == "system_notice":
+            raise MessageModificationForbiddenError()
+
         if row.visible_only_to_user_id is not None and row.visible_only_to_user_id != viewer_id:
             raise MessageNotFoundError()
         if visibility.cleared_at is not None:
@@ -552,6 +626,12 @@ class MessagingRepository:
             )
             if (row.created_at, row.seq) <= (visibility.cleared_at, cleared_seq):
                 raise MessageNotFoundError()
+        if (
+            visibility.joined_after_seq is not None
+            and visibility.joined_at is not None
+            and (row.seq <= visibility.joined_after_seq or row.created_at < visibility.joined_at)
+        ):
+            raise MessageNotFoundError()
 
         if row.sender_id != viewer_id:
             raise MessageModificationForbiddenError()
@@ -845,6 +925,7 @@ class MessagingRepository:
             MessageModel.created_at,
         ).where(
             MessageModel.conversation_id == conversation_id,
+            MessageModel.kind == "user_message",
             MessageModel.deleted_at.is_(None),
             func.lower(MessageModel.body).like(func.lower(escaped_pattern), escape="\\"),
         )

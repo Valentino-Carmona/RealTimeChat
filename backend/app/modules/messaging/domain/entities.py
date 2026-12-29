@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 DELETED_MESSAGE_PLACEHOLDER = "This message was deleted"
@@ -30,6 +31,8 @@ class MessageRecord:
     edited_at: datetime | None = None
     deleted_at: datetime | None = None
     quoted_message: QuotedMessageRecord | None = None
+    kind: Literal["user_message", "system_notice"] = "user_message"
+    system_notice_type: str | None = None
 
     @property
     def is_deleted(self) -> bool:
