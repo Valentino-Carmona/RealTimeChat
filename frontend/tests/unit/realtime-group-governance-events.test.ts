@@ -63,7 +63,7 @@ function makeGroupDetail(): GroupDetailResponse {
 
 describe("realtime group governance events", () => {
   beforeEach(() => {
-    useDraftStore.getState().reset?.();
+    useDraftStore.getState().clearAllDrafts();
     useRealtimeControlStore.getState().reset();
   });
 
@@ -84,12 +84,13 @@ describe("realtime group governance events", () => {
     useDraftStore.getState().setReplyTarget(GROUP_ID, {
       messageId: "m1",
       seq: 1,
+      senderId: ACTOR_ID,
       senderDisplayName: "Elena",
       bodySnippet: "hi",
     });
 
     const closeDrawerSpy = vi.fn();
-    useRealtimeControlStore.getState().registerGroupDrawerCloseHandler?.(closeDrawerSpy);
+    useRealtimeControlStore.getState().registerGroupDrawerCloseHandler(closeDrawerSpy);
 
     const parsed = parseRealtimeServerEvent(
       JSON.stringify({
