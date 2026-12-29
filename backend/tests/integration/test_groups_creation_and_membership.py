@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
@@ -448,7 +447,7 @@ async def test_create_group_validation_auth_and_invalid_members(
     )
     assert unauth.status_code == 401
 
-    alice_id, alice_headers = await _register_and_login(
+    _, alice_headers = await _register_and_login(
         client,
         username="cgval_alice",
         display_name="Alice",
@@ -481,10 +480,18 @@ async def test_create_group_validation_auth_and_invalid_members(
         assert res.status_code == 422, f"Expected 422 for desc, got {res.text}"
         assert "description" in res.json()["error"]["field_errors"]
 
+    # Use a fresh user for participant-bound checks to stay under GROUP_CREATE_USER_RULE (10/60s)
+    charlie_id, charlie_headers = await _register_and_login(
+        client,
+        username="cgval_charlie",
+        display_name="Charlie",
+        email="cgval_charlie@example.com",
+    )
+
     # 0 other participants -> 422
     empty_members = await client.post(
         "/api/v1/conversations/groups",
-        headers=alice_headers,
+        headers=charlie_headers,
         json={"name": "Solo", "member_ids": []},
     )
     assert empty_members.status_code == 422
@@ -493,16 +500,16 @@ async def test_create_group_validation_auth_and_invalid_members(
     # Self-selection -> 422
     self_only = await client.post(
         "/api/v1/conversations/groups",
-        headers=alice_headers,
-        json={"name": "Self", "member_ids": [alice_id]},
+        headers=charlie_headers,
+        json={"name": "Self", "member_ids": [charlie_id]},
     )
     assert self_only.status_code == 422
     assert "member_ids" in self_only.json()["error"]["field_errors"]
 
     self_plus_other = await client.post(
         "/api/v1/conversations/groups",
-        headers=alice_headers,
-        json={"name": "SelfPlus", "member_ids": [alice_id, bob_id]},
+        headers=charlie_headers,
+        json={"name": "SelfPlus", "member_ids": [charlie_id, bob_id]},
     )
     assert self_plus_other.status_code == 422
     assert "member_ids" in self_plus_other.json()["error"]["field_errors"]
@@ -510,7 +517,7 @@ async def test_create_group_validation_auth_and_invalid_members(
     # Non-existent or malformed user ID -> 400 group_invalid_members
     missing_user = await client.post(
         "/api/v1/conversations/groups",
-        headers=alice_headers,
+        headers=charlie_headers,
         json={"name": "Ghost", "member_ids": [str(uuid4())]},
     )
     assert missing_user.status_code == 400
@@ -518,16 +525,17 @@ async def test_create_group_validation_auth_and_invalid_members(
 
     malformed_user = await client.post(
         "/api/v1/conversations/groups",
-        headers=alice_headers,
+        headers=charlie_headers,
         json={"name": "Malformed", "member_ids": ["not-a-uuid"]},
     )
     assert malformed_user.status_code == 400
     assert malformed_user.json()["error"]["code"] == "group_invalid_members"
 
     # Zero groups created by any failed attempt
-    listed = await client.get("/api/v1/conversations?filter=groups", headers=alice_headers)
-    assert listed.status_code == 200
-    assert listed.json()["items"] == []
+    for headers in (alice_headers, charlie_headers):
+        listed = await client.get("/api/v1/conversations?filter=groups", headers=headers)
+        assert listed.status_code == 200
+        assert listed.json()["items"] == []
 
 
 @pytest.mark.asyncio
@@ -608,7 +616,11 @@ def test_create_group_delivers_live_ws_event_to_all_initial_members(
         create_res = tc.post(
             "/api/v1/conversations/groups",
             headers=alice_headers,
-            json={"name": "Live Group", "description": "Sync test", "member_ids": [bob["user"]["id"]]},
+            json={
+                "name": "Live Group",
+                "description": "Sync test",
+                "member_ids": [bob["user"]["id"]],
+            },
         )
         assert create_res.status_code == 201, create_res.text
         created_id = create_res.json()["conversation"]["id"]
