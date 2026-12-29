@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,7 +83,7 @@ async def test_has_any_blocker_among(db_session: AsyncSession) -> None:
 
 
 async def _register_and_login(
-    client: "httpx.AsyncClient",
+    client: httpx.AsyncClient,
     *,
     username: str,
     display_name: str,
@@ -104,11 +105,9 @@ async def _register_and_login(
 
 @pytest.mark.asyncio
 async def test_unified_sidebar_search_dm_guards_and_system_notice_rules(
-    client: "httpx.AsyncClient",
+    client: httpx.AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    import httpx  # noqa: F401
-
     alice_id, alice_headers = await _register_and_login(
         client,
         username="uni_alice",

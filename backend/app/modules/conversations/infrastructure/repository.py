@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select, text
@@ -97,8 +98,7 @@ def _joined_cutoff_sql() -> str:
     return "(cm.joined_after_seq IS NULL OR (m.seq > cm.joined_after_seq AND m.created_at >= cm.joined_at))"
 
 
-def _row_to_conversation_summary(row: object) -> ConversationSummary:
-    r = row  # type: ignore[assignment]
+def _row_to_conversation_summary(r: Any) -> ConversationSummary:
     conv_type: str = r.conversation_type
     partner: DirectoryUserEntry | None = None
     title: str

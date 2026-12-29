@@ -649,6 +649,8 @@ export function AppShell({
       !detailQuery.data ||
       detailQuery.data.id !== conversationId ||
       detailQuery.data.is_hidden !== true ||
+      detailQuery.data.type !== "dm" ||
+      !detailQuery.data.partner ||
       directLinkUnhiddenRef.current === conversationId
     ) {
       return;
