@@ -16,12 +16,14 @@ import type {
   CreateGroupResponse,
   DirectorySearchResponse,
   GroupDetailResponse,
+  GroupRole,
   HideConversationResponse,
   LeaveGroupResponse,
   MarkReadResponse,
   OpenDmResponse,
   RemoveGroupMemberResponse,
   SidebarFilter,
+  UpdateGroupMemberRoleResponse,
   UpdateGroupRequest,
   UpdateGroupResponse,
 } from "@/features/conversations/types";
@@ -488,6 +490,45 @@ export function useLeaveGroup(conversationId: string) {
         };
       });
       useDraftStore.getState().clearDraft(data.conversation.id);
+    },
+  });
+}
+
+export function useUpdateGroupMemberRole(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (params: { memberUserId: string; role: GroupRole }) =>
+      apiRequest<UpdateGroupMemberRoleResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(params.memberUserId)}/role`,
+        {
+          method: "PATCH",
+          body: { role: params.role },
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData<GroupDetailResponse>(
+        [...GROUP_DETAIL_QUERY_KEY, data.group.id],
+        data.group,
+      );
+      if (data.changed && data.system_notice) {
+        const notice = data.system_notice;
+        mapCachedConversations(queryClient, (conversation) => {
+          if (conversation.id !== data.group.id) {
+            return conversation;
+          }
+          return {
+            ...conversation,
+            viewer_role: data.group.viewer_role,
+            active_member_count: data.group.active_member_count,
+            last_message_preview: notice.body,
+            last_message_kind: "system_notice",
+            last_message_is_deleted: false,
+            last_message_at: notice.created_at,
+            effective_activity_at: notice.created_at,
+          };
+        });
+      }
     },
   });
 }

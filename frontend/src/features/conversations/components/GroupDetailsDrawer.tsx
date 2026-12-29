@@ -104,6 +104,9 @@ export function GroupDetailsDrawer({
 
   const group = groupQuery.data ?? null;
   const isAdmin = group?.viewer_role === "admin";
+  const activeAdminCount = group
+    ? group.members.filter((m) => m.role === "admin").length
+    : 0;
   const isAtLimit = group ? group.active_member_count >= group.max_members : false;
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -305,6 +308,7 @@ export function GroupDetailsDrawer({
                               member={member}
                               viewerRole={group.viewer_role}
                               currentUserId={currentUserId}
+                              activeAdminCount={activeAdminCount}
                               onActionStart={() => setMemberActionError(null)}
                               onError={(message) => setMemberActionError(message)}
                             />

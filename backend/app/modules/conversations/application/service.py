@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,7 @@ from app.core.rate_limit import (
     GROUP_CREATE_USER_RULE,
     GROUP_LEAVE_USER_RULE,
     GROUP_MEMBER_REMOVE_USER_RULE,
+    GROUP_MEMBER_ROLE_USER_RULE,
     GROUP_MEMBERS_ADD_USER_RULE,
     GROUP_UPDATE_USER_RULE,
     SIDEBAR_SEARCH_USER_RULE,
@@ -45,6 +47,7 @@ from app.modules.conversations.domain.entities import (
     ReadStateResult,
     RemoveGroupMemberResult,
     SidebarFilter,
+    UpdateGroupMemberRoleResult,
     UpdateGroupResult,
     canonical_dm_pair,
     parse_identifier,
@@ -54,6 +57,7 @@ from app.modules.conversations.domain.errors import (
     ConversationValidationError,
     GroupAdminRequiredError,
     GroupInvalidMembersError,
+    GroupLastAdminCannotDemoteError,
     GroupMemberAlreadyExistsError,
     GroupMemberLimitReachedError,
     GroupMemberNotActiveError,
@@ -960,6 +964,184 @@ class ConversationsService:
             promoted_notice_body=promoted_notice_body,
             promoted_notice_created_at=None if promoted_notice_id is None else effective_now,
             leaver_display_name=actor_display_name,
+        )
+
+    async def update_group_member_role(
+        self,
+        *,
+        current_user_id: UUID,
+        actor_display_name: str,
+        raw_conversation_id: str,
+        raw_member_user_id: str,
+        new_role: GroupRole,
+    ) -> UpdateGroupMemberRoleResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"group_member_role:user:{current_user_id}",
+                GROUP_MEMBER_ROLE_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        conversation_id = parse_identifier(raw_conversation_id)
+        target_user_id = parse_identifier(raw_member_user_id)
+
+        locked = await self._repo.lock_group_and_get_active_members(conversation_id=conversation_id)
+        if locked is None:
+            raise ConversationUnavailableError()
+        group_name, group_description, created_at, current_last_message_at, active_roles = locked
+
+        caller_role = active_roles.get(current_user_id)
+        if caller_role is None:
+            raise ConversationUnavailableError()
+        if caller_role != "admin":
+            raise GroupAdminRequiredError()
+
+        target_current_role = active_roles.get(target_user_id)
+        if target_current_role is None:
+            raise GroupMemberNotActiveError()
+
+        # Idempotent no-op when target already holds requested role
+        if target_current_role == new_role:
+            members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
+            target_entry = next((m for m in members if m.id == target_user_id), None)
+            if target_entry is None:
+                raise GroupMemberNotActiveError()
+            group_detail = GroupDetail(
+                id=conversation_id,
+                name=group_name,
+                description=group_description,
+                created_at=created_at,
+                active_member_count=len(members),
+                max_members=GROUP_MAX_MEMBERS,
+                viewer_role=caller_role,
+                members=members,
+            )
+            baseline_ts = (
+                current_last_message_at if current_last_message_at is not None else created_at
+            )
+            return UpdateGroupMemberRoleResult(
+                group=group_detail,
+                member=target_entry,
+                changed=False,
+                effective_activity_at=baseline_ts,
+                active_member_ids=[m.id for m in members],
+                system_notice_id=None,
+                system_notice_seq=None,
+                system_notice_type=None,
+                system_notice_body=None,
+                system_notice_created_at=None,
+                actor_display_name=actor_display_name,
+            )
+
+        # Sole remaining Admin cannot self-demote
+        if (
+            target_user_id == current_user_id
+            and new_role == "member"
+            and sum(1 for r in active_roles.values() if r == "admin") <= 1
+        ):
+            raise GroupLastAdminCannotDemoteError()
+
+        target_users = await self._accounts_repo.get_users_by_ids({target_user_id})
+        target_user = target_users.get(target_user_id)
+        if target_user is None:
+            raise GroupMemberNotActiveError()
+
+        now_utc = datetime.now(UTC)
+        (
+            effective_now,
+            notice_id,
+            notice_seq,
+            notice_type,
+            notice_body,
+        ) = await self._repo.update_group_member_role(
+            conversation_id=conversation_id,
+            actor_id=current_user_id,
+            actor_display_name=actor_display_name,
+            target_id=target_user_id,
+            target_display_name=target_user.display_name,
+            new_role=new_role,
+            created_at=created_at,
+            current_last_message_at=current_last_message_at,
+            now_utc=now_utc,
+        )
+        await self._session.commit()
+
+        members = await self._repo.get_group_members_sorted(conversation_id=conversation_id)
+        roles_after: dict[UUID, GroupRole] = {m.id: m.role for m in members}
+        active_member_ids = [m.id for m in members]
+        target_entry = next((m for m in members if m.id == target_user_id), None)
+        if target_entry is None:
+            raise GroupMemberNotActiveError()
+
+        viewer_role_after: GroupRole = roles_after.get(current_user_id, "member")
+        group_detail = GroupDetail(
+            id=conversation_id,
+            name=group_name,
+            description=group_description,
+            created_at=created_at,
+            active_member_count=len(members),
+            max_members=GROUP_MAX_MEMBERS,
+            viewer_role=viewer_role_after,
+            members=members,
+        )
+
+        if self._realtime_broker is not None:
+            action: Literal["role_promoted", "role_demoted"] = (
+                "role_promoted" if new_role == "admin" else "role_demoted"
+            )
+            notice_payload = MessageItemPayload(
+                id=notice_id,
+                seq=notice_seq,
+                conversation_id=conversation_id,
+                sender_id=current_user_id,
+                sender_display_name=actor_display_name,
+                body=notice_body,
+                created_at=effective_now,
+                kind="system_notice",
+                system_notice_type=notice_type,
+            )
+            for viewer_id in active_member_ids:
+                try:
+                    event = build_event_envelope(
+                        "group_updated",
+                        GroupUpdatedPayload(
+                            conversation_id=conversation_id,
+                            action=action,
+                            group_name=group_name,
+                            group_description=group_description,
+                            read_only_for_viewer=False,
+                            active_member_count=len(members),
+                            viewer_role=roles_after[viewer_id],
+                            membership_status="active",
+                            system_notice=notice_payload,
+                            effective_activity_at=effective_now,
+                            affected_user_ids=[target_user_id],
+                        ),
+                    )
+                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
+                except Exception:
+                    logger.warning(
+                        "Post-commit realtime publish failed for group_updated",
+                        extra={
+                            "event": "realtime_publish_failed",
+                            "event_type": "group_updated",
+                            "conversation_id": str(conversation_id),
+                        },
+                    )
+
+        return UpdateGroupMemberRoleResult(
+            group=group_detail,
+            member=target_entry,
+            changed=True,
+            effective_activity_at=effective_now,
+            active_member_ids=active_member_ids,
+            system_notice_id=notice_id,
+            system_notice_seq=notice_seq,
+            system_notice_type=notice_type,
+            system_notice_body=notice_body,
+            system_notice_created_at=effective_now,
+            actor_display_name=actor_display_name,
         )
 
     async def list_visible_dms(

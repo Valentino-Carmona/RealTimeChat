@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import func, select, text
@@ -2042,3 +2042,92 @@ class ConversationsRepository:
             promoted_notice_seq,
             promoted_notice_body,
         )
+
+    async def update_group_member_role(
+        self,
+        *,
+        conversation_id: UUID,
+        actor_id: UUID,
+        actor_display_name: str,
+        target_id: UUID,
+        target_display_name: str,
+        new_role: GroupRole,
+        created_at: datetime,
+        current_last_message_at: datetime | None,
+        now_utc: datetime,
+    ) -> tuple[datetime, UUID, int, Literal["member_promoted", "member_demoted"], str]:
+        baseline_ts = current_last_message_at if current_last_message_at is not None else created_at
+        effective_now = max(now_utc, baseline_ts)
+
+        notice_type: Literal["member_promoted", "member_demoted"] = (
+            "member_promoted" if new_role == "admin" else "member_demoted"
+        )
+        notice_body = format_system_notice_text(
+            notice_type=notice_type,
+            actor_display_name=actor_display_name,
+            target_display_name=target_display_name,
+            actor_user_id=actor_id,
+            target_user_id=target_id,
+        )
+
+        await self._session.execute(
+            text(
+                """
+                UPDATE conversation_members
+                SET role = :new_role
+                WHERE conversation_id = :conversation_id
+                  AND user_id = :target_id
+                  AND status = 'active'
+                """
+            ),
+            {
+                "new_role": new_role,
+                "conversation_id": conversation_id,
+                "target_id": target_id,
+            },
+        )
+
+        notice_row = (
+            await self._session.execute(
+                text(
+                    """
+                    INSERT INTO messages (
+                        conversation_id,
+                        sender_id,
+                        body,
+                        kind,
+                        system_notice_type,
+                        system_target_user_id,
+                        created_at
+                    )
+                    VALUES (
+                        :conversation_id,
+                        :sender_id,
+                        :body,
+                        'system_notice',
+                        :notice_type,
+                        :target_user_id,
+                        :created_at
+                    )
+                    RETURNING id, seq
+                    """
+                ),
+                {
+                    "conversation_id": conversation_id,
+                    "sender_id": actor_id,
+                    "body": notice_body,
+                    "notice_type": notice_type,
+                    "target_user_id": target_id,
+                    "created_at": effective_now,
+                },
+            )
+        ).one()
+
+        await self._session.execute(
+            text(
+                "UPDATE conversations SET last_message_at = :effective_now "
+                "WHERE id = :conversation_id"
+            ),
+            {"effective_now": effective_now, "conversation_id": conversation_id},
+        )
+        return effective_now, notice_row.id, int(notice_row.seq), notice_type, notice_body
