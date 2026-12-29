@@ -8,7 +8,7 @@
 
 ## 1. Database Schema Changes (Alembic Migration `0012_groups_governance_and_departures.py`)
 
-**Revision ID**: `0012_groups_governance_departures`  
+**Revision ID**: `0012_groups_gov_departures`  
 **Down Revision**: `0011_groups_creation_membership` (verified current head on disk)
 
 ### 1.1. `conversation_members` Table Extensions
