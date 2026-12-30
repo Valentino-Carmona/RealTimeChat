@@ -1446,8 +1446,8 @@ class MessagingRepository:
         if dm_rows and self._blocking_queries is not None:
             blocked_cache: dict[UUID, bool] = {}
             unblocked_dm_rows = []
-            for row in dm_rows:
-                partner_id = row.sender_id
+            for dm_row in dm_rows:
+                partner_id = dm_row.sender_id
                 is_blocked = blocked_cache.get(partner_id)
                 if is_blocked is None:
                     is_blocked = await self._blocking_queries.is_blocked_between(
@@ -1455,7 +1455,7 @@ class MessagingRepository:
                     )
                     blocked_cache[partner_id] = is_blocked
                 if not is_blocked:
-                    unblocked_dm_rows.append(row)
+                    unblocked_dm_rows.append(dm_row)
             dm_rows = unblocked_dm_rows
 
         all_insert_rows = [*dm_rows, *group_rows]

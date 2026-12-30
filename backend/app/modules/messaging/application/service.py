@@ -270,15 +270,11 @@ class MessagingService:
                         and summary.partner is not None
                         and summary.partner_presence is not None
                     ):
-                        partner_is_online = self._realtime_broker.is_user_online(
-                            summary.partner.id
-                        )
+                        partner_is_online = self._realtime_broker.is_user_online(summary.partner.id)
                         partner_presence_payload = PartnerPresencePayload(
                             is_online=partner_is_online,
                             last_seen_at=(
-                                None
-                                if partner_is_online
-                                else summary.partner_presence.last_seen_at
+                                None if partner_is_online else summary.partner_presence.last_seen_at
                             ),
                         )
                     event = build_event_envelope(
