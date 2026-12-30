@@ -54,6 +54,10 @@ export function formatRelativeDateTime(value: string | Date, now: Date = new Dat
   return `${formatDaySeparatorLabel(date, now)}, ${formatBubbleTime(date)}`;
 }
 
+export function formatLastSeenLabel(value: string | Date, now: Date = new Date()): string {
+  return `Last seen ${formatRelativeDateTime(value, now)}`;
+}
+
 export function formatSidebarActivityTime(value: string | Date, now: Date = new Date()): string {
   const date = toDate(value);
   const label = formatDaySeparatorLabel(date, now);

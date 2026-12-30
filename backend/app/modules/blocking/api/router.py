@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import RateLimiter
 from app.modules.accounts.api.dependencies import (
+    get_block_presence_notifier,
     get_current_user,
     get_db_session,
     get_rate_limiter,
@@ -19,6 +20,7 @@ from app.modules.blocking.api.schemas import (
     UnblockUserResponse,
 )
 from app.modules.blocking.application.service import BlockingService
+from app.modules.blocking.domain.ports import BlockPresenceNotifier
 from app.modules.realtime.domain.ports import RealtimeBroker
 
 blocking_router = APIRouter(prefix="/api/v1/blocks", tags=["blocking"])
@@ -50,11 +52,13 @@ async def block_user(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+    presence_notifier: Annotated[BlockPresenceNotifier, Depends(get_block_presence_notifier)],
 ) -> BlockUserResponse:
     service = BlockingService(
         session=session,
         rate_limiter=rate_limiter,
         realtime_broker=realtime_broker,
+        presence_notifier=presence_notifier,
     )
     result = await service.block_user(
         current_user_id=current_user.id,
@@ -74,11 +78,13 @@ async def unblock_user(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+    presence_notifier: Annotated[BlockPresenceNotifier, Depends(get_block_presence_notifier)],
 ) -> UnblockUserResponse:
     service = BlockingService(
         session=session,
         rate_limiter=rate_limiter,
         realtime_broker=realtime_broker,
+        presence_notifier=presence_notifier,
     )
     result = await service.unblock_user(
         current_user_id=current_user.id,

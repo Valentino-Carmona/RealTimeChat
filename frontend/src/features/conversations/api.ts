@@ -64,6 +64,15 @@ export function toConversationSummary(dto: ConversationSummaryResponse): Convers
     activeMemberCount: dto.active_member_count ?? null,
     viewerRole: dto.viewer_role ?? null,
     membershipStatus: dto.membership_status ?? null,
+    partnerPresence:
+      dto.partner_presence === undefined
+        ? undefined
+        : dto.partner_presence === null
+          ? null
+          : {
+              isOnline: dto.partner_presence.is_online,
+              lastSeenAt: dto.partner_presence.last_seen_at,
+            },
   };
 }
 

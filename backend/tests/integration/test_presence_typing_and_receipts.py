@@ -689,9 +689,9 @@ def test_group_solo_member_and_zero_eligible_stay_non_read(
     _leave_group(tc, bob, conv_id)
 
     msgs_after = _list_messages(tc, alice, conv_id)
-    assert next(m for m in msgs_after if m["id"] == msg_before_leave["id"])[
-        "receipt_status"
-    ] == "sent"
+    assert (
+        next(m for m in msgs_after if m["id"] == msg_before_leave["id"])["receipt_status"] == "sent"
+    )
 
     solo_details = _get_message_details(tc, alice, conv_id, str(msg_before_leave["id"])).json()
     assert solo_details["receipt_status"] == "sent"
@@ -800,6 +800,263 @@ def test_group_message_details_auth_errors_and_rate_limit(
     assert limited_resp.json()["error"]["code"] == "rate_limited"
 
 
+# ---------------------------------------------------------------------------
+# US3 (US-14): Direct Message Header & Participant Presence
+# ---------------------------------------------------------------------------
+
+
+def _get_conversation(
+    tc: TestClient,
+    auth_payload: dict[str, Any],
+    conversation_id: str,
+) -> dict[str, Any]:
+    resp = tc.get(
+        f"/api/v1/conversations/{conversation_id}",
+        headers=_auth_headers(auth_payload),
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()  # type: ignore[no-any-return]
+
+
+def _list_conversations(
+    tc: TestClient,
+    auth_payload: dict[str, Any],
+) -> list[dict[str, Any]]:
+    resp = tc.get(
+        "/api/v1/conversations",
+        headers=_auth_headers(auth_payload),
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["items"]  # type: ignore[no-any-return]
+
+
+def _search_combined(
+    tc: TestClient,
+    auth_payload: dict[str, Any],
+    q: str,
+) -> dict[str, Any]:
+    resp = tc.get(
+        "/api/v1/search",
+        params={"q": q},
+        headers=_auth_headers(auth_payload),
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()  # type: ignore[no-any-return]
+
+
+def _logout(tc: TestClient, auth_payload: dict[str, Any]) -> None:
+    resp = tc.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": auth_payload["refresh_token"]},
+    )
+    assert resp.status_code in (200, 204), resp.text
+
+
+def _login(tc: TestClient, identifier: str, password: str = "ValidPass123!") -> dict[str, Any]:
+    resp = tc.post(
+        "/api/v1/auth/login",
+        json={"identifier": identifier, "password": password},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()  # type: ignore[no-any-return]
+
+
+def test_dm_presence_brand_new_offline_online_and_multi_session_stability(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="pres_alice", email="pa@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="pres_bob", email="pb@ex.com")
+    bob_id = _user_id(bob)
+    dm = _open_dm(tc, alice, bob_id)
+    conv_id = str(dm["id"])
+
+    # Brand-new user Bob has never disconnected -> offline with last_seen_at: null.
+    initial_detail = _get_conversation(tc, alice, conv_id)
+    assert initial_detail["partner_presence"] == {"is_online": False, "last_seen_at": None}
+
+    initial_list = _list_conversations(tc, alice)
+    assert initial_list[0]["partner_presence"] == {"is_online": False, "last_seen_at": None}
+
+    initial_search = _search_combined(tc, alice, "pres_bob")
+    assert initial_search["conversations"][0]["partner_presence"] == {
+        "is_online": False,
+        "last_seen_at": None,
+    }
+
+    # Open DM as Alice via WS and connect Bob with 2 separate sessions.
+    bob_session_2 = _login(tc, "pres_bob")
+    alice_t = _issue_ticket(tc, alice)
+    with tc.websocket_connect(
+        f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+    ) as ws_alice:
+        assert ws_alice.receive_json()["type"] == "connected"
+
+        # Bob session 1 connects -> 0 -> 1 triggers live presence_updated online.
+        bob_t1 = _issue_ticket(tc, bob)
+        with tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t1}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob_1:
+            assert ws_bob_1.receive_json()["type"] == "connected"
+            online_evt = _receive_until_type(ws_alice, "presence_updated")
+            assert online_evt["v"] == 1
+            assert online_evt["payload"] == {
+                "user_id": bob_id,
+                "presence": {"is_online": True, "last_seen_at": None},
+            }
+
+            assert _get_conversation(tc, alice, conv_id)["partner_presence"] == {
+                "is_online": True,
+                "last_seen_at": None,
+            }
+
+            # Bob session 2 connects while session 1 is active.
+            bob_t2 = _issue_ticket(tc, bob_session_2)
+            ws_bob_2_ctx = tc.websocket_connect(
+                f"/api/v1/ws?ticket={bob_t2}", headers={"origin": ALLOWED_ORIGIN}
+            )
+            ws_bob_2 = ws_bob_2_ctx.__enter__()
+            assert ws_bob_2.receive_json()["type"] == "connected"
+
+        # Session 1 has now exited its context manager while session 2 stays active.
+        try:
+            still_online = _get_conversation(tc, alice, conv_id)["partner_presence"]
+            assert still_online == {"is_online": True, "last_seen_at": None}
+
+            # Close session 2 and wait for the server to process disconnect before
+            # TestClient's ExitStack cancels the WebSocket task.
+            ws_bob_2.close()
+            offline_evt = _receive_until_type(ws_alice, "presence_updated")
+        finally:
+            ws_bob_2_ctx.__exit__(None, None, None)
+
+        assert offline_evt["payload"]["user_id"] == bob_id
+        assert offline_evt["payload"]["presence"]["is_online"] is False
+        persisted_ts = offline_evt["payload"]["presence"]["last_seen_at"]
+        assert persisted_ts is not None
+
+        detail_after_close = _get_conversation(tc, alice, conv_id)
+        assert detail_after_close["partner_presence"] == {
+            "is_online": False,
+            "last_seen_at": persisted_ts,
+        }
+
+
+def test_dm_presence_logout_triggers_centralized_offline_callback(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="lo_alice", email="loa@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="lo_bob", email="lob@ex.com")
+    bob_id = _user_id(bob)
+    dm = _open_dm(tc, alice, bob_id)
+    conv_id = str(dm["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+        _receive_until_type(ws_alice, "presence_updated")
+
+        # Bob signs out via REST logout -> broker disconnects socket -> offline callback fires.
+        _logout(tc, bob)
+
+        offline_evt = _receive_until_type(ws_alice, "presence_updated")
+        assert offline_evt["payload"]["user_id"] == bob_id
+        assert offline_evt["payload"]["presence"]["is_online"] is False
+        last_seen = offline_evt["payload"]["presence"]["last_seen_at"]
+        assert last_seen is not None
+
+        assert _get_conversation(tc, alice, conv_id)["partner_presence"] == {
+            "is_online": False,
+            "last_seen_at": last_seen,
+        }
+
+
+def test_dm_presence_bidirectional_block_suppression_and_mutual_unblock(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="pb_alice", email="pba@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="pb_bob", email="pbb@ex.com")
+    alice_id = _user_id(alice)
+    bob_id = _user_id(bob)
+    dm = _open_dm(tc, alice, bob_id)
+    conv_id = str(dm["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+        _receive_until_type(ws_alice, "presence_updated")
+
+        # Alice blocks Bob -> both receive presence: null with zero block-named fields.
+        _block_user(tc, alice, bob_id)
+        a_hide = _receive_until_type(ws_alice, "presence_updated")
+        b_hide = _receive_until_type(ws_bob, "presence_updated")
+        assert a_hide["payload"] == {"user_id": bob_id, "presence": None}
+        assert b_hide["payload"] == {"user_id": alice_id, "presence": None}
+        assert "block" not in str(b_hide).lower()
+
+        assert _get_conversation(tc, alice, conv_id)["partner_presence"] is None
+        assert _get_conversation(tc, bob, conv_id)["partner_presence"] is None
+
+        # Mutual block: Bob also blocks Alice (drain the redundant null presence events).
+        _block_user(tc, bob, alice_id)
+        assert _receive_until_type(ws_alice, "presence_updated")["payload"]["presence"] is None
+        assert _receive_until_type(ws_bob, "presence_updated")["payload"]["presence"] is None
+        # Alice unblocks Bob while reverse block (Bob -> Alice) still exists -> stays null!
+        _unblock_user(tc, alice, bob_id)
+        assert _get_conversation(tc, alice, conv_id)["partner_presence"] is None
+        assert _get_conversation(tc, bob, conv_id)["partner_presence"] is None
+
+        # Bob unblocks Alice -> no block remains -> presence restores live for both!
+        _unblock_user(tc, bob, alice_id)
+        a_restore = _receive_until_type(ws_alice, "presence_updated")
+        b_restore = _receive_until_type(ws_bob, "presence_updated")
+        assert a_restore["payload"] == {
+            "user_id": bob_id,
+            "presence": {"is_online": True, "last_seen_at": None},
+        }
+        assert b_restore["payload"] == {
+            "user_id": alice_id,
+            "presence": {"is_online": True, "last_seen_at": None},
+        }
+        assert _get_conversation(tc, alice, conv_id)["partner_presence"] == {
+            "is_online": True,
+            "last_seen_at": None,
+        }
+
+
+def test_group_conversations_always_expose_null_partner_presence(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="pg_alice", email="pga@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="pg_bob", email="pgb@ex.com")
+    group = _create_group(tc, alice, name="No Presence Group", member_ids=[_user_id(bob)])
+    conv_id = str(group["id"])
+
+    assert _get_conversation(tc, alice, conv_id)["partner_presence"] is None
+    assert _list_conversations(tc, alice)[0]["partner_presence"] is None
+
+
 def test_shared_group_receipts_and_details_continue_under_block(
     env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
 ) -> None:
@@ -818,4 +1075,3 @@ def test_shared_group_receipts_and_details_continue_under_block(
     assert details["receipt_status"] == "read"
     assert [r["user_id"] for r in details["read_by"]] == [_user_id(bob)]
     assert details["unread_by"] == []
-

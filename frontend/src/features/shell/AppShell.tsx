@@ -44,6 +44,7 @@ import { MessageFeed } from "@/features/messaging/components/MessageFeed";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import { toFeedItem, type UserMessageFeedItem } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
+import { usePresenceTypingStore } from "@/features/realtime/presence-typing-store";
 import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
 import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
 import { ShellSidebar } from "@/features/shell/components/ShellSidebar";
@@ -236,6 +237,27 @@ export function AppShell({
 
   const activeConversation = listConversation ?? detailConversation;
   const activeConversationId = activeConversation?.id ?? null;
+  const activePartnerId =
+    activeConversation && activeConversation.type !== "group"
+      ? (activeConversation.partnerId ?? null)
+      : null;
+  const livePartnerPresence = usePresenceTypingStore((state) =>
+    activePartnerId && activePartnerId in state.presenceByUserId
+      ? state.presenceByUserId[activePartnerId]
+      : undefined,
+  );
+  const resolvedActiveConversation = useMemo(() => {
+    if (!activeConversation || activeConversation.type === "group") {
+      return activeConversation;
+    }
+    if (livePartnerPresence === undefined) {
+      return activeConversation;
+    }
+    return {
+      ...activeConversation,
+      partnerPresence: livePartnerPresence,
+    };
+  }, [activeConversation, livePartnerPresence]);
   const clearGeneration = useRealtimeControlStore((state) =>
     activeConversationId ? (state.clearGenerationById[activeConversationId] ?? 0) : 0,
   );
@@ -1394,17 +1416,17 @@ export function AppShell({
             createGroupButtonRef={createGroupButtonRef}
           />
 
-          {activeConversation ? (
+          {resolvedActiveConversation ? (
             <ConversationPanel
-              conversation={activeConversation}
+              conversation={resolvedActiveConversation}
               identityTriggerRef={identityTriggerRef}
               isProfilePopoverOpen={isProfilePopoverOpen}
               onOpenProfile={
-                activeConversation.type !== "group" ? handleOpenProfile : undefined
+                resolvedActiveConversation.type !== "group" ? handleOpenProfile : undefined
               }
               isGroupDetailsOpen={isGroupDetailsOpen}
               onOpenGroupDetails={
-                activeConversation.type === "group" && !isDepartedGroup
+                resolvedActiveConversation.type === "group" && !isDepartedGroup
                   ? () => setIsGroupDetailsOpen(true)
                   : undefined
               }
@@ -1433,16 +1455,18 @@ export function AppShell({
             </main>
           )}
         </>
-      ) : activeConversation ? (
+      ) : resolvedActiveConversation ? (
         <ConversationPanel
-          conversation={activeConversation}
+          conversation={resolvedActiveConversation}
           titleHeadingRef={titleHeadingRef}
           identityTriggerRef={identityTriggerRef}
           isProfilePopoverOpen={isProfilePopoverOpen}
-          onOpenProfile={activeConversation.type !== "group" ? handleOpenProfile : undefined}
+          onOpenProfile={
+            resolvedActiveConversation.type !== "group" ? handleOpenProfile : undefined
+          }
           isGroupDetailsOpen={isGroupDetailsOpen}
           onOpenGroupDetails={
-            activeConversation.type === "group" && !isDepartedGroup
+            resolvedActiveConversation.type === "group" && !isDepartedGroup
               ? () => setIsGroupDetailsOpen(true)
               : undefined
           }

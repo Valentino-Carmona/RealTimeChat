@@ -20,6 +20,7 @@ from app.modules.conversations.domain.entities import (
     LeaveGroupResult,
     MembershipStatus,
     OpenDmResult,
+    PartnerPresence,
     ReadStateResult,
     RemoveDepartedGroupResult,
     RemoveGroupMemberResult,
@@ -90,6 +91,18 @@ class ClearConversationResponse(BaseModel):
         )
 
 
+class PartnerPresenceResponse(BaseModel):
+    is_online: bool
+    last_seen_at: datetime | None
+
+    @classmethod
+    def from_entity(cls, entity: PartnerPresence) -> PartnerPresenceResponse:
+        return cls(
+            is_online=entity.is_online,
+            last_seen_at=entity.last_seen_at,
+        )
+
+
 class ConversationSummaryResponse(BaseModel):
     id: UUID
     type: Literal["dm", "group"]
@@ -113,6 +126,7 @@ class ConversationSummaryResponse(BaseModel):
     active_member_count: int | None = None
     viewer_role: GroupRole | None = None
     membership_status: MembershipStatus | None = None
+    partner_presence: PartnerPresenceResponse | None = None
 
     @classmethod
     def from_entity(cls, entity: ConversationSummary) -> ConversationSummaryResponse:
@@ -143,6 +157,11 @@ class ConversationSummaryResponse(BaseModel):
             active_member_count=entity.active_member_count,
             viewer_role=entity.viewer_role,
             membership_status=entity.membership_status,
+            partner_presence=(
+                None
+                if entity.partner_presence is None
+                else PartnerPresenceResponse.from_entity(entity.partner_presence)
+            ),
         )
 
 

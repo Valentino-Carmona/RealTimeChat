@@ -228,6 +228,31 @@ class AccountsRepository:
         model = (await self._session.execute(stmt)).scalar_one_or_none()
         return _to_user_entity(model) if model is not None else None
 
+    async def update_last_seen(
+        self,
+        *,
+        user_id: UUID,
+        now_utc: datetime,
+    ) -> datetime | None:
+        effective_ts = func.greatest(now_utc, UserModel.created_at)
+        stmt = (
+            update(UserModel)
+            .where(UserModel.id == user_id)
+            .values(last_seen_at=effective_ts)
+            .returning(UserModel.last_seen_at)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def get_last_seen_map(
+        self,
+        user_ids: list[UUID] | set[UUID],
+    ) -> dict[UUID, datetime | None]:
+        if not user_ids:
+            return {}
+        stmt = select(UserModel.id, UserModel.last_seen_at).where(UserModel.id.in_(user_ids))
+        rows = (await self._session.execute(stmt)).all()
+        return {row.id: row.last_seen_at for row in rows}
+
     # --- Device Sessions ---
 
     async def create_device_session(
