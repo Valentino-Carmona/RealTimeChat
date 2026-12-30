@@ -17,9 +17,15 @@ from app.modules.realtime.domain.events import (
     MessageReceiptUpdateItemPayload,
     PartnerPresencePayload,
     PresenceUpdatedPayload,
+    TypingUpdatedPayload,
+    TypingUserPayload,
     build_event_envelope,
 )
 from app.modules.realtime.domain.ports import RealtimeBroker
+from app.modules.realtime.infrastructure.typing_tracker import (
+    ActiveTyper,
+    InMemoryTypingTracker,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,9 +81,74 @@ class RealtimeLifecycleService:
         *,
         session_factory: async_sessionmaker[AsyncSession],
         realtime_broker: RealtimeBroker,
+        typing_tracker: InMemoryTypingTracker | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._realtime_broker = realtime_broker
+        self._typing_tracker = typing_tracker
+
+    async def _publish_typing(
+        self,
+        *,
+        conversation_id: UUID,
+        typers: tuple[ActiveTyper, ...],
+        recipient_ids: list[UUID],
+        exclude_user_id: UUID | None = None,
+    ) -> None:
+        if not recipient_ids:
+            return
+        event = build_event_envelope(
+            "typing_updated",
+            TypingUpdatedPayload(
+                conversation_id=conversation_id,
+                typers=[
+                    TypingUserPayload(user_id=t.user_id, display_name=t.display_name)
+                    for t in typers
+                ],
+            ),
+        )
+        payload = event.to_dict()
+        for recipient_id in recipient_ids:
+            if exclude_user_id is not None and recipient_id == exclude_user_id:
+                continue
+            try:
+                await self._realtime_broker.publish_to_user(recipient_id, payload)
+            except Exception:
+                logger.warning(
+                    "Post-commit realtime publish failed for typing_updated",
+                    extra={
+                        "event": "realtime_publish_failed",
+                        "event_type": "typing_updated",
+                        "conversation_id": str(conversation_id),
+                        "recipient_id": str(recipient_id),
+                    },
+                )
+
+    async def on_typing_expiry(
+        self,
+        conversation_id: UUID,
+        remaining: tuple[ActiveTyper, ...],
+    ) -> None:
+        try:
+            async with self._session_factory() as session:
+                conv_repo = ConversationsRepository(session)
+                recipient_ids = await conv_repo.get_active_member_ids_for_conversation(
+                    conversation_id=conversation_id
+                )
+        except Exception:
+            logger.warning(
+                "Failed to resolve recipients for typing expiry",
+                extra={
+                    "event": "typing_expiry_recipients_failed",
+                    "conversation_id": str(conversation_id),
+                },
+            )
+            return
+        await self._publish_typing(
+            conversation_id=conversation_id,
+            typers=remaining,
+            recipient_ids=recipient_ids,
+        )
 
     async def _publish_presence(
         self,
@@ -146,9 +217,14 @@ class RealtimeLifecycleService:
             )
 
     async def on_user_disconnected(self, *, user_id: UUID) -> None:
+        cleared_conversations: dict[UUID, tuple[ActiveTyper, ...]] = {}
+        if self._typing_tracker is not None:
+            cleared_conversations = self._typing_tracker.clear_user(user_id)
+
         now_utc = datetime.now(UTC)
         last_seen_at: datetime | None = None
         partner_ids: list[UUID] = []
+        typing_recipients: dict[UUID, list[UUID]] = {}
         try:
             async with self._session_factory() as session:
                 accounts_repo = AccountsRepository(session)
@@ -158,6 +234,12 @@ class RealtimeLifecycleService:
                 )
                 conv_repo = ConversationsRepository(session)
                 partner_ids = await conv_repo.list_unblocked_dm_partner_ids(user_id=user_id)
+                for conv_id in cleared_conversations:
+                    typing_recipients[
+                        conv_id
+                    ] = await conv_repo.get_active_member_ids_for_conversation(
+                        conversation_id=conv_id
+                    )
                 await session.commit()
         except Exception:
             logger.warning(
@@ -165,6 +247,14 @@ class RealtimeLifecycleService:
                 extra={"event": "ws_disconnect_presence_failed", "user_id": str(user_id)},
             )
             return
+
+        for conv_id, remaining in cleared_conversations.items():
+            await self._publish_typing(
+                conversation_id=conv_id,
+                typers=remaining,
+                recipient_ids=typing_recipients.get(conv_id, []),
+                exclude_user_id=user_id,
+            )
 
         if partner_ids:
             await self._publish_presence(
@@ -184,6 +274,24 @@ class RealtimeLifecycleService:
         is_blocked: bool,
     ) -> None:
         if is_blocked:
+            if self._typing_tracker is not None:
+                try:
+                    async with self._session_factory() as session:
+                        conv_repo = ConversationsRepository(session)
+                        dm_id = await conv_repo.get_dm_conversation_id_between(
+                            user_a_id=user_a_id,
+                            user_b_id=user_b_id,
+                        )
+                except Exception:
+                    dm_id = None
+                if dm_id is not None:
+                    changed, _ = self._typing_tracker.clear_conversation(dm_id)
+                    if changed:
+                        await self._publish_typing(
+                            conversation_id=dm_id,
+                            typers=(),
+                            recipient_ids=[user_a_id, user_b_id],
+                        )
             await self._publish_presence(
                 recipient_ids=[user_a_id],
                 subject_user_id=user_b_id,
@@ -240,7 +348,70 @@ class RealtimeLifecycleService:
         conversation_id: UUID,
         is_typing: bool,
     ) -> None:
-        _ = (user_id, conversation_id, is_typing)
+        if self._typing_tracker is None:
+            return
+        if not is_typing:
+            changed, remaining = self._typing_tracker.stop_typing(
+                conversation_id=conversation_id,
+                user_id=user_id,
+            )
+            if not changed:
+                return
+            try:
+                async with self._session_factory() as session:
+                    conv_repo = ConversationsRepository(session)
+                    recipient_ids = await conv_repo.get_active_member_ids_for_conversation(
+                        conversation_id=conversation_id
+                    )
+            except Exception:
+                logger.warning(
+                    "Failed to resolve recipients for typing stop",
+                    extra={
+                        "event": "typing_stop_recipients_failed",
+                        "conversation_id": str(conversation_id),
+                    },
+                )
+                return
+            await self._publish_typing(
+                conversation_id=conversation_id,
+                typers=remaining,
+                recipient_ids=recipient_ids,
+                exclude_user_id=user_id,
+            )
+            return
+
+        try:
+            async with self._session_factory() as session:
+                conv_repo = ConversationsRepository(session)
+                context = await conv_repo.get_typing_dispatch_context(
+                    conversation_id=conversation_id,
+                    user_id=user_id,
+                )
+        except Exception:
+            logger.warning(
+                "Failed to resolve typing context",
+                extra={
+                    "event": "typing_context_failed",
+                    "conversation_id": str(conversation_id),
+                },
+            )
+            return
+        if context is None:
+            return
+        display_name, recipient_ids = context
+        changed, typers = self._typing_tracker.start_typing(
+            conversation_id=conversation_id,
+            user_id=user_id,
+            display_name=display_name,
+        )
+        if not changed:
+            return
+        await self._publish_typing(
+            conversation_id=conversation_id,
+            typers=typers,
+            recipient_ids=recipient_ids,
+            exclude_user_id=user_id,
+        )
 
     async def on_conversation_read(
         self,
@@ -276,9 +447,21 @@ class RealtimeLifecycleService:
         conversation_id: UUID,
         departed_user_id: UUID,
     ) -> None:
-        _ = departed_user_id
+        typing_changed = False
+        remaining_typers: tuple[ActiveTyper, ...] = ()
+        if self._typing_tracker is not None:
+            typing_changed, remaining_typers = self._typing_tracker.stop_typing(
+                conversation_id=conversation_id,
+                user_id=departed_user_id,
+            )
+        recipient_ids: list[UUID] = []
         try:
             async with self._session_factory() as session:
+                if typing_changed:
+                    conv_repo = ConversationsRepository(session)
+                    recipient_ids = await conv_repo.get_active_member_ids_for_conversation(
+                        conversation_id=conversation_id
+                    )
                 repo = MessagingRepository(
                     session,
                     blocking_queries=BlockingRepository(session),
@@ -297,6 +480,14 @@ class RealtimeLifecycleService:
                 },
             )
             return
+
+        if typing_changed and recipient_ids:
+            await self._publish_typing(
+                conversation_id=conversation_id,
+                typers=remaining_typers,
+                recipient_ids=recipient_ids,
+                exclude_user_id=departed_user_id,
+            )
 
         if transitions:
             await publish_receipt_transitions(

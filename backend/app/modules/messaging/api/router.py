@@ -10,6 +10,7 @@ from app.modules.accounts.api.dependencies import (
     get_current_user,
     get_db_session,
     get_realtime_broker,
+    get_realtime_lifecycle_handler,
 )
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.messaging.api.schemas import (
@@ -22,7 +23,7 @@ from app.modules.messaging.api.schemas import (
     SendMessageRequest,
 )
 from app.modules.messaging.application.service import MessagingService
-from app.modules.realtime.domain.ports import RealtimeBroker
+from app.modules.realtime.domain.ports import RealtimeBroker, RealtimeLifecycleHandler
 
 messaging_router = APIRouter(prefix="/api/v1/conversations", tags=["messaging"])
 
@@ -61,12 +62,16 @@ async def send_message(
     current_user: Annotated[UserAccount, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db_session)],
     realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+    realtime_lifecycle_handler: Annotated[
+        RealtimeLifecycleHandler, Depends(get_realtime_lifecycle_handler)
+    ],
 ) -> MessageItemResponse:
     rate_limiter: RateLimiter = request.app.state.rate_limiter
     service = MessagingService(
         session=session,
         rate_limiter=rate_limiter,
         realtime_broker=realtime_broker,
+        realtime_lifecycle_handler=realtime_lifecycle_handler,
     )
     record = await service.send_message(
         current_user_id=current_user.id,

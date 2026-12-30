@@ -1203,7 +1203,7 @@ def test_group_typing_ordering_and_clear_on_leave_remove_and_disconnect(
         e2 = _receive_until_type(ws_alice, "typing_updated")
         assert [t["display_name"] for t in e2["payload"]["typers"]] == ["Bob", "Carol"]
 
-        # 3 typers -> connect Dave, start typing, then close Dave's socket to verify disconnect clear.
+        # 3 typers -> connect Dave, start typing, then close Dave's socket to test disconnect.
         ws_dave_ctx = tc.websocket_connect(
             f"/api/v1/ws?ticket={dave_t}", headers={"origin": ALLOWED_ORIGIN}
         )
@@ -1267,8 +1267,11 @@ def test_dm_typing_blocked_suppression_and_mid_typing_block_clear(
 
         _block_user(tc, alice, bob_id)
         clear_a = _receive_until_type(ws_alice, "typing_updated")
+        clear_b = _receive_until_type(ws_bob, "typing_updated")
         assert clear_a["payload"] == {"conversation_id": conv_id, "typers": []}
+        assert clear_b["payload"] == {"conversation_id": conv_id, "typers": []}
         assert "block" not in str(clear_a).lower()
+        assert "block" not in str(clear_b).lower()
 
         # While blocked, typing frames from either side are silently dropped.
         _send_typing(ws_bob, conv_id, active=True)
@@ -1315,7 +1318,7 @@ def test_typing_ttl_auto_expiry_clears_indicator(
 ) -> None:
     app, tc, _ = env
     # Speed up TTL strictly on the tracker instance for deterministic test speed.
-    app.state.typing_tracker._ttl_seconds = 0.25  # noqa: SLF001
+    app.state.typing_tracker._ttl_seconds = 0.25
 
     alice = _register_user(tc, display_name="Alice", username="ttl_a", email="ttla@ex.com")
     bob = _register_user(tc, display_name="Bob", username="ttl_b", email="ttlb@ex.com")
