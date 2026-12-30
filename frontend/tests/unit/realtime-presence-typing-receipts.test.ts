@@ -360,4 +360,45 @@ describe("realtime presence, typing, and receipt events", () => {
     ).toBeNull();
     expect(deletedSpy).toHaveBeenCalledWith("conv-1", "msg-1");
   });
+
+  it("clears typing per conversation, clears all typing, and dispatches WS frames when sender is set", async () => {
+    const { usePresenceTypingStore } = await import("@/features/realtime/presence-typing-store");
+    const store = usePresenceTypingStore;
+    store.getState().reset();
+
+    expect(
+      store.getState().sendWsFrame({
+        v: 1,
+        type: "typing_stop",
+        payload: { conversation_id: "conv-1" },
+      }),
+    ).toBe(false);
+
+    const sender = vi.fn().mockReturnValue(true);
+    store.getState().setWsFrameSender(sender);
+    const startFrame = {
+      v: 1 as const,
+      type: "typing_start" as const,
+      payload: { conversation_id: "conv-1" },
+    };
+    expect(store.getState().sendWsFrame(startFrame)).toBe(true);
+    expect(sender).toHaveBeenCalledWith(startFrame);
+
+    store.getState().setTypers("conv-1", [{ userId: "u-1", displayName: "One" }]);
+    store.getState().setTypers("conv-2", [{ userId: "u-2", displayName: "Two" }]);
+    store.getState().clearTypingForConversation("missing");
+    store.getState().clearTypingForConversation("conv-1");
+    expect(store.getState().typingByConversationId["conv-1"]).toBeUndefined();
+    expect(store.getState().typingByConversationId["conv-2"]).toEqual([
+      { userId: "u-2", displayName: "Two" },
+    ]);
+
+    store.getState().removeTyper("conv-2", "nonexistent");
+    store.getState().removeTyper("conv-2", "u-2");
+    expect(store.getState().typingByConversationId["conv-2"]).toEqual([]);
+
+    store.getState().setTypers("conv-3", [{ userId: "u-3", displayName: "Three" }]);
+    store.getState().clearAllTyping();
+    expect(store.getState().typingByConversationId).toEqual({});
+  });
 });

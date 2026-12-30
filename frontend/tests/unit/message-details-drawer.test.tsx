@@ -218,4 +218,85 @@ describe("MessageDetailsDrawer (US-38)", () => {
       window.removeEventListener("keydown", outerKeyDown);
     }
   });
+
+  it("traps Tab focus within the drawer and closes on backdrop mousedown only", async () => {
+    mockApiRequest.mockResolvedValueOnce({
+      message_id: "msg-1",
+      conversation_id: "conv-1",
+      receipt_status: "delivered",
+      read_by: [],
+      unread_by: [
+        { user_id: "user-c", display_name: "Marco", username: "marco" },
+      ],
+    } satisfies MessageDetailsResponse);
+
+    const onClose = vi.fn();
+    renderWithQueryClient(
+      <MessageDetailsDrawer
+        open={true}
+        conversationId="conv-1"
+        message={makeMessage()}
+        onClose={onClose}
+      />,
+    );
+
+    const closeBtn = await screen.findByRole("button", { name: "Close message details" });
+    await waitFor(() => {
+      expect(screen.getByText("No one has read this message yet.")).not.toBeNull();
+    });
+
+    const dialog = screen.getByRole("dialog", { name: "Message details" });
+    closeBtn.focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(document.activeElement).toBe(closeBtn);
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Non-Escape key on window is ignored.
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Clicking inside dialog does not close.
+    fireEvent.mouseDown(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Clicking backdrop closes.
+    const backdrop = dialog.parentElement as HTMLElement;
+    fireEvent.mouseDown(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders Everyone has read message when unread_by is empty and ignores composing Escape", async () => {
+    mockApiRequest.mockResolvedValueOnce({
+      message_id: "msg-1",
+      conversation_id: "conv-1",
+      receipt_status: "read",
+      read_by: [
+        {
+          user_id: "user-b",
+          display_name: "Elena",
+          username: "elena",
+          read_at: "2026-12-30T14:05:12Z",
+        },
+      ],
+      unread_by: [],
+    } satisfies MessageDetailsResponse);
+
+    const onClose = vi.fn();
+    renderWithQueryClient(
+      <MessageDetailsDrawer
+        open={true}
+        conversationId="conv-1"
+        message={makeMessage({ receiptStatus: "read" })}
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Everyone has read this message.")).not.toBeNull();
+    });
+
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true });
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
