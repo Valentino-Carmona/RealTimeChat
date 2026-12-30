@@ -5,6 +5,7 @@ import type { ConversationListResponse } from "@/features/conversations/types";
 import { getMessagesQueryKey } from "@/features/messaging/api";
 import type { MessagePageResponse } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
+import { usePresenceTypingStore } from "@/features/realtime/presence-typing-store";
 import {
   applyRealtimeServerEvent,
   parseRealtimeServerEvent,
