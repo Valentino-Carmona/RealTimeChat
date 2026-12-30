@@ -52,6 +52,8 @@ GROUP_MEMBER_REMOVE_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60
 GROUP_MEMBER_ROLE_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
 GROUP_LEAVE_USER_RULE = RateLimitRule(max_attempts=15, window_seconds=60)
 GROUP_SIDEBAR_REMOVE_USER_RULE = RateLimitRule(max_attempts=20, window_seconds=60)
+MESSAGE_DETAILS_USER_RULE = RateLimitRule(max_attempts=30, window_seconds=60)
+TYPING_SIGNAL_USER_RULE = RateLimitRule(max_attempts=15, window_seconds=10)
 
 
 class RateLimiter(Protocol):
