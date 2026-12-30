@@ -471,8 +471,11 @@ test.describe("Presence, typing indicators, and receipts E2E (V-01..V-08)", () =
     expect(detailsJson.read_by.map((r) => r.user_id)).toEqual([bob.user.id]);
     expect(detailsJson.unread_by).toEqual([]);
 
-    // Solo 1-member group stays Sent.
-    const soloGroup = await createGroupViaApi(request, alice.access_token, `Solo ${tag}`, []);
+    // Solo 1-member group stays Sent (create with Bob, then Bob leaves so Alice is alone).
+    const soloGroup = await createGroupViaApi(request, alice.access_token, `Solo ${tag}`, [
+      bob.user.id,
+    ]);
+    await leaveGroupViaApi(request, bob.access_token, soloGroup.id);
     await openConversationViaUi(pageA, soloGroup.id);
     await sendMessageViaUi(pageA, `Solo message ${tag}`);
     await expect(receiptIndicator(pageA, `Solo message ${tag}`)).toHaveAttribute(
