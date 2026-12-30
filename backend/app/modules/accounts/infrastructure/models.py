@@ -50,6 +50,10 @@ class UserModel(Base):
             "updated_at >= created_at",
             name="ck_users_updated_after_created",
         ),
+        CheckConstraint(
+            "last_seen_at IS NULL OR last_seen_at >= created_at",
+            name="ck_users_last_seen_after_created",
+        ),
         Index(
             "idx_users_username_norm_trgm",
             text("username_normalized gin_trgm_ops"),
@@ -83,6 +87,10 @@ class UserModel(Base):
         nullable=False,
         server_default=text("now()"),
         onupdate=func.now(),
+    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
 
 

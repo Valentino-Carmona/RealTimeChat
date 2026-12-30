@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { QuotedReplyBanner } from "@/features/messaging/components/QuotedReplyBanner";
 import { useDraftStore } from "@/features/messaging/draft-store";
+import { useTypingEmitter } from "@/features/messaging/use-typing-emitter";
 import {
   capPastedText,
   countCodePoints,
@@ -66,6 +67,7 @@ export function MessageComposer({
   const setDraft = useDraftStore((state) => state.setDraft);
   const clearDraft = useDraftStore((state) => state.clearDraft);
   const clearReplyTarget = useDraftStore((state) => state.clearReplyTarget);
+  const { notifyTyping, stopTyping } = useTypingEmitter({ conversationId, disabled });
 
   const [isSending, setIsSending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -104,6 +106,7 @@ export function MessageComposer({
 
     try {
       await onSend(payload, replyTarget?.messageId ?? null);
+      stopTyping();
       clearDraft(conversationId);
       setTruncatedWarning(false);
     } catch (error) {
@@ -127,17 +130,21 @@ export function MessageComposer({
     // Respect active IME composition; enforce cap once finalized.
     if (isComposingRef.current) {
       setDraft(conversationId, rawValue);
+      notifyTyping(rawValue);
       return;
     }
 
     if (countCodePoints(rawValue) > MAX_MESSAGE_LENGTH) {
-      setDraft(conversationId, sliceCodePoints(rawValue, MAX_MESSAGE_LENGTH));
+      const capped = sliceCodePoints(rawValue, MAX_MESSAGE_LENGTH);
+      setDraft(conversationId, capped);
+      notifyTyping(capped);
       setTruncatedWarning(true);
       return;
     }
 
     setTruncatedWarning(false);
     setDraft(conversationId, rawValue);
+    notifyTyping(rawValue);
   }
 
   function handleCompositionStart() {
@@ -148,10 +155,13 @@ export function MessageComposer({
     isComposingRef.current = false;
     const rawValue = event.currentTarget.value;
     if (countCodePoints(rawValue) > MAX_MESSAGE_LENGTH) {
-      setDraft(conversationId, sliceCodePoints(rawValue, MAX_MESSAGE_LENGTH));
+      const capped = sliceCodePoints(rawValue, MAX_MESSAGE_LENGTH);
+      setDraft(conversationId, capped);
+      notifyTyping(capped);
       setTruncatedWarning(true);
     } else {
       setDraft(conversationId, rawValue);
+      notifyTyping(rawValue);
     }
   }
 
@@ -181,6 +191,7 @@ export function MessageComposer({
     event.preventDefault();
     const nextValue = before + textToInsert + after;
     setDraft(conversationId, nextValue);
+    notifyTyping(nextValue);
     setTruncatedWarning(true);
     setErrorMessage(null);
 

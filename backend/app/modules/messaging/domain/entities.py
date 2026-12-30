@@ -7,6 +7,19 @@ from uuid import UUID
 
 DELETED_MESSAGE_PLACEHOLDER = "This message was deleted"
 
+ReceiptStatus = Literal["sent", "delivered", "read"]
+
+RECEIPT_STATUS_RANK: dict[ReceiptStatus, int] = {
+    "sent": 0,
+    "delivered": 1,
+    "read": 2,
+}
+
+
+def max_receipt_status(current: ReceiptStatus, candidate: ReceiptStatus) -> ReceiptStatus:
+    """Return the higher status in the monotonic lattice sent < delivered < read."""
+    return candidate if RECEIPT_STATUS_RANK[candidate] > RECEIPT_STATUS_RANK[current] else current
+
 
 @dataclass(frozen=True, slots=True)
 class QuotedMessageRecord:
@@ -17,6 +30,15 @@ class QuotedMessageRecord:
     body_snippet: str | None
     is_deleted: bool | None
     is_visible_to_viewer: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiptTransition:
+    conversation_id: UUID
+    sender_id: UUID
+    message_id: UUID
+    seq: int
+    receipt_status: ReceiptStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +55,7 @@ class MessageRecord:
     quoted_message: QuotedMessageRecord | None = None
     kind: Literal["user_message", "system_notice"] = "user_message"
     system_notice_type: str | None = None
+    receipt_status: ReceiptStatus | None = None
 
     @property
     def is_deleted(self) -> bool:
@@ -87,3 +110,27 @@ class MessageSearchResult:
     total_matches: int
     matches: list[MessageSearchMatch]
     truncated: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MessageReaderEntry:
+    user_id: UUID
+    display_name: str
+    username: str
+    read_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class MessageUnreadMemberEntry:
+    user_id: UUID
+    display_name: str
+    username: str
+
+
+@dataclass(frozen=True, slots=True)
+class MessageDetailsResult:
+    message_id: UUID
+    conversation_id: UUID
+    receipt_status: ReceiptStatus
+    read_by: list[MessageReaderEntry]
+    unread_by: list[MessageUnreadMemberEntry]

@@ -33,6 +33,9 @@ exclude-newer = "7 days"
 [tool.coverage.run]
 source = ["app"]
 omit = ["tests/*"]
+# SQLAlchemy async runs ORM/driver calls inside greenlets; without this, coverage
+# loses the trace after the first awaited DB call and under-reports executed lines.
+concurrency = ["greenlet", "thread"]
 
 [tool.coverage.report]
 show_missing = true

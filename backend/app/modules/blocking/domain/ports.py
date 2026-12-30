@@ -44,3 +44,15 @@ class BlockingQueryPort(Protocol):
     ) -> bool:
         """Return True iff any user in candidate_blocker_ids currently blocks blocked_id."""
         ...
+
+
+class BlockPresenceNotifier(Protocol):
+    async def on_block_state_changed(
+        self,
+        *,
+        user_a_id: UUID,
+        user_b_id: UUID,
+        is_blocked: bool,
+    ) -> None:
+        """Update live DM presence and typing visibility after a block or unblock commits."""
+        ...

@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, cast
+from typing import Annotated, cast
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from starlette.requests import HTTPConnection
 
 from app.core.config import Settings
 from app.core.rate_limit import RateLimiter
@@ -16,10 +15,6 @@ from app.modules.accounts.domain.errors import SessionInvalidError
 from app.modules.accounts.domain.ports import EmailSender, SessionDisconnector
 from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.accounts.infrastructure.security import decode_access_token
-
-if TYPE_CHECKING:
-    from app.modules.realtime.domain.ports import RealtimeBroker
-    from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -38,14 +33,6 @@ def get_email_sender(request: Request) -> EmailSender:
 
 def get_session_disconnector(request: Request) -> SessionDisconnector:
     return cast(SessionDisconnector, request.app.state.realtime_broker)
-
-
-def get_realtime_broker(connection: HTTPConnection) -> RealtimeBroker:
-    return cast("RealtimeBroker", connection.app.state.realtime_broker)
-
-
-def get_ws_ticket_store(connection: HTTPConnection) -> InMemoryWsTicketStore:
-    return cast("InMemoryWsTicketStore", connection.app.state.ws_ticket_store)
 
 
 def get_db_engine(request: Request) -> AsyncEngine:

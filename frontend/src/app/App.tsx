@@ -3,6 +3,7 @@ import * as React from "react";
 import { BrowserRouter } from "react-router-dom";
 import { AppRouter } from "@/app/router";
 import { useDraftStore } from "@/features/messaging/draft-store";
+import { usePresenceTypingStore } from "@/features/realtime/presence-typing-store";
 import { refreshSessionSingleFlight } from "@/lib/api-client";
 import {
   clearAuthSession,
@@ -29,6 +30,7 @@ export function AuthBootstrap({ children, onSignedOut }: AuthBootstrapProps) {
     const unsubscribe = subscribeAuthSync({
       onSignedOut: () => {
         useDraftStore.getState().clearAllDrafts();
+        usePresenceTypingStore.getState().reset();
         onSignedOutRef.current?.();
       },
     });
@@ -82,6 +84,7 @@ const queryClient = new QueryClient({
 
 export function App() {
   const handleSignedOut = React.useCallback(() => {
+    usePresenceTypingStore.getState().reset();
     queryClient.clear();
   }, []);
 

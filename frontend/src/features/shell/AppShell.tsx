@@ -39,10 +39,13 @@ import {
 import { ConversationSearchBar } from "@/features/messaging/components/ConversationSearchBar";
 import { DeleteMessageDialog } from "@/features/messaging/components/DeleteMessageDialog";
 import { MessageComposer } from "@/features/messaging/components/MessageComposer";
+import { MessageDetailsDrawer } from "@/features/messaging/components/MessageDetailsDrawer";
 import { MessageFeed } from "@/features/messaging/components/MessageFeed";
+import { formatTypingLabel } from "@/features/messaging/date-format";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import { toFeedItem, type UserMessageFeedItem } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
+import { usePresenceTypingStore } from "@/features/realtime/presence-typing-store";
 import { ConversationPanel } from "@/features/shell/components/ConversationPanel";
 import { EmptyStatePanel } from "@/features/shell/components/EmptyStatePanel";
 import { ShellSidebar } from "@/features/shell/components/ShellSidebar";
@@ -143,6 +146,10 @@ export function AppShell({
   } | null>(null);
   const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false);
   const [isGroupDetailsOpen, setIsGroupDetailsOpen] = useState(false);
+  const [messageDetailsMessageId, setMessageDetailsMessageId] = useState<string | null>(null);
+  const [messageDetailsSnapshot, setMessageDetailsSnapshot] =
+    useState<UserMessageFeedItem | null>(null);
+  const [isMessageDetailsDeleted, setIsMessageDetailsDeleted] = useState(false);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isSidebarMenuOpen, setIsSidebarMenuOpen] = useState(false);
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
@@ -165,6 +172,7 @@ export function AppShell({
   const searchToggleRef = useRef<HTMLButtonElement | null>(null);
   const identityTriggerRef = useRef<HTMLButtonElement | null>(null);
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
+  const messageDetailsTriggerRef = useRef<HTMLElement | null>(null);
   const directLinkUnhiddenRef = useRef<string | null>(null);
   const closingConversationIdRef = useRef<string | null>(null);
   const pendingFocusListRef = useRef(false);
@@ -174,6 +182,7 @@ export function AppShell({
     blockDialogTarget !== null ||
     isProfilePopoverOpen ||
     isGroupDetailsOpen ||
+    messageDetailsMessageId !== null ||
     isActionMenuOpen ||
     isSidebarMenuOpen ||
     isCreateGroupOpen ||
@@ -229,6 +238,30 @@ export function AppShell({
 
   const activeConversation = listConversation ?? detailConversation;
   const activeConversationId = activeConversation?.id ?? null;
+  const activePartnerId =
+    activeConversation && activeConversation.type !== "group"
+      ? (activeConversation.partnerId ?? null)
+      : null;
+  const livePartnerPresence = usePresenceTypingStore((state) =>
+    activePartnerId && activePartnerId in state.presenceByUserId
+      ? state.presenceByUserId[activePartnerId]
+      : undefined,
+  );
+  const rawActiveTypers = usePresenceTypingStore((state) =>
+    activeConversationId ? state.typingByConversationId[activeConversationId] : undefined,
+  );
+  const resolvedActiveConversation = useMemo(() => {
+    if (!activeConversation || activeConversation.type === "group") {
+      return activeConversation;
+    }
+    if (livePartnerPresence === undefined) {
+      return activeConversation;
+    }
+    return {
+      ...activeConversation,
+      partnerPresence: livePartnerPresence,
+    };
+  }, [activeConversation, livePartnerPresence]);
   const clearGeneration = useRealtimeControlStore((state) =>
     activeConversationId ? (state.clearGenerationById[activeConversationId] ?? 0) : 0,
   );
@@ -247,6 +280,9 @@ export function AppShell({
     setEditingMessageId(null);
     setDeleteDialogMessageId(null);
     setDeleteDialogError(null);
+    setMessageDetailsMessageId(null);
+    setMessageDetailsSnapshot(null);
+    setIsMessageDetailsDeleted(false);
     setIsMessageMenuOpen(false);
     setHighlightedMessageId(null);
     setJumpNotice(null);
@@ -477,6 +513,22 @@ export function AppShell({
     [],
   );
 
+  const handleOpenMessageDetails = useCallback(
+    (item: UserMessageFeedItem, triggerEl: HTMLElement | null) => {
+      messageDetailsTriggerRef.current = triggerEl;
+      setIsMessageDetailsDeleted(Boolean(item.isDeleted));
+      setMessageDetailsSnapshot(item);
+      setMessageDetailsMessageId(item.id);
+    },
+    [],
+  );
+
+  const handleCloseMessageDetails = useCallback(() => {
+    setMessageDetailsMessageId(null);
+    setMessageDetailsSnapshot(null);
+    setIsMessageDetailsDeleted(false);
+  }, []);
+
   const handleCancelDeleteMessage = useCallback(() => {
     if (!deleteMessage.isPending) {
       setDeleteDialogMessageId(null);
@@ -676,6 +728,47 @@ export function AppShell({
       useRealtimeControlStore.getState().registerGroupDrawerCloseHandler(null);
     };
   }, [closeGroupDrawerForDeparture]);
+
+  const closeMessageDetailsForConversation = useCallback(
+    (targetConversationId: string) => {
+      if (
+        activeConversationId !== targetConversationId &&
+        conversationId !== targetConversationId
+      ) {
+        return;
+      }
+      setMessageDetailsMessageId(null);
+      setMessageDetailsSnapshot(null);
+      setIsMessageDetailsDeleted(false);
+    },
+    [activeConversationId, conversationId],
+  );
+
+  const markMessageDetailsDeleted = useCallback(
+    (targetConversationId: string, deletedMessageId: string) => {
+      if (
+        activeConversationId !== targetConversationId &&
+        conversationId !== targetConversationId
+      ) {
+        return;
+      }
+      if (messageDetailsMessageId === deletedMessageId) {
+        setIsMessageDetailsDeleted(true);
+      }
+    },
+    [activeConversationId, conversationId, messageDetailsMessageId],
+  );
+
+  useEffect(() => {
+    const store = useRealtimeControlStore.getState();
+    store.registerMessageDetailsCloseHandler(closeMessageDetailsForConversation);
+    store.registerMessageDetailsDeletedHandler(markMessageDetailsDeleted);
+    return () => {
+      const latest = useRealtimeControlStore.getState();
+      latest.registerMessageDetailsCloseHandler(null);
+      latest.registerMessageDetailsDeletedHandler(null);
+    };
+  }, [closeMessageDetailsForConversation, markMessageDetailsDeleted]);
 
   useEffect(() => {
     if (
@@ -1058,6 +1151,9 @@ export function AppShell({
     setEditingMessageId(null);
     setDeleteDialogMessageId(null);
     setDeleteDialogError(null);
+    setMessageDetailsMessageId(null);
+    setMessageDetailsSnapshot(null);
+    setIsMessageDetailsDeleted(false);
     setIsMessageMenuOpen(false);
     useDraftStore.getState().clearDraft(activeConversationId);
   }, [activeConversationId, isDepartedGroup]);
@@ -1204,6 +1300,15 @@ export function AppShell({
     activeConversation !== null &&
     activeConversation.type !== "group" &&
     Boolean(activeConversation.isBlockedByMe);
+  const isDmBlockedEitherDirection =
+    resolvedActiveConversation !== null &&
+    resolvedActiveConversation.type !== "group" &&
+    resolvedActiveConversation.partnerPresence === null;
+  const activeTypers =
+    isBlockedDm || isDmBlockedEitherDirection || isDepartedGroup || !rawActiveTypers
+      ? []
+      : rawActiveTypers.filter((typer) => typer.userId !== user.id);
+  const activeTypingLabel = formatTypingLabel(activeTypers);
 
   const activeFeedElement = activeConversation ? (
     messagesQuery.isLoading ? (
@@ -1241,8 +1346,10 @@ export function AppShell({
         onSaveEdit={handleSaveEditMessage}
         onCancelEdit={handleCancelEditMessage}
         onRequestDelete={handleRequestDeleteMessage}
+        onOpenMessageDetails={handleOpenMessageDetails}
         onMediaRejected={handleMediaRejected}
         onActionMenuOpenChange={setIsMessageMenuOpen}
+        typers={activeTypers}
       />
     )
   ) : null;
@@ -1323,21 +1430,22 @@ export function AppShell({
             createGroupButtonRef={createGroupButtonRef}
           />
 
-          {activeConversation ? (
+          {resolvedActiveConversation ? (
             <ConversationPanel
-              conversation={activeConversation}
+              conversation={resolvedActiveConversation}
               identityTriggerRef={identityTriggerRef}
               isProfilePopoverOpen={isProfilePopoverOpen}
               onOpenProfile={
-                activeConversation.type !== "group" ? handleOpenProfile : undefined
+                resolvedActiveConversation.type !== "group" ? handleOpenProfile : undefined
               }
               isGroupDetailsOpen={isGroupDetailsOpen}
               onOpenGroupDetails={
-                activeConversation.type === "group" && !isDepartedGroup
+                resolvedActiveConversation.type === "group" && !isDepartedGroup
                   ? () => setIsGroupDetailsOpen(true)
                   : undefined
               }
               profilePopover={activeProfilePopover}
+              typingLabel={activeTypingLabel}
               searchToggleButton={activeSearchToggleButton}
               searchBar={activeSearchBar}
               actionsMenu={activeHeaderActionsMenu}
@@ -1362,20 +1470,23 @@ export function AppShell({
             </main>
           )}
         </>
-      ) : activeConversation ? (
+      ) : resolvedActiveConversation ? (
         <ConversationPanel
-          conversation={activeConversation}
+          conversation={resolvedActiveConversation}
           titleHeadingRef={titleHeadingRef}
           identityTriggerRef={identityTriggerRef}
           isProfilePopoverOpen={isProfilePopoverOpen}
-          onOpenProfile={activeConversation.type !== "group" ? handleOpenProfile : undefined}
+          onOpenProfile={
+            resolvedActiveConversation.type !== "group" ? handleOpenProfile : undefined
+          }
           isGroupDetailsOpen={isGroupDetailsOpen}
           onOpenGroupDetails={
-            activeConversation.type === "group" && !isDepartedGroup
+            resolvedActiveConversation.type === "group" && !isDepartedGroup
               ? () => setIsGroupDetailsOpen(true)
               : undefined
           }
           profilePopover={activeProfilePopover}
+          typingLabel={activeTypingLabel}
           backButton={mobileBackButton}
           searchToggleButton={activeSearchToggleButton}
           searchBar={activeSearchBar}
@@ -1436,6 +1547,28 @@ export function AppShell({
         }
         restoreFocusRef={identityTriggerRef}
         onClose={() => setIsGroupDetailsOpen(false)}
+      />
+
+      <MessageDetailsDrawer
+        open={
+          messageDetailsMessageId !== null &&
+          activeConversation?.type === "group" &&
+          !isDepartedGroup
+        }
+        conversationId={
+          activeConversation?.type === "group" && !isDepartedGroup ? activeConversation.id : null
+        }
+        message={
+          (messageDetailsMessageId
+            ? (feedItems.find(
+                (item): item is UserMessageFeedItem =>
+                  item.kind === "user_message" && item.id === messageDetailsMessageId,
+              ) ?? messageDetailsSnapshot)
+            : null)
+        }
+        isDeleted={isMessageDetailsDeleted}
+        restoreFocusRef={messageDetailsTriggerRef}
+        onClose={handleCloseMessageDetails}
       />
 
       <GroupConfirmDialog

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     MESSAGE_DELETE_USER_RULE,
+    MESSAGE_DETAILS_USER_RULE,
     MESSAGE_EDIT_USER_RULE,
     MESSAGE_SEARCH_USER_RULE,
     MESSAGE_SEND_USER_RULE,
@@ -17,13 +18,16 @@ from app.core.rate_limit import (
 from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.conversations.application.service import ConversationsService
 from app.modules.conversations.domain.entities import format_message_preview
+from app.modules.conversations.domain.errors import ConversationUnavailableError
 from app.modules.messaging.application.cursor import (
     decode_message_cursor,
     encode_message_cursor,
 )
+from app.modules.messaging.application.realtime_lifecycle import publish_receipt_transitions
 from app.modules.messaging.domain.entities import (
     DELETED_MESSAGE_PLACEHOLDER,
     DeleteMessageOutcome,
+    MessageDetailsResult,
     MessagePage,
     MessageRecord,
     MessageSearchResult,
@@ -48,10 +52,11 @@ from app.modules.realtime.domain.events import (
     MessageEditedPayload,
     MessageItemPayload,
     PartnerPayload,
+    PartnerPresencePayload,
     QuotedMessagePayload,
     build_event_envelope,
 )
-from app.modules.realtime.domain.ports import RealtimeBroker
+from app.modules.realtime.domain.ports import RealtimeBroker, RealtimeLifecycleHandler
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +70,11 @@ class MessagingService:
         repo: MessagingRepository | None = None,
         conversations_service: ConversationsService | None = None,
         realtime_broker: RealtimeBroker | None = None,
+        realtime_lifecycle_handler: RealtimeLifecycleHandler | None = None,
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
+        self._realtime_lifecycle_handler = realtime_lifecycle_handler
         self._repo = (
             repo
             if repo is not None
@@ -153,6 +160,22 @@ class MessagingService:
                 "seq": record.seq,
             },
         )
+        if self._realtime_lifecycle_handler is not None and not outcome.isolated_to_sender:
+            try:
+                await self._realtime_lifecycle_handler.on_typing_signal(
+                    user_id=current_user_id,
+                    conversation_id=conversation_id,
+                    is_typing=False,
+                )
+            except Exception:
+                logger.warning(
+                    "Post-commit typing clear failed for message_sent",
+                    extra={
+                        "event": "typing_clear_failed",
+                        "conversation_id": str(conversation_id),
+                        "message_id": str(record.id),
+                    },
+                )
         if self._realtime_broker is not None:
             try:
                 participant_summaries = (
@@ -182,6 +205,7 @@ class MessagingService:
                                 user_ids=other_viewer_ids,
                             )
                         )
+                delivered_recipient_ids: list[UUID] = []
                 for viewer_id, summary in participant_summaries:
                     if outcome.isolated_to_sender and viewer_id != current_user_id:
                         continue
@@ -238,7 +262,21 @@ class MessagingService:
                         body=record.body,
                         created_at=record.created_at,
                         quoted_message=quoted_payload,
+                        receipt_status=record.receipt_status,
                     )
+                    partner_presence_payload: PartnerPresencePayload | None = None
+                    if (
+                        summary.type == "dm"
+                        and summary.partner is not None
+                        and summary.partner_presence is not None
+                    ):
+                        partner_is_online = self._realtime_broker.is_user_online(summary.partner.id)
+                        partner_presence_payload = PartnerPresencePayload(
+                            is_online=partner_is_online,
+                            last_seen_at=(
+                                None if partner_is_online else summary.partner_presence.last_seen_at
+                            ),
+                        )
                     event = build_event_envelope(
                         "message_created",
                         MessageCreatedPayload(
@@ -272,11 +310,34 @@ class MessagingService:
                                 active_member_count=summary.active_member_count,
                                 viewer_role=summary.viewer_role,
                                 membership_status=summary.membership_status,
+                                partner_presence=partner_presence_payload,
                             ),
                             message=message_payload,
                         ),
                     )
-                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
+                    delivered_count = await self._realtime_broker.publish_to_user(
+                        viewer_id, event.to_dict()
+                    )
+                    if (
+                        delivered_count > 0
+                        and viewer_id != current_user_id
+                        and not outcome.isolated_to_sender
+                    ):
+                        delivered_recipient_ids.append(viewer_id)
+                if delivered_recipient_ids:
+                    transitions = await self._repo.record_delivery_for_message(
+                        message_id=record.id,
+                        recipient_user_ids=delivered_recipient_ids,
+                        now_utc=datetime.now(UTC),
+                    )
+                    # Commit per-recipient delivered_at rows even when the aggregate
+                    # group status stays "sent" while other eligible members are offline.
+                    await self._session.commit()
+                    if transitions:
+                        await publish_receipt_transitions(
+                            realtime_broker=self._realtime_broker,
+                            transitions=transitions,
+                        )
             except Exception:
                 logger.warning(
                     "Post-commit realtime publish failed for message_created",
@@ -507,3 +568,37 @@ class MessagingService:
             },
         )
         return result
+
+    async def get_group_message_details(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+        raw_message_id: str,
+    ) -> MessageDetailsResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"msg_details:user:{current_user_id}",
+                MESSAGE_DETAILS_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        visibility = await self._conversations.get_participant_visibility(
+            current_user_id=current_user_id,
+            raw_conversation_id=raw_conversation_id,
+        )
+        if visibility.is_read_only:
+            raise ConversationUnavailableError()
+
+        try:
+            message_id = UUID(raw_message_id.strip())
+        except (ValueError, AttributeError) as exc:
+            raise MessageNotFoundError() from exc
+
+        return await self._repo.get_group_message_details(
+            conversation_id=visibility.conversation_id,
+            message_id=message_id,
+            viewer_id=current_user_id,
+            visibility=visibility,
+        )

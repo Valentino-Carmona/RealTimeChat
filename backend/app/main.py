@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,10 +27,12 @@ from app.modules.blocking.api.router import blocking_router
 from app.modules.conversations.api.router import conversations_router, search_router
 from app.modules.messaging.api.router import messaging_router
 from app.modules.messaging.api.test_router import test_messaging_router
+from app.modules.messaging.application.realtime_lifecycle import RealtimeLifecycleService
 from app.modules.realtime.api.router import realtime_router
 from app.modules.realtime.domain.ports import RealtimeBroker
 from app.modules.realtime.infrastructure.in_memory_broker import InMemoryRealtimeBroker
 from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
+from app.modules.realtime.infrastructure.typing_tracker import InMemoryTypingTracker
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +179,9 @@ def create_app(
         try:
             yield
         finally:
+            typing_tracker = getattr(_app.state, "typing_tracker", None)
+            if typing_tracker is not None:
+                typing_tracker.clear_all()
             await engine.dispose()
 
     docs_url = None if resolved_settings.app_env == "production" else "/docs"
@@ -197,6 +203,21 @@ def create_app(
     app.state.rate_limiter = rate_limiter or InMemoryRateLimiter()
     app.state.realtime_broker = realtime_broker or InMemoryRealtimeBroker()
     app.state.ws_ticket_store = ws_ticket_store or InMemoryWsTicketStore()
+    app.state.typing_tracker = InMemoryTypingTracker()
+    lifecycle_service = RealtimeLifecycleService(
+        session_factory=app.state.session_factory,
+        realtime_broker=app.state.realtime_broker,
+        typing_tracker=app.state.typing_tracker,
+    )
+    app.state.typing_tracker.set_expiry_callback(lifecycle_service.on_typing_expiry)
+    app.state.realtime_lifecycle_handler = lifecycle_service
+    app.state.conversation_receipt_hook = lifecycle_service
+    app.state.block_presence_notifier = lifecycle_service
+
+    async def _on_user_offline(user_id: UUID) -> None:
+        await lifecycle_service.on_user_disconnected(user_id=user_id)
+
+    app.state.realtime_broker.set_offline_callback(_on_user_offline)
 
     register_exception_handlers(app)
 

@@ -18,6 +18,16 @@ from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
 
 ALLOWED_ORIGIN = "http://localhost:5173"
+_ADDITIVE_010_EVENTS = frozenset({"presence_updated", "message_receipt_updated"})
+
+
+def _receive_event(ws: Any) -> dict[str, Any]:
+    while True:
+        event: dict[str, Any] = ws.receive_json()
+        if event.get("type") not in _ADDITIVE_010_EVENTS:
+            return event
+
+
 TRUNCATE_SQL = (
     "TRUNCATE TABLE user_blocks, messages, conversation_members, conversations, "
     "password_reset_tokens, device_sessions, users "
@@ -719,7 +729,7 @@ def test_ws_blocked_user_send_emits_only_to_sender(
         assert ws_bob.receive_json()["type"] == "connected"
 
         assert tc.put(f"/api/v1/blocks/{bob_id}", headers=alice_h).status_code == 200
-        assert ws_alice.receive_json()["type"] == "user_blocked"
+        assert _receive_event(ws_alice)["type"] == "user_blocked"
 
         send_resp = tc.post(
             f"/api/v1/conversations/{conv_id}/messages",
@@ -728,14 +738,14 @@ def test_ws_blocked_user_send_emits_only_to_sender(
         )
         assert send_resp.status_code == 201, send_resp.text
 
-        bob_evt = ws_bob.receive_json()
+        bob_evt = _receive_event(ws_bob)
         assert bob_evt["type"] == "message_created"
         assert bob_evt["payload"]["message"]["body"] == "Secretly isolated"
         assert bob_evt["payload"]["conversation"]["last_message_preview"] == "Secretly isolated"
 
         # Alice receives 0 events for Bob's isolated send (verified via ping/pong sentinel).
         ws_alice.send_json({"v": 1, "type": "ping"})
-        assert ws_alice.receive_json()["type"] == "pong"
+        assert _receive_event(ws_alice)["type"] == "pong"
 
 
 @pytest.mark.asyncio

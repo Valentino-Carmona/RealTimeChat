@@ -32,6 +32,16 @@ from app.modules.messaging.infrastructure.models import MessageModel
 from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
 
 ALLOWED_ORIGIN = "http://localhost:5173"
+_ADDITIVE_010_EVENTS = frozenset({"presence_updated", "message_receipt_updated"})
+
+
+def _receive_event(ws: Any) -> dict[str, Any]:
+    while True:
+        event: dict[str, Any] = ws.receive_json()
+        if event.get("type") not in _ADDITIVE_010_EVENTS:
+            return event
+
+
 TRUNCATE_SQL = (
     "TRUNCATE TABLE user_blocks, messages, conversation_members, conversations, "
     "password_reset_tokens, device_sessions, users "
@@ -357,7 +367,7 @@ def test_edit_message_ws_broadcast_and_sidebar_preview_sync(
         edited = edit_resp.json()
 
         for ws in (ws_a1, ws_a2, ws_b):
-            evt = ws.receive_json()
+            evt = _receive_event(ws)
             assert evt["v"] == 1
             assert evt["type"] == "message_edited"
             payload = evt["payload"]
@@ -377,7 +387,7 @@ def test_edit_message_ws_broadcast_and_sidebar_preview_sync(
         )
         assert msg2_resp.status_code == 201
         for ws in (ws_a1, ws_a2, ws_b):
-            assert ws.receive_json()["type"] == "message_created"
+            assert _receive_event(ws)["type"] == "message_created"
 
         # Edit older message -> WS event has updated_preview == None.
         older_edit = tc.patch(
@@ -387,7 +397,7 @@ def test_edit_message_ws_broadcast_and_sidebar_preview_sync(
         )
         assert older_edit.status_code == 200
         for ws in (ws_a1, ws_a2, ws_b):
-            evt = ws.receive_json()
+            evt = _receive_event(ws)
             assert evt["type"] == "message_edited"
             assert evt["payload"]["message"]["body"] == "Edited older"
             assert evt["payload"]["updated_preview"] is None
@@ -852,7 +862,7 @@ def test_delete_message_ws_broadcast_and_sidebar_preview_sync(
         )
         assert del_old.status_code == 200, del_old.text
         for ws in (ws_a1, ws_a2, ws_b):
-            evt = ws.receive_json()
+            evt = _receive_event(ws)
             assert evt["v"] == 1
             assert evt["type"] == "message_deleted"
             payload = evt["payload"]
@@ -870,7 +880,7 @@ def test_delete_message_ws_broadcast_and_sidebar_preview_sync(
         )
         assert del_latest.status_code == 200, del_latest.text
         for ws in (ws_a1, ws_a2, ws_b):
-            evt = ws.receive_json()
+            evt = _receive_event(ws)
             assert evt["type"] == "message_deleted"
             payload = evt["payload"]
             assert payload["message_id"] == msg2["id"]
@@ -1314,7 +1324,7 @@ def test_quoted_reply_ws_events_include_quoted_message_and_affected_reply_ids(
         reply = reply_resp.json()
 
         for ws in (ws_a, ws_b):
-            evt = ws.receive_json()
+            evt = _receive_event(ws)
             assert evt["type"] == "message_created"
             assert evt["payload"]["message"]["quoted_message"] == {
                 "id": orig["id"],
@@ -1333,7 +1343,7 @@ def test_quoted_reply_ws_events_include_quoted_message_and_affected_reply_ids(
         )
         assert edit_resp.status_code == 200
         for ws in (ws_a, ws_b):
-            evt = ws.receive_json()
+            evt = _receive_event(ws)
             assert evt["type"] == "message_edited"
             assert evt["payload"]["affected_reply_ids"] == [reply["id"]]
 
@@ -1343,7 +1353,7 @@ def test_quoted_reply_ws_events_include_quoted_message_and_affected_reply_ids(
         )
         assert del_resp.status_code == 200
         for ws in (ws_a, ws_b):
-            evt = ws.receive_json()
+            evt = _receive_event(ws)
             assert evt["type"] == "message_deleted"
             assert evt["payload"]["affected_reply_ids"] == [reply["id"]]
 
@@ -1945,14 +1955,14 @@ def test_quoted_reply_post_unblock_ws_hides_isolated_original_from_blocker(
         assert reply_resp.status_code == 201, reply_resp.text
 
         # Bob (author of the isolated message) sees the quoted snippet.
-        bob_evt = ws_b.receive_json()
+        bob_evt = _receive_event(ws_b)
         assert bob_evt["type"] == "message_created"
         bob_quote = bob_evt["payload"]["message"]["quoted_message"]
         assert bob_quote["is_visible_to_viewer"] is True
         assert bob_quote["body_snippet"] == "Secret isolated message during block"
 
         # Alice (former blocker) receives the new message, but NOT the isolated quote snippet.
-        alice_evt = ws_a.receive_json()
+        alice_evt = _receive_event(ws_a)
         assert alice_evt["type"] == "message_created"
         alice_quote = alice_evt["payload"]["message"]["quoted_message"]
         assert alice_quote["is_visible_to_viewer"] is False
@@ -2026,7 +2036,7 @@ def test_edit_and_delete_ws_exclude_viewer_whose_clear_cutoff_hides_message(
             headers=_auth_headers(alice),
         )
         assert edit1.status_code == 200, edit1.text
-        alice_edit1 = ws_a.receive_json()
+        alice_edit1 = _receive_event(ws_a)
         assert alice_edit1["type"] == "message_edited"
         assert alice_edit1["payload"]["message"]["id"] == msg1["id"]
 
@@ -2036,7 +2046,7 @@ def test_edit_and_delete_ws_exclude_viewer_whose_clear_cutoff_hides_message(
             headers=_auth_headers(alice),
         )
         assert del1.status_code == 200, del1.text
-        alice_del1 = ws_a.receive_json()
+        alice_del1 = _receive_event(ws_a)
         assert alice_del1["type"] == "message_deleted"
         assert alice_del1["payload"]["message_id"] == msg1["id"]
 
@@ -2047,12 +2057,12 @@ def test_edit_and_delete_ws_exclude_viewer_whose_clear_cutoff_hides_message(
             headers=_auth_headers(alice),
         )
         assert edit2.status_code == 200, edit2.text
-        alice_edit2 = ws_a.receive_json()
+        alice_edit2 = _receive_event(ws_a)
         assert alice_edit2["type"] == "message_edited"
         assert alice_edit2["payload"]["message"]["id"] == msg2["id"]
 
         # Bob's very first event MUST be the edit of msg2, never msg1's edit/delete.
-        bob_first = ws_b.receive_json()
+        bob_first = _receive_event(ws_b)
         assert bob_first["type"] == "message_edited"
         assert bob_first["payload"]["message"]["id"] == msg2["id"]
 

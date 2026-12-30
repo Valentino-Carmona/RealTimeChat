@@ -17,6 +17,16 @@ from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
 
 ALLOWED_ORIGIN = "http://localhost:5173"
+_ADDITIVE_010_EVENTS = frozenset({"presence_updated", "message_receipt_updated"})
+
+
+def _receive_event(ws: Any) -> dict[str, Any]:
+    while True:
+        event: dict[str, Any] = ws.receive_json()
+        if event.get("type") not in _ADDITIVE_010_EVENTS:
+            return event
+
+
 TRUNCATE_SQL = (
     "TRUNCATE TABLE messages, conversation_members, conversations, "
     "password_reset_tokens, device_sessions, users "
@@ -532,10 +542,10 @@ def test_send_message_publishes_targeted_message_created_to_all_participant_tabs
 
         # Send a ping so RED fails immediately with "pong" instead of blocking.
         ws_alice.send_json({"v": 1, "type": "ping"})
-        alice_event = ws_alice.receive_json()
+        alice_event = _receive_event(ws_alice)
         assert alice_event["type"] == "message_created"
-        bob1_event = ws_bob_1.receive_json()
-        bob2_event = ws_bob_2.receive_json()
+        bob1_event = _receive_event(ws_bob_1)
+        bob2_event = _receive_event(ws_bob_2)
 
         for evt in (alice_event, bob1_event, bob2_event):
             assert evt["v"] == 1

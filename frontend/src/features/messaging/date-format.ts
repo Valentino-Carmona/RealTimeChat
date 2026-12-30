@@ -49,6 +49,31 @@ export function formatFullDateTime(value: string | Date): string {
   return `${DAY_SEPARATOR_FORMATTER.format(date)}, ${BUBBLE_TIME_FORMATTER.format(date)}`;
 }
 
+export function formatRelativeDateTime(value: string | Date, now: Date = new Date()): string {
+  const date = toDate(value);
+  return `${formatDaySeparatorLabel(date, now)}, ${formatBubbleTime(date)}`;
+}
+
+export function formatLastSeenLabel(value: string | Date, now: Date = new Date()): string {
+  return `Last seen ${formatRelativeDateTime(value, now)}`;
+}
+
+export function formatTypingLabel(
+  typers: readonly { readonly displayName: string }[],
+): string | null {
+  const [first, second] = typers;
+  if (!first) {
+    return null;
+  }
+  if (!second) {
+    return `${first.displayName} is typing...`;
+  }
+  if (typers.length === 2) {
+    return `${first.displayName} and ${second.displayName} are typing...`;
+  }
+  return "Several people are typing...";
+}
+
 export function formatSidebarActivityTime(value: string | Date, now: Date = new Date()): string {
   const date = toDate(value);
   const label = formatDaySeparatorLabel(date, now);
