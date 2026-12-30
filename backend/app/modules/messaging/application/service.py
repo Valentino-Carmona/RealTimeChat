@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     MESSAGE_DELETE_USER_RULE,
+    MESSAGE_DETAILS_USER_RULE,
     MESSAGE_EDIT_USER_RULE,
     MESSAGE_SEARCH_USER_RULE,
     MESSAGE_SEND_USER_RULE,
@@ -17,6 +18,7 @@ from app.core.rate_limit import (
 from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.conversations.application.service import ConversationsService
 from app.modules.conversations.domain.entities import format_message_preview
+from app.modules.conversations.domain.errors import ConversationUnavailableError
 from app.modules.messaging.application.cursor import (
     decode_message_cursor,
     encode_message_cursor,
@@ -25,6 +27,7 @@ from app.modules.messaging.application.realtime_lifecycle import publish_receipt
 from app.modules.messaging.domain.entities import (
     DELETED_MESSAGE_PLACEHOLDER,
     DeleteMessageOutcome,
+    MessageDetailsResult,
     MessagePage,
     MessageRecord,
     MessageSearchResult,
@@ -294,8 +297,10 @@ class MessagingService:
                         recipient_user_ids=delivered_recipient_ids,
                         now_utc=datetime.now(UTC),
                     )
+                    # Commit per-recipient delivered_at rows even when the aggregate
+                    # group status stays "sent" while other eligible members are offline.
+                    await self._session.commit()
                     if transitions:
-                        await self._session.commit()
                         await publish_receipt_transitions(
                             realtime_broker=self._realtime_broker,
                             transitions=transitions,
@@ -530,3 +535,36 @@ class MessagingService:
             },
         )
         return result
+
+    async def get_group_message_details(
+        self,
+        *,
+        current_user_id: UUID,
+        raw_conversation_id: str,
+        raw_message_id: str,
+    ) -> MessageDetailsResult:
+        if self._rate_limiter is not None:
+            decision = self._rate_limiter.check(
+                f"msg_details:user:{current_user_id}",
+                MESSAGE_DETAILS_USER_RULE,
+            )
+            if not decision.allowed:
+                raise RateLimitedError(decision.retry_after_seconds)
+
+        visibility = await self._conversations.get_participant_visibility(
+            current_user_id=current_user_id,
+            raw_conversation_id=raw_conversation_id,
+        )
+        if visibility.is_read_only:
+            raise ConversationUnavailableError()
+
+        try:
+            message_id = UUID(raw_message_id.strip())
+        except (ValueError, AttributeError) as exc:
+            raise MessageNotFoundError() from exc
+
+        return await self._repo.get_group_message_details(
+            conversation_id=visibility.conversation_id,
+            message_id=message_id,
+            viewer_id=current_user_id,
+        )

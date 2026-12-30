@@ -745,6 +745,21 @@ class ConversationsService:
                 conversation_id=conversation_id,
                 payload=removed_event.to_dict(),
             )
+        if self._receipt_hook is not None:
+            try:
+                await self._receipt_hook.on_member_departed(
+                    conversation_id=conversation_id,
+                    departed_user_id=target_user_id,
+                )
+            except Exception:
+                logger.warning(
+                    "Post-commit receipt hook failed for remove_group_member",
+                    extra={
+                        "event": "receipt_hook_failed",
+                        "conversation_id": str(conversation_id),
+                        "departed_user_id": str(target_user_id),
+                    },
+                )
         return RemoveGroupMemberResult(
             group=group_detail,
             removed_user_id=target_user_id,
@@ -979,6 +994,22 @@ class ConversationsService:
                         conversation_id=conversation_id,
                         payload=promo_event.to_dict(),
                     )
+
+        if self._receipt_hook is not None:
+            try:
+                await self._receipt_hook.on_member_departed(
+                    conversation_id=conversation_id,
+                    departed_user_id=current_user_id,
+                )
+            except Exception:
+                logger.warning(
+                    "Post-commit receipt hook failed for leave_group",
+                    extra={
+                        "event": "receipt_hook_failed",
+                        "conversation_id": str(conversation_id),
+                        "departed_user_id": str(current_user_id),
+                    },
+                )
 
         return LeaveGroupResult(
             departed_summary=departed_summary,

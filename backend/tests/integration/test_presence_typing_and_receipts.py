@@ -637,6 +637,9 @@ def test_group_receipt_recalculates_on_unread_leave_and_removal(
         msg1 = _send_message(tc, alice, conv_id, "Waiting on Carol")
         assert msg1["receipt_status"] == "sent"
         _mark_read(tc, bob, conv_id, last_read_seq=int(msg1["seq"]))
+        # Drain the live-details refresh event emitted when Bob read while Carol is offline.
+        bob_read_evt = _receive_until_type(ws_alice, "message_receipt_updated")
+        assert bob_read_evt["payload"]["updates"][0]["receipt_status"] == "sent"
 
         # Before Carol leaves, aggregate is still "sent" because Carol is offline.
         msgs_before = _list_messages(tc, alice, conv_id)

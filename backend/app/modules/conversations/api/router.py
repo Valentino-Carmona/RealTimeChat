@@ -232,11 +232,13 @@ async def remove_group_member(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+    receipt_hook: Annotated[ConversationReceiptHook, Depends(get_conversation_receipt_hook)],
 ) -> RemoveGroupMemberResponse:
     service = ConversationsService(
         session=session,
         rate_limiter=rate_limiter,
         realtime_broker=realtime_broker,
+        receipt_hook=receipt_hook,
     )
     result = await service.remove_group_member(
         current_user_id=current_user.id,
@@ -287,11 +289,13 @@ async def leave_group(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+    receipt_hook: Annotated[ConversationReceiptHook, Depends(get_conversation_receipt_hook)],
 ) -> LeaveGroupResponse:
     service = ConversationsService(
         session=session,
         rate_limiter=rate_limiter,
         realtime_broker=realtime_broker,
+        receipt_hook=receipt_hook,
     )
     result = await service.leave_group(
         current_user_id=current_user.id,
