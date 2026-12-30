@@ -93,7 +93,7 @@ async def test_tie_break_on_equal_started_at_uses_user_id() -> None:
 
 async def test_default_ttl_is_five_seconds_and_auto_expiry_fires_callback() -> None:
     module = _load_tracker_module()
-    assert module.TYPING_TTL_SECONDS == pytest.approx(5.0)  # type: ignore[attr-defined]
+    assert pytest.approx(5.0) == module.TYPING_TTL_SECONDS  # type: ignore[attr-defined]
 
     tracker = module.InMemoryTypingTracker(ttl_seconds=0.05)  # type: ignore[attr-defined]
     expired: list[tuple[UUID, tuple[object, ...]]] = []
