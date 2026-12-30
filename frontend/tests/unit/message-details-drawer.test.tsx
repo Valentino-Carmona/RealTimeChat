@@ -119,7 +119,11 @@ describe("MessageDetailsDrawer (US-38)", () => {
 
   it("shows deleted-message state when backend returns 409 message_already_deleted", async () => {
     mockApiRequest.mockRejectedValueOnce(
-      new ApiError("This message was already deleted.", 409, "message_already_deleted"),
+      new ApiError({
+        message: "This message was already deleted.",
+        status: 409,
+        code: "message_already_deleted",
+      }),
     );
 
     renderWithQueryClient(
@@ -138,7 +142,11 @@ describe("MessageDetailsDrawer (US-38)", () => {
 
   it("renders alert on 429 rate_limited error", async () => {
     mockApiRequest.mockRejectedValueOnce(
-      new ApiError("Too many requests. Please try again later.", 429, "rate_limited"),
+      new ApiError({
+        message: "Too many requests. Please try again later.",
+        status: 429,
+        code: "rate_limited",
+      }),
     );
 
     renderWithQueryClient(

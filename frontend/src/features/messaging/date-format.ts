@@ -49,6 +49,11 @@ export function formatFullDateTime(value: string | Date): string {
   return `${DAY_SEPARATOR_FORMATTER.format(date)}, ${BUBBLE_TIME_FORMATTER.format(date)}`;
 }
 
+export function formatRelativeDateTime(value: string | Date, now: Date = new Date()): string {
+  const date = toDate(value);
+  return `${formatDaySeparatorLabel(date, now)}, ${formatBubbleTime(date)}`;
+}
+
 export function formatSidebarActivityTime(value: string | Date, now: Date = new Date()): string {
   const date = toDate(value);
   const label = formatDaySeparatorLabel(date, now);

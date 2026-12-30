@@ -39,6 +39,7 @@ import {
 import { ConversationSearchBar } from "@/features/messaging/components/ConversationSearchBar";
 import { DeleteMessageDialog } from "@/features/messaging/components/DeleteMessageDialog";
 import { MessageComposer } from "@/features/messaging/components/MessageComposer";
+import { MessageDetailsDrawer } from "@/features/messaging/components/MessageDetailsDrawer";
 import { MessageFeed } from "@/features/messaging/components/MessageFeed";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import { toFeedItem, type UserMessageFeedItem } from "@/features/messaging/types";
@@ -143,6 +144,10 @@ export function AppShell({
   } | null>(null);
   const [isProfilePopoverOpen, setIsProfilePopoverOpen] = useState(false);
   const [isGroupDetailsOpen, setIsGroupDetailsOpen] = useState(false);
+  const [messageDetailsMessageId, setMessageDetailsMessageId] = useState<string | null>(null);
+  const [messageDetailsSnapshot, setMessageDetailsSnapshot] =
+    useState<UserMessageFeedItem | null>(null);
+  const [isMessageDetailsDeleted, setIsMessageDetailsDeleted] = useState(false);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [isSidebarMenuOpen, setIsSidebarMenuOpen] = useState(false);
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
@@ -165,6 +170,7 @@ export function AppShell({
   const searchToggleRef = useRef<HTMLButtonElement | null>(null);
   const identityTriggerRef = useRef<HTMLButtonElement | null>(null);
   const deleteTriggerRef = useRef<HTMLElement | null>(null);
+  const messageDetailsTriggerRef = useRef<HTMLElement | null>(null);
   const directLinkUnhiddenRef = useRef<string | null>(null);
   const closingConversationIdRef = useRef<string | null>(null);
   const pendingFocusListRef = useRef(false);
@@ -174,6 +180,7 @@ export function AppShell({
     blockDialogTarget !== null ||
     isProfilePopoverOpen ||
     isGroupDetailsOpen ||
+    messageDetailsMessageId !== null ||
     isActionMenuOpen ||
     isSidebarMenuOpen ||
     isCreateGroupOpen ||
@@ -247,6 +254,9 @@ export function AppShell({
     setEditingMessageId(null);
     setDeleteDialogMessageId(null);
     setDeleteDialogError(null);
+    setMessageDetailsMessageId(null);
+    setMessageDetailsSnapshot(null);
+    setIsMessageDetailsDeleted(false);
     setIsMessageMenuOpen(false);
     setHighlightedMessageId(null);
     setJumpNotice(null);
@@ -477,6 +487,22 @@ export function AppShell({
     [],
   );
 
+  const handleOpenMessageDetails = useCallback(
+    (item: UserMessageFeedItem, triggerEl: HTMLElement | null) => {
+      messageDetailsTriggerRef.current = triggerEl;
+      setIsMessageDetailsDeleted(Boolean(item.isDeleted));
+      setMessageDetailsSnapshot(item);
+      setMessageDetailsMessageId(item.id);
+    },
+    [],
+  );
+
+  const handleCloseMessageDetails = useCallback(() => {
+    setMessageDetailsMessageId(null);
+    setMessageDetailsSnapshot(null);
+    setIsMessageDetailsDeleted(false);
+  }, []);
+
   const handleCancelDeleteMessage = useCallback(() => {
     if (!deleteMessage.isPending) {
       setDeleteDialogMessageId(null);
@@ -676,6 +702,47 @@ export function AppShell({
       useRealtimeControlStore.getState().registerGroupDrawerCloseHandler(null);
     };
   }, [closeGroupDrawerForDeparture]);
+
+  const closeMessageDetailsForConversation = useCallback(
+    (targetConversationId: string) => {
+      if (
+        activeConversationId !== targetConversationId &&
+        conversationId !== targetConversationId
+      ) {
+        return;
+      }
+      setMessageDetailsMessageId(null);
+      setMessageDetailsSnapshot(null);
+      setIsMessageDetailsDeleted(false);
+    },
+    [activeConversationId, conversationId],
+  );
+
+  const markMessageDetailsDeleted = useCallback(
+    (targetConversationId: string, deletedMessageId: string) => {
+      if (
+        activeConversationId !== targetConversationId &&
+        conversationId !== targetConversationId
+      ) {
+        return;
+      }
+      if (messageDetailsMessageId === deletedMessageId) {
+        setIsMessageDetailsDeleted(true);
+      }
+    },
+    [activeConversationId, conversationId, messageDetailsMessageId],
+  );
+
+  useEffect(() => {
+    const store = useRealtimeControlStore.getState();
+    store.registerMessageDetailsCloseHandler(closeMessageDetailsForConversation);
+    store.registerMessageDetailsDeletedHandler(markMessageDetailsDeleted);
+    return () => {
+      const latest = useRealtimeControlStore.getState();
+      latest.registerMessageDetailsCloseHandler(null);
+      latest.registerMessageDetailsDeletedHandler(null);
+    };
+  }, [closeMessageDetailsForConversation, markMessageDetailsDeleted]);
 
   useEffect(() => {
     if (
@@ -1058,6 +1125,9 @@ export function AppShell({
     setEditingMessageId(null);
     setDeleteDialogMessageId(null);
     setDeleteDialogError(null);
+    setMessageDetailsMessageId(null);
+    setMessageDetailsSnapshot(null);
+    setIsMessageDetailsDeleted(false);
     setIsMessageMenuOpen(false);
     useDraftStore.getState().clearDraft(activeConversationId);
   }, [activeConversationId, isDepartedGroup]);
@@ -1241,6 +1311,7 @@ export function AppShell({
         onSaveEdit={handleSaveEditMessage}
         onCancelEdit={handleCancelEditMessage}
         onRequestDelete={handleRequestDeleteMessage}
+        onOpenMessageDetails={handleOpenMessageDetails}
         onMediaRejected={handleMediaRejected}
         onActionMenuOpenChange={setIsMessageMenuOpen}
       />
@@ -1436,6 +1507,28 @@ export function AppShell({
         }
         restoreFocusRef={identityTriggerRef}
         onClose={() => setIsGroupDetailsOpen(false)}
+      />
+
+      <MessageDetailsDrawer
+        open={
+          messageDetailsMessageId !== null &&
+          activeConversation?.type === "group" &&
+          !isDepartedGroup
+        }
+        conversationId={
+          activeConversation?.type === "group" && !isDepartedGroup ? activeConversation.id : null
+        }
+        message={
+          (messageDetailsMessageId
+            ? (feedItems.find(
+                (item): item is UserMessageFeedItem =>
+                  item.kind === "user_message" && item.id === messageDetailsMessageId,
+              ) ?? messageDetailsSnapshot)
+            : null)
+        }
+        isDeleted={isMessageDetailsDeleted}
+        restoreFocusRef={messageDetailsTriggerRef}
+        onClose={handleCloseMessageDetails}
       />
 
       <GroupConfirmDialog
