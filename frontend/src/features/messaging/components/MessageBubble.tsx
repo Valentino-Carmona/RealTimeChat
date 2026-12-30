@@ -42,6 +42,7 @@ export interface MessageBubbleProps {
   onSaveEdit?: (messageId: string, body: string) => Promise<void>;
   onCancelEdit?: () => void;
   onRequestDelete?: (messageId: string, triggerEl: HTMLElement | null) => void;
+  onOpenMessageDetails?: (item: UserMessageFeedItem, triggerEl: HTMLElement | null) => void;
   onMediaRejected?: () => void;
   onActionMenuOpenChange?: (open: boolean) => void;
 }
@@ -63,6 +64,7 @@ export function MessageBubble({
   onSaveEdit,
   onCancelEdit,
   onRequestDelete,
+  onOpenMessageDetails,
   onMediaRejected,
   onActionMenuOpenChange,
 }: MessageBubbleProps) {
@@ -87,7 +89,9 @@ export function MessageBubble({
   const showTooltip = isHoveredOrFocused && !isPopoverOpen;
   const isDeleted = Boolean(item.isDeleted);
   const showEditedLabel = Boolean(item.editedAt) && !isDeleted;
-  const hasActionCallbacks = Boolean(onReply || onStartEdit || onRequestDelete);
+  const hasActionCallbacks = Boolean(
+    onReply || onStartEdit || onRequestDelete || onOpenMessageDetails,
+  );
   const canRenderActionMenu = !isEditing && !isDeleted && hasActionCallbacks;
 
   const cancelLongPress = useCallback(() => {
@@ -128,6 +132,11 @@ export function MessageBubble({
       triggerRef={actionTriggerRef}
       handleRef={actionMenuHandleRef}
       onReply={onReply ? () => onReply(item) : undefined}
+      onDetails={
+        isOwn && onOpenMessageDetails
+          ? () => onOpenMessageDetails(item, actionTriggerRef.current)
+          : undefined
+      }
       onEdit={onStartEdit ? () => onStartEdit(item.id) : undefined}
       onDelete={
         onRequestDelete
