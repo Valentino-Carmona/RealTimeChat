@@ -121,6 +121,10 @@ export function ConversationPanel({
     }
   }
 
+  const isDepartedGroup =
+    conversation.type === "group" &&
+    (conversation.membershipStatus === "left" || conversation.membershipStatus === "removed");
+
   return (
     <main
       aria-label="Active conversation"
@@ -138,7 +142,9 @@ export function ConversationPanel({
             tabIndex={-1}
             className="min-w-0 flex-1 truncate whitespace-pre rounded-sm text-lg font-semibold leading-tight tracking-tight text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
           >
-            {conversation.type === "group" && onOpenGroupDetails ? (
+            {isDepartedGroup ? (
+              conversation.title
+            ) : conversation.type === "group" && onOpenGroupDetails ? (
               <button
                 ref={identityTriggerRef}
                 type="button"
@@ -166,7 +172,10 @@ export function ConversationPanel({
               conversation.title
             )}
           </h1>
-          {conversation.type === "group" && conversation.activeMemberCount !== undefined && conversation.activeMemberCount !== null ? (
+          {!isDepartedGroup &&
+          conversation.type === "group" &&
+          conversation.activeMemberCount !== undefined &&
+          conversation.activeMemberCount !== null ? (
             <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
               {conversation.activeMemberCount} member{conversation.activeMemberCount === 1 ? "" : "s"}
             </span>

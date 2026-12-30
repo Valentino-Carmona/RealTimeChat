@@ -74,3 +74,44 @@ class GroupMemberAlreadyExistsError(AppError):
             code="group_member_already_exists",
             message="One or more selected users are already members of this group.",
         )
+
+
+class GroupSelfRemoveNotAllowedError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=400,
+            code="group_self_remove_not_allowed",
+            message="Use Leave group to exit this group.",
+        )
+
+
+class GroupMemberNotActiveError(AppError):
+    def __init__(
+        self, message: str = "That user is no longer an active member of this group."
+    ) -> None:
+        super().__init__(
+            status_code=409,
+            code="group_member_not_active",
+            message=message,
+        )
+
+
+class GroupLastAdminCannotDemoteError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="group_last_admin_cannot_demote",
+            message=(
+                "A group must have at least one Admin. "
+                "Promote another member or leave the group instead."
+            ),
+        )
+
+
+class GroupMustLeaveBeforeRemovingError(AppError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="group_must_leave_before_removing",
+            message="Leave the group before removing it from your sidebar.",
+        )

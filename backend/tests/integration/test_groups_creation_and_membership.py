@@ -164,6 +164,17 @@ async def test_unified_sidebar_search_dm_guards_and_system_notice_rules(
         ),
         {"cid": str(group_id), "alice": alice_id, "bob": bob_id},
     )
+    await db_session.execute(
+        text(
+            """
+            INSERT INTO group_membership_intervals (conversation_id, user_id, start_seq, start_at)
+            SELECT conversation_id, user_id, 0, joined_at
+            FROM conversation_members
+            WHERE conversation_id = :cid
+            """
+        ),
+        {"cid": str(group_id)},
+    )
     notice_id = uuid4()
     await db_session.execute(
         text(
@@ -637,12 +648,14 @@ def test_create_group_delivers_live_ws_event_to_all_initial_members(
         assert ev_alice["type"] == "group_created"
         assert ev_alice["payload"]["conversation"]["id"] == created_id
         assert ev_alice["payload"]["conversation"]["viewer_role"] == "admin"
+        assert ev_alice["payload"]["conversation"]["membership_status"] == "active"
         assert ev_alice["payload"]["system_notice"]["body"] == "Elena created the group"
 
         assert ev_bob["v"] == 1
         assert ev_bob["type"] == "group_created"
         assert ev_bob["payload"]["conversation"]["id"] == created_id
         assert ev_bob["payload"]["conversation"]["viewer_role"] == "member"
+        assert ev_bob["payload"]["conversation"]["membership_status"] == "active"
         assert ev_bob["payload"]["system_notice"]["body"] == "Elena created the group"
 
 

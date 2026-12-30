@@ -20,6 +20,7 @@ export interface ConversationSummary {
   readonly groupDescription?: string | null;
   readonly activeMemberCount?: number | null;
   readonly viewerRole?: "admin" | "member" | null;
+  readonly membershipStatus?: "active" | "left" | "removed" | null;
 }
 
 export interface ConversationDataProviderProps {
