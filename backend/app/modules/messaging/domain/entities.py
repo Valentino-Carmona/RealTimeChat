@@ -110,3 +110,27 @@ class MessageSearchResult:
     total_matches: int
     matches: list[MessageSearchMatch]
     truncated: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MessageReaderEntry:
+    user_id: UUID
+    display_name: str
+    username: str
+    read_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class MessageUnreadMemberEntry:
+    user_id: UUID
+    display_name: str
+    username: str
+
+
+@dataclass(frozen=True, slots=True)
+class MessageDetailsResult:
+    message_id: UUID
+    conversation_id: UUID
+    receipt_status: ReceiptStatus
+    read_by: list[MessageReaderEntry]
+    unread_by: list[MessageUnreadMemberEntry]

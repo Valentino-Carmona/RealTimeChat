@@ -65,3 +65,15 @@ class InvalidQuotedMessageError(AppError):
             code="invalid_quoted_message",
             message=message,
         )
+
+
+class MessageDetailsForbiddenError(AppError):
+    def __init__(
+        self,
+        message: str = "Only the message sender can view message details.",
+    ) -> None:
+        super().__init__(
+            status_code=403,
+            code="message_details_forbidden",
+            message=message,
+        )

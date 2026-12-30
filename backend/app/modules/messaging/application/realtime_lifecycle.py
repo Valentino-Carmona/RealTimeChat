@@ -88,8 +88,9 @@ class RealtimeLifecycleService:
                     user_id=user_id,
                     now_utc=now_utc,
                 )
-                if transitions:
-                    await session.commit()
+                # Commit per-recipient delivered_at rows even when the aggregate
+                # group status stays "sent" while other eligible members are offline.
+                await session.commit()
         except Exception:
             logger.warning(
                 "Delivery catch-up failed on WebSocket connect",
@@ -149,4 +150,30 @@ class RealtimeLifecycleService:
         conversation_id: UUID,
         departed_user_id: UUID,
     ) -> None:
-        _ = (conversation_id, departed_user_id)
+        _ = departed_user_id
+        try:
+            async with self._session_factory() as session:
+                repo = MessagingRepository(
+                    session,
+                    blocking_queries=BlockingRepository(session),
+                )
+                transitions = await repo.recalculate_group_receipts_after_departure(
+                    conversation_id=conversation_id,
+                )
+                if transitions:
+                    await session.commit()
+        except Exception:
+            logger.warning(
+                "Group receipt recalculation failed after member departure",
+                extra={
+                    "event": "group_receipt_recalc_failed",
+                    "conversation_id": str(conversation_id),
+                },
+            )
+            return
+
+        if transitions:
+            await publish_receipt_transitions(
+                realtime_broker=self._realtime_broker,
+                transitions=transitions,
+            )

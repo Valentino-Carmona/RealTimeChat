@@ -15,6 +15,7 @@ from app.modules.accounts.domain.entities import UserAccount
 from app.modules.messaging.api.schemas import (
     DeleteMessageResponse,
     EditMessageRequest,
+    MessageDetailsResponse,
     MessageItemResponse,
     MessagePageResponse,
     MessageSearchResponse,
@@ -156,3 +157,28 @@ async def delete_message(
         raw_message_id=message_id,
     )
     return DeleteMessageResponse.from_outcome(outcome)
+
+
+@messaging_router.get(
+    "/{conversation_id}/messages/{message_id}/details",
+    response_model=MessageDetailsResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def get_group_message_details(
+    conversation_id: str,
+    message_id: str,
+    request: Request,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> MessageDetailsResponse:
+    rate_limiter: RateLimiter = request.app.state.rate_limiter
+    service = MessagingService(
+        session=session,
+        rate_limiter=rate_limiter,
+    )
+    result = await service.get_group_message_details(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+        raw_message_id=message_id,
+    )
+    return MessageDetailsResponse.from_result(result)

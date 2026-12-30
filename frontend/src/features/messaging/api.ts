@@ -16,6 +16,7 @@ import type {
 import { useDraftStore } from "@/features/messaging/draft-store";
 import type {
   DeleteMessageResponse,
+  MessageDetailsResponse,
   MessageItemResponse,
   MessagePageResponse,
   MessageSearchResponse,
@@ -24,6 +25,7 @@ import { apiRequest } from "@/lib/api-client";
 
 export const MESSAGES_QUERY_KEY = ["messages"] as const;
 export const MESSAGE_SEARCH_QUERY_KEY = ["message-search"] as const;
+export const MESSAGE_DETAILS_QUERY_KEY = ["message-details"] as const;
 export const DEFAULT_MESSAGES_PAGE_SIZE = 50;
 
 export function getMessagesQueryKey(conversationId: string) {
@@ -32,6 +34,33 @@ export function getMessagesQueryKey(conversationId: string) {
 
 export function getMessageSearchQueryKey(conversationId: string, query: string) {
   return [...MESSAGE_SEARCH_QUERY_KEY, conversationId, query] as const;
+}
+
+export function getMessageDetailsQueryKey(conversationId: string, messageId: string) {
+  return [...MESSAGE_DETAILS_QUERY_KEY, conversationId, messageId] as const;
+}
+
+export function useMessageDetailsQuery(
+  conversationId: string | null,
+  messageId: string | null,
+  options?: { enabled?: boolean },
+) {
+  const isEnabled =
+    (options?.enabled ?? true) && conversationId !== null && messageId !== null;
+
+  return useQuery<MessageDetailsResponse, Error>({
+    queryKey:
+      conversationId && messageId
+        ? getMessageDetailsQueryKey(conversationId, messageId)
+        : [...MESSAGE_DETAILS_QUERY_KEY, "none", "none"],
+    enabled: isEnabled,
+    retry: false,
+    queryFn: ({ signal }) =>
+      apiRequest<MessageDetailsResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId!)}/messages/${encodeURIComponent(messageId!)}/details`,
+        { signal },
+      ),
+  });
 }
 
 export function useMessageSearchQuery(

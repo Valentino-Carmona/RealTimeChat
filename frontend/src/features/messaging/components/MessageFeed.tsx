@@ -37,6 +37,10 @@ export interface MessageFeedProps {
   readonly onSaveEdit?: (messageId: string, body: string) => Promise<void>;
   readonly onCancelEdit?: () => void;
   readonly onRequestDelete?: (messageId: string, triggerEl: HTMLElement | null) => void;
+  readonly onOpenMessageDetails?: (
+    item: UserMessageFeedItem,
+    triggerEl: HTMLElement | null,
+  ) => void;
   readonly onMediaRejected?: () => void;
   readonly onActionMenuOpenChange?: (open: boolean) => void;
 }
@@ -82,6 +86,7 @@ export function MessageFeed({
   onSaveEdit,
   onCancelEdit,
   onRequestDelete,
+  onOpenMessageDetails,
   onMediaRejected,
   onActionMenuOpenChange,
 }: MessageFeedProps) {
@@ -507,6 +512,9 @@ export function MessageFeed({
           onSaveEdit={onSaveEdit}
           onCancelEdit={onCancelEdit}
           onRequestDelete={onRequestDelete}
+          onOpenMessageDetails={
+            conversationType === "group" && canModifyMessages ? onOpenMessageDetails : undefined
+          }
           onMediaRejected={onMediaRejected}
           onActionMenuOpenChange={onActionMenuOpenChange}
         />,
