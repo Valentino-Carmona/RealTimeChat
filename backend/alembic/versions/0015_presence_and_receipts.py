@@ -25,10 +25,13 @@ def upgrade() -> None:
         "users",
         sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.create_check_constraint(
-        "ck_users_last_seen_after_created",
-        "users",
-        "last_seen_at IS NULL OR last_seen_at >= created_at",
+    op.execute(
+        """
+        ALTER TABLE users
+        ADD CONSTRAINT ck_users_last_seen_after_created
+        CHECK (last_seen_at IS NULL OR last_seen_at >= created_at)
+        NOT VALID
+        """
     )
 
     op.add_column(
@@ -40,10 +43,13 @@ def upgrade() -> None:
             server_default=sa.text("'sent'"),
         ),
     )
-    op.create_check_constraint(
-        "ck_messages_receipt_status_valid",
-        "messages",
-        "receipt_status IN ('sent', 'delivered', 'read')",
+    op.execute(
+        """
+        ALTER TABLE messages
+        ADD CONSTRAINT ck_messages_receipt_status_valid
+        CHECK (receipt_status IN ('sent', 'delivered', 'read'))
+        NOT VALID
+        """
     )
 
     op.create_table(
@@ -78,21 +84,29 @@ def upgrade() -> None:
         "message_receipts",
         ["recipient_user_id", "message_id"],
     )
-    op.create_index(
-        "idx_messages_conv_pending_receipts",
-        "messages",
-        ["conversation_id", "seq"],
-        postgresql_where=sa.text(
-            "kind = 'user_message' "
-            "AND deleted_at IS NULL "
-            "AND visible_only_to_user_id IS NULL "
-            "AND receipt_status <> 'read'"
-        ),
-    )
+
+    with op.get_context().autocommit_block():
+        op.execute(
+            "ALTER TABLE users VALIDATE CONSTRAINT ck_users_last_seen_after_created"
+        )
+        op.execute(
+            "ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_receipt_status_valid"
+        )
+        op.execute(
+            """
+            CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_messages_conv_pending_receipts
+            ON messages (conversation_id, seq)
+            WHERE kind = 'user_message'
+              AND deleted_at IS NULL
+              AND visible_only_to_user_id IS NULL
+              AND receipt_status <> 'read'
+            """
+        )
 
 
 def downgrade() -> None:
-    op.drop_index("idx_messages_conv_pending_receipts", table_name="messages")
+    with op.get_context().autocommit_block():
+        op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_messages_conv_pending_receipts")
     op.drop_index("idx_message_receipts_recipient_msg", table_name="message_receipts")
     op.drop_table("message_receipts")
     op.drop_constraint("ck_messages_receipt_status_valid", "messages", type_="check")

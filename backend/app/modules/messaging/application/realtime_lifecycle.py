@@ -256,7 +256,7 @@ class RealtimeLifecycleService:
                 exclude_user_id=user_id,
             )
 
-        if partner_ids:
+        if partner_ids and not self._realtime_broker.is_user_online(user_id):
             await self._publish_presence(
                 recipient_ids=partner_ids,
                 subject_user_id=user_id,

@@ -97,20 +97,41 @@ async def test_default_ttl_is_five_seconds_and_auto_expiry_fires_callback() -> N
 
     tracker = module.InMemoryTypingTracker(ttl_seconds=0.05)  # type: ignore[attr-defined]
     expired: list[tuple[UUID, tuple[object, ...]]] = []
+    expired_event = asyncio.Event()
 
     async def on_expiry(conv_id: UUID, typers: tuple[object, ...]) -> None:
         expired.append((conv_id, typers))
+        expired_event.set()
 
     tracker.set_expiry_callback(on_expiry)
     conv_id = uuid4()
     user_id = uuid4()
 
     tracker.start_typing(conversation_id=conv_id, user_id=user_id, display_name="Alex")
-    await asyncio.sleep(0.12)
+    await asyncio.wait_for(expired_event.wait(), timeout=1.0)
 
     assert tracker.get_typers(conv_id) == ()
     assert len(expired) == 1
     assert expired[0] == (conv_id, ())
+
+
+async def test_clear_all_cancels_pending_expiry_tasks() -> None:
+    module = _load_tracker_module()
+    tracker = module.InMemoryTypingTracker(ttl_seconds=0.05)  # type: ignore[attr-defined]
+    callback_called = False
+
+    async def on_expiry(conv_id: UUID, typers: tuple[object, ...]) -> None:
+        nonlocal callback_called
+        callback_called = True
+
+    tracker.set_expiry_callback(on_expiry)
+    conv_id = uuid4()
+    user_id = uuid4()
+    tracker.start_typing(conversation_id=conv_id, user_id=user_id, display_name="Alex")
+    tracker.clear_all()
+    assert tracker.get_typers(conv_id) == ()
+    await asyncio.sleep(0)
+    assert callback_called is False
 
 
 async def test_stop_typing_and_clear_user_across_conversations() -> None:

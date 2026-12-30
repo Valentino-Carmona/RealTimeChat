@@ -234,7 +234,11 @@ class AccountsRepository:
         user_id: UUID,
         now_utc: datetime,
     ) -> datetime | None:
-        effective_ts = func.greatest(now_utc, UserModel.created_at)
+        effective_ts = func.greatest(
+            now_utc,
+            UserModel.created_at,
+            func.coalesce(UserModel.last_seen_at, UserModel.created_at),
+        )
         stmt = (
             update(UserModel)
             .where(UserModel.id == user_id)

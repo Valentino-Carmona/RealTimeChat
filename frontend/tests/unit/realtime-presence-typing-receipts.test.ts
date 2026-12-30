@@ -5,6 +5,7 @@ import type { ConversationListResponse } from "@/features/conversations/types";
 import { getMessagesQueryKey } from "@/features/messaging/api";
 import type { MessagePageResponse } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
+import { usePresenceTypingStore } from "@/features/realtime/presence-typing-store";
 import {
   applyRealtimeServerEvent,
   parseRealtimeServerEvent,
@@ -515,5 +516,19 @@ describe("realtime presence, typing, and receipt events", () => {
         "dm-1",
       ])?.partner_presence,
     ).toBeNull();
+  });
+
+  it("clears stale Zustand presence on clearAllPresence after reconnect", () => {
+    const store = usePresenceTypingStore.getState();
+    store.reset();
+    store.setPresence("user-b", { isOnline: true, lastSeenAt: null });
+    expect(usePresenceTypingStore.getState().presenceByUserId["user-b"]).toEqual({
+      isOnline: true,
+      lastSeenAt: null,
+    });
+
+    usePresenceTypingStore.getState().clearAllPresence();
+    expect(usePresenceTypingStore.getState().presenceByUserId).toEqual({});
+    expect("user-b" in usePresenceTypingStore.getState().presenceByUserId).toBe(false);
   });
 });

@@ -13,6 +13,7 @@ from sqlalchemy.orm import aliased
 from app.modules.accounts.infrastructure.models import UserModel
 from app.modules.blocking.domain.errors import ConversationBlockedError
 from app.modules.blocking.domain.ports import BlockingQueryPort
+from app.modules.blocking.infrastructure.models import UserBlockModel
 from app.modules.conversations.domain.entities import (
     ParticipantVisibility,
     VisibilityInterval,
@@ -57,6 +58,7 @@ from app.modules.messaging.domain.validators import (
 from app.modules.messaging.infrastructure.models import MessageModel, MessageReceiptModel
 
 MAX_AFFECTED_REPLY_IDS = 500
+RECEIPT_BATCH_SIZE = 1000
 
 
 def is_message_row_visible_to_viewer(
@@ -1222,7 +1224,18 @@ class MessagingRepository:
         message_created_at: datetime,
         sender_id: UUID,
         current_status: ReceiptStatus,
-    ) -> ReceiptStatus:
+    ) -> tuple[bool, ReceiptStatus]:
+        locked_status_raw = (
+            await self._session.execute(
+                select(MessageModel.receipt_status)
+                .where(MessageModel.id == message_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if locked_status_raw is None:
+            return False, current_status
+        effective_current = cast(ReceiptStatus, locked_status_raw)
+
         total, delivered, read = await self._compute_group_receipt_candidate(
             conversation_id=conversation_id,
             message_id=message_id,
@@ -1231,7 +1244,7 @@ class MessagingRepository:
             sender_id=sender_id,
         )
         if total == 0:
-            return current_status
+            return False, effective_current
         candidate: ReceiptStatus
         if read == total:
             candidate = "read"
@@ -1239,17 +1252,149 @@ class MessagingRepository:
             candidate = "delivered"
         else:
             candidate = "sent"
-        new_status = max_receipt_status(current_status, candidate)
-        if new_status != current_status:
-            await self._session.execute(
-                update(MessageModel)
-                .where(
-                    MessageModel.id == message_id,
-                    MessageModel.receipt_status == current_status,
+        new_status = max_receipt_status(effective_current, candidate)
+        if new_status != effective_current:
+            updated_id = (
+                await self._session.execute(
+                    update(MessageModel)
+                    .where(
+                        MessageModel.id == message_id,
+                        MessageModel.receipt_status == effective_current,
+                    )
+                    .values(receipt_status=new_status)
+                    .returning(MessageModel.id)
                 )
-                .values(receipt_status=new_status)
+            ).scalar_one_or_none()
+            return (updated_id is not None), new_status
+        return False, effective_current
+
+    async def _recalculate_group_messages_status_batch(
+        self,
+        message_ids: Sequence[UUID],
+    ) -> dict[UUID, tuple[bool, ReceiptStatus]]:
+        if not message_ids:
+            return {}
+        results: dict[UUID, tuple[bool, ReceiptStatus]] = {}
+        unique_ids = sorted(set(message_ids))
+        for start in range(0, len(unique_ids), RECEIPT_BATCH_SIZE):
+            chunk = unique_ids[start : start + RECEIPT_BATCH_SIZE]
+            locked_rows = (
+                await self._session.execute(
+                    select(MessageModel.id, MessageModel.receipt_status)
+                    .where(MessageModel.id.in_(chunk))
+                    .order_by(MessageModel.id.asc())
+                    .with_for_update()
+                )
+            ).all()
+            if not locked_rows:
+                continue
+            current_by_id: dict[UUID, ReceiptStatus] = {
+                row.id: cast(ReceiptStatus, row.receipt_status) for row in locked_rows
+            }
+            locked_ids = list(current_by_id.keys())
+
+            eligible_exists = exists(
+                select(1).where(
+                    GroupMembershipIntervalModel.conversation_id
+                    == ConversationMemberModel.conversation_id,
+                    GroupMembershipIntervalModel.user_id == ConversationMemberModel.user_id,
+                    GroupMembershipIntervalModel.is_discarded.is_(False),
+                    MessageModel.seq > GroupMembershipIntervalModel.start_seq,
+                    MessageModel.created_at >= GroupMembershipIntervalModel.start_at,
+                    or_(
+                        GroupMembershipIntervalModel.end_seq.is_(None),
+                        MessageModel.seq <= GroupMembershipIntervalModel.end_seq,
+                    ),
+                )
             )
-        return new_status
+            agg_rows = (
+                await self._session.execute(
+                    select(
+                        MessageModel.id.label("message_id"),
+                        func.count(ConversationMemberModel.user_id).label("total"),
+                        func.count(MessageReceiptModel.delivered_at).label("delivered"),
+                        func.count(MessageReceiptModel.read_at).label("read"),
+                    )
+                    .select_from(MessageModel)
+                    .join(
+                        ConversationMemberModel,
+                        (ConversationMemberModel.conversation_id == MessageModel.conversation_id)
+                        & (ConversationMemberModel.status == "active")
+                        & (ConversationMemberModel.user_id != MessageModel.sender_id),
+                    )
+                    .outerjoin(
+                        MessageReceiptModel,
+                        (MessageReceiptModel.message_id == MessageModel.id)
+                        & (
+                            MessageReceiptModel.recipient_user_id
+                            == ConversationMemberModel.user_id
+                        ),
+                    )
+                    .where(
+                        MessageModel.id.in_(locked_ids),
+                        eligible_exists,
+                    )
+                    .group_by(MessageModel.id)
+                )
+            ).all()
+
+            to_read: list[UUID] = []
+            to_delivered: list[UUID] = []
+            for msg_id, cur in current_by_id.items():
+                results[msg_id] = (False, cur)
+
+            for agg in agg_rows:
+                msg_id = agg.message_id
+                cur = current_by_id[msg_id]
+                total = int(agg.total)
+                delivered = int(agg.delivered)
+                read = int(agg.read)
+                if total == 0:
+                    continue
+                if read == total:
+                    candidate: ReceiptStatus = "read"
+                elif delivered == total:
+                    candidate = "delivered"
+                else:
+                    candidate = "sent"
+                new_status = max_receipt_status(cur, candidate)
+                if new_status != cur:
+                    if new_status == "read":
+                        to_read.append(msg_id)
+                    elif new_status == "delivered":
+                        to_delivered.append(msg_id)
+
+            if to_read:
+                updated_read_ids = (
+                    await self._session.execute(
+                        update(MessageModel)
+                        .where(
+                            MessageModel.id.in_(to_read),
+                            MessageModel.receipt_status != "read",
+                        )
+                        .values(receipt_status="read")
+                        .returning(MessageModel.id)
+                    )
+                ).scalars().all()
+                for msg_id in updated_read_ids:
+                    results[msg_id] = (True, "read")
+
+            if to_delivered:
+                updated_deliv_ids = (
+                    await self._session.execute(
+                        update(MessageModel)
+                        .where(
+                            MessageModel.id.in_(to_delivered),
+                            MessageModel.receipt_status == "sent",
+                        )
+                        .values(receipt_status="delivered")
+                        .returning(MessageModel.id)
+                    )
+                ).scalars().all()
+                for msg_id in updated_deliv_ids:
+                    results[msg_id] = (True, "delivered")
+
+        return results
 
     async def record_delivery_for_message(
         self,
@@ -1277,6 +1422,7 @@ class MessagingRepository:
                 )
                 .join(ConversationModel, ConversationModel.id == MessageModel.conversation_id)
                 .where(MessageModel.id == message_id)
+                .with_for_update(of=MessageModel)
             )
         ).one_or_none()
         if (
@@ -1312,7 +1458,7 @@ class MessagingRepository:
 
         current_status = cast(ReceiptStatus, msg_row.receipt_status)
         if msg_row.conv_type == "group":
-            new_status = await self._recalculate_group_message_status(
+            changed, new_status = await self._recalculate_group_message_status(
                 conversation_id=msg_row.conversation_id,
                 message_id=msg_row.id,
                 message_seq=msg_row.seq,
@@ -1320,7 +1466,7 @@ class MessagingRepository:
                 sender_id=msg_row.sender_id,
                 current_status=current_status,
             )
-            if new_status == current_status:
+            if not changed:
                 return []
             return [
                 ReceiptTransition(
@@ -1336,14 +1482,19 @@ class MessagingRepository:
         if new_status == current_status:
             return []
 
-        await self._session.execute(
-            update(MessageModel)
-            .where(
-                MessageModel.id == msg_row.id,
-                MessageModel.receipt_status == current_status,
+        updated_id = (
+            await self._session.execute(
+                update(MessageModel)
+                .where(
+                    MessageModel.id == msg_row.id,
+                    MessageModel.receipt_status == current_status,
+                )
+                .values(receipt_status=new_status)
+                .returning(MessageModel.id)
             )
-            .values(receipt_status=new_status)
-        )
+        ).scalar_one_or_none()
+        if updated_id is None:
+            return []
         return [
             ReceiptTransition(
                 conversation_id=msg_row.conversation_id,
@@ -1360,6 +1511,16 @@ class MessagingRepository:
         user_id: UUID,
         now_utc: datetime,
     ) -> list[ReceiptTransition]:
+        dm_not_blocked = ~exists(
+            select(1).where(
+                or_(
+                    (UserBlockModel.blocker_user_id == user_id)
+                    & (UserBlockModel.blocked_user_id == MessageModel.sender_id),
+                    (UserBlockModel.blocker_user_id == MessageModel.sender_id)
+                    & (UserBlockModel.blocked_user_id == user_id),
+                )
+            )
+        )
         dm_rows = (
             await self._session.execute(
                 select(
@@ -1389,6 +1550,7 @@ class MessagingRepository:
                     MessageModel.sender_id != user_id,
                     MessageModel.receipt_status != "read",
                     MessageReceiptModel.message_id.is_(None),
+                    dm_not_blocked,
                 )
                 .order_by(MessageModel.seq.asc())
             )
@@ -1435,7 +1597,6 @@ class MessagingRepository:
                     MessageModel.deleted_at.is_(None),
                     MessageModel.visible_only_to_user_id.is_(None),
                     MessageModel.sender_id != user_id,
-                    MessageModel.receipt_status != "read",
                     MessageReceiptModel.message_id.is_(None),
                     group_interval_exists,
                 )
@@ -1443,42 +1604,29 @@ class MessagingRepository:
             )
         ).all()
 
-        if dm_rows and self._blocking_queries is not None:
-            blocked_cache: dict[UUID, bool] = {}
-            unblocked_dm_rows = []
-            for dm_row in dm_rows:
-                partner_id = dm_row.sender_id
-                is_blocked = blocked_cache.get(partner_id)
-                if is_blocked is None:
-                    is_blocked = await self._blocking_queries.is_blocked_between(
-                        user_a_id=user_id, user_b_id=partner_id
-                    )
-                    blocked_cache[partner_id] = is_blocked
-                if not is_blocked:
-                    unblocked_dm_rows.append(dm_row)
-            dm_rows = unblocked_dm_rows
-
         all_insert_rows = [*dm_rows, *group_rows]
         if not all_insert_rows:
             return []
 
-        insert_stmt = (
-            pg_insert(MessageReceiptModel)
-            .values(
-                [
-                    {
-                        "message_id": row.id,
-                        "recipient_user_id": user_id,
-                        "delivered_at": now_utc,
-                    }
-                    for row in all_insert_rows
-                ]
+        for start in range(0, len(all_insert_rows), RECEIPT_BATCH_SIZE):
+            chunk = all_insert_rows[start : start + RECEIPT_BATCH_SIZE]
+            insert_stmt = (
+                pg_insert(MessageReceiptModel)
+                .values(
+                    [
+                        {
+                            "message_id": row.id,
+                            "recipient_user_id": user_id,
+                            "delivered_at": now_utc,
+                        }
+                        for row in chunk
+                    ]
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["message_id", "recipient_user_id"],
+                )
             )
-            .on_conflict_do_nothing(
-                index_elements=["message_id", "recipient_user_id"],
-            )
-        )
-        await self._session.execute(insert_stmt)
+            await self._session.execute(insert_stmt)
 
         transitions: list[ReceiptTransition] = []
         to_advance_dm = [
@@ -1489,53 +1637,53 @@ class MessagingRepository:
         ]
         if to_advance_dm:
             advance_ids = [row.id for row in to_advance_dm]
-            updated_rows = (
-                await self._session.execute(
-                    update(MessageModel)
-                    .where(
-                        MessageModel.id.in_(advance_ids),
-                        MessageModel.receipt_status == "sent",
+            for start in range(0, len(advance_ids), RECEIPT_BATCH_SIZE):
+                id_chunk = advance_ids[start : start + RECEIPT_BATCH_SIZE]
+                updated_rows = (
+                    await self._session.execute(
+                        update(MessageModel)
+                        .where(
+                            MessageModel.id.in_(id_chunk),
+                            MessageModel.receipt_status == "sent",
+                        )
+                        .values(receipt_status="delivered")
+                        .returning(
+                            MessageModel.conversation_id,
+                            MessageModel.sender_id,
+                            MessageModel.id,
+                            MessageModel.seq,
+                        )
                     )
-                    .values(receipt_status="delivered")
-                    .returning(
-                        MessageModel.conversation_id,
-                        MessageModel.sender_id,
-                        MessageModel.id,
-                        MessageModel.seq,
-                    )
-                )
-            ).all()
-            transitions.extend(
-                ReceiptTransition(
-                    conversation_id=row.conversation_id,
-                    sender_id=row.sender_id,
-                    message_id=row.id,
-                    seq=row.seq,
-                    receipt_status="delivered",
-                )
-                for row in updated_rows
-            )
-
-        for row in group_rows:
-            current_status = cast(ReceiptStatus, row.receipt_status)
-            new_status = await self._recalculate_group_message_status(
-                conversation_id=row.conversation_id,
-                message_id=row.id,
-                message_seq=row.seq,
-                message_created_at=row.created_at,
-                sender_id=row.sender_id,
-                current_status=current_status,
-            )
-            if new_status != current_status:
-                transitions.append(
+                ).all()
+                transitions.extend(
                     ReceiptTransition(
                         conversation_id=row.conversation_id,
                         sender_id=row.sender_id,
                         message_id=row.id,
                         seq=row.seq,
-                        receipt_status=new_status,
+                        receipt_status="delivered",
                     )
+                    for row in updated_rows
                 )
+
+        if group_rows:
+            batch_statuses = await self._recalculate_group_messages_status_batch(
+                [row.id for row in group_rows]
+            )
+            for row in group_rows:
+                changed, new_status = batch_statuses.get(
+                    row.id, (False, cast(ReceiptStatus, row.receipt_status))
+                )
+                if changed:
+                    transitions.append(
+                        ReceiptTransition(
+                            conversation_id=row.conversation_id,
+                            sender_id=row.sender_id,
+                            message_id=row.id,
+                            seq=row.seq,
+                            receipt_status=new_status,
+                        )
+                    )
         return transitions
 
     async def record_read_for_conversation(
@@ -1618,7 +1766,6 @@ class MessagingRepository:
                         MessageModel.visible_only_to_user_id.is_(None),
                         MessageModel.sender_id != reader_id,
                         MessageModel.seq <= last_read_seq,
-                        MessageModel.receipt_status != "read",
                         MessageReceiptModel.read_at.is_(None),
                         group_interval_exists,
                     )
@@ -1628,41 +1775,40 @@ class MessagingRepository:
             if not group_pending:
                 return []
 
-            insert_stmt = pg_insert(MessageReceiptModel).values(
-                [
-                    {
-                        "message_id": row.id,
-                        "recipient_user_id": reader_id,
-                        "delivered_at": now_utc,
-                        "read_at": now_utc,
-                    }
-                    for row in group_pending
-                ]
-            )
-            upsert_stmt = insert_stmt.on_conflict_do_update(
-                index_elements=["message_id", "recipient_user_id"],
-                set_={
-                    "read_at": func.coalesce(
-                        MessageReceiptModel.read_at,
-                        func.greatest(
-                            MessageReceiptModel.delivered_at,
-                            insert_stmt.excluded.read_at,
-                        ),
-                    )
-                },
-            )
-            await self._session.execute(upsert_stmt)
+            for start in range(0, len(group_pending), RECEIPT_BATCH_SIZE):
+                chunk = group_pending[start : start + RECEIPT_BATCH_SIZE]
+                insert_stmt = pg_insert(MessageReceiptModel).values(
+                    [
+                        {
+                            "message_id": row.id,
+                            "recipient_user_id": reader_id,
+                            "delivered_at": now_utc,
+                            "read_at": now_utc,
+                        }
+                        for row in chunk
+                    ]
+                )
+                upsert_stmt = insert_stmt.on_conflict_do_update(
+                    index_elements=["message_id", "recipient_user_id"],
+                    set_={
+                        "read_at": func.coalesce(
+                            MessageReceiptModel.read_at,
+                            func.greatest(
+                                MessageReceiptModel.delivered_at,
+                                insert_stmt.excluded.read_at,
+                            ),
+                        )
+                    },
+                )
+                await self._session.execute(upsert_stmt)
 
+            batch_statuses = await self._recalculate_group_messages_status_batch(
+                [row.id for row in group_pending]
+            )
             transitions: list[ReceiptTransition] = []
             for row in group_pending:
-                current_status = cast(ReceiptStatus, row.receipt_status)
-                new_status = await self._recalculate_group_message_status(
-                    conversation_id=row.conversation_id,
-                    message_id=row.id,
-                    message_seq=row.seq,
-                    message_created_at=row.created_at,
-                    sender_id=row.sender_id,
-                    current_status=current_status,
+                _changed, new_status = batch_statuses.get(
+                    row.id, (False, cast(ReceiptStatus, row.receipt_status))
                 )
                 # Always emit so open Message details drawers refresh live even when
                 # aggregate receipt_status stays "delivered" or "sent".
@@ -1701,55 +1847,63 @@ class MessagingRepository:
         if not pending_rows:
             return []
 
-        insert_stmt = pg_insert(MessageReceiptModel).values(
-            [
-                {
-                    "message_id": row.id,
-                    "recipient_user_id": reader_id,
-                    "delivered_at": now_utc,
-                    "read_at": now_utc,
-                }
-                for row in pending_rows
-            ]
-        )
-        upsert_stmt = insert_stmt.on_conflict_do_update(
-            index_elements=["message_id", "recipient_user_id"],
-            set_={
-                "read_at": func.coalesce(
-                    MessageReceiptModel.read_at,
-                    func.greatest(MessageReceiptModel.delivered_at, insert_stmt.excluded.read_at),
-                )
-            },
-        )
-        await self._session.execute(upsert_stmt)
+        for start in range(0, len(pending_rows), RECEIPT_BATCH_SIZE):
+            pending_chunk = pending_rows[start : start + RECEIPT_BATCH_SIZE]
+            insert_stmt = pg_insert(MessageReceiptModel).values(
+                [
+                    {
+                        "message_id": row.id,
+                        "recipient_user_id": reader_id,
+                        "delivered_at": now_utc,
+                        "read_at": now_utc,
+                    }
+                    for row in pending_chunk
+                ]
+            )
+            upsert_stmt = insert_stmt.on_conflict_do_update(
+                index_elements=["message_id", "recipient_user_id"],
+                set_={
+                    "read_at": func.coalesce(
+                        MessageReceiptModel.read_at,
+                        func.greatest(
+                            MessageReceiptModel.delivered_at, insert_stmt.excluded.read_at
+                        ),
+                    )
+                },
+            )
+            await self._session.execute(upsert_stmt)
 
         pending_ids = [row.id for row in pending_rows]
-        updated_rows = (
-            await self._session.execute(
-                update(MessageModel)
-                .where(
-                    MessageModel.id.in_(pending_ids),
-                    MessageModel.receipt_status != "read",
+        transitions_dm: list[ReceiptTransition] = []
+        for start in range(0, len(pending_ids), RECEIPT_BATCH_SIZE):
+            id_chunk = pending_ids[start : start + RECEIPT_BATCH_SIZE]
+            updated_rows = (
+                await self._session.execute(
+                    update(MessageModel)
+                    .where(
+                        MessageModel.id.in_(id_chunk),
+                        MessageModel.receipt_status != "read",
+                    )
+                    .values(receipt_status="read")
+                    .returning(
+                        MessageModel.conversation_id,
+                        MessageModel.sender_id,
+                        MessageModel.id,
+                        MessageModel.seq,
+                    )
                 )
-                .values(receipt_status="read")
-                .returning(
-                    MessageModel.conversation_id,
-                    MessageModel.sender_id,
-                    MessageModel.id,
-                    MessageModel.seq,
+            ).all()
+            transitions_dm.extend(
+                ReceiptTransition(
+                    conversation_id=row.conversation_id,
+                    sender_id=row.sender_id,
+                    message_id=row.id,
+                    seq=row.seq,
+                    receipt_status="read",
                 )
+                for row in updated_rows
             )
-        ).all()
-        return [
-            ReceiptTransition(
-                conversation_id=row.conversation_id,
-                sender_id=row.sender_id,
-                message_id=row.id,
-                seq=row.seq,
-                receipt_status="read",
-            )
-            for row in updated_rows
-        ]
+        return transitions_dm
 
     async def recalculate_group_receipts_after_departure(
         self,
@@ -1779,18 +1933,15 @@ class MessagingRepository:
         if not pending_rows:
             return []
 
+        batch_statuses = await self._recalculate_group_messages_status_batch(
+            [row.id for row in pending_rows]
+        )
         transitions: list[ReceiptTransition] = []
         for row in pending_rows:
-            current_status = cast(ReceiptStatus, row.receipt_status)
-            new_status = await self._recalculate_group_message_status(
-                conversation_id=row.conversation_id,
-                message_id=row.id,
-                message_seq=row.seq,
-                message_created_at=row.created_at,
-                sender_id=row.sender_id,
-                current_status=current_status,
+            changed, new_status = batch_statuses.get(
+                row.id, (False, cast(ReceiptStatus, row.receipt_status))
             )
-            if new_status != current_status:
+            if changed:
                 transitions.append(
                     ReceiptTransition(
                         conversation_id=row.conversation_id,
@@ -1808,6 +1959,7 @@ class MessagingRepository:
         conversation_id: UUID,
         message_id: UUID,
         viewer_id: UUID,
+        visibility: ParticipantVisibility | None = None,
     ) -> MessageDetailsResult:
         conv_type = (
             await self._session.execute(
@@ -1828,6 +1980,7 @@ class MessagingRepository:
                     MessageModel.kind,
                     MessageModel.deleted_at,
                     MessageModel.receipt_status,
+                    MessageModel.visible_only_to_user_id,
                 ).where(
                     MessageModel.id == message_id,
                     MessageModel.conversation_id == conversation_id,
@@ -1835,6 +1988,18 @@ class MessagingRepository:
             )
         ).one_or_none()
         if msg_row is None or msg_row.kind != "user_message":
+            raise MessageNotFoundError()
+        if visibility is not None and not is_message_row_visible_to_viewer(
+            viewer_id=viewer_id,
+            message_seq=msg_row.seq,
+            message_created_at=msg_row.created_at,
+            visible_only_to_user_id=msg_row.visible_only_to_user_id,
+            cleared_at=visibility.cleared_at,
+            cleared_before_seq=visibility.cleared_before_seq,
+            joined_at=visibility.joined_at,
+            joined_after_seq=visibility.joined_after_seq,
+            visibility_intervals=visibility.visibility_intervals,
+        ):
             raise MessageNotFoundError()
         if msg_row.sender_id != viewer_id:
             raise MessageDetailsForbiddenError()

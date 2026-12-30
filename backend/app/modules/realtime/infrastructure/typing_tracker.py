@@ -169,3 +169,9 @@ class InMemoryTypingTracker:
             if changed:
                 affected[conversation_id] = remaining
         return affected
+
+    def clear_all(self) -> None:
+        for conv_entries in self._by_conversation.values():
+            for entry in conv_entries.values():
+                self._cancel_task(entry)
+        self._by_conversation.clear()

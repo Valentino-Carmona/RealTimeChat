@@ -600,4 +600,5 @@ class MessagingService:
             conversation_id=visibility.conversation_id,
             message_id=message_id,
             viewer_id=current_user_id,
+            visibility=visibility,
         )

@@ -180,7 +180,9 @@ export function useRealtimeSync({
           reconnectAttempt = 0;
           handledUnauthorizedOnce = false;
           if (hasConnectedOnce) {
-            usePresenceTypingStore.getState().clearAllTyping();
+            const presenceStore = usePresenceTypingStore.getState();
+            presenceStore.clearAllTyping();
+            presenceStore.clearAllPresence();
             void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
             void queryClient.invalidateQueries({ queryKey: GROUP_DETAIL_QUERY_KEY });
             void queryClient.invalidateQueries({ queryKey: BLOCKS_QUERY_KEY });
@@ -205,8 +207,10 @@ export function useRealtimeSync({
         clearHeartbeat();
         if (currentSocket === socket) {
           currentSocket = null;
-          usePresenceTypingStore.getState().setWsFrameSender(null);
-          usePresenceTypingStore.getState().clearAllTyping();
+          const presenceStore = usePresenceTypingStore.getState();
+          presenceStore.setWsFrameSender(null);
+          presenceStore.clearAllTyping();
+          presenceStore.clearAllPresence();
         }
         if (stopped) {
           return;

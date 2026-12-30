@@ -179,6 +179,9 @@ def create_app(
         try:
             yield
         finally:
+            typing_tracker = getattr(_app.state, "typing_tracker", None)
+            if typing_tracker is not None:
+                typing_tracker.clear_all()
             await engine.dispose()
 
     docs_url = None if resolved_settings.app_env == "production" else "/docs"

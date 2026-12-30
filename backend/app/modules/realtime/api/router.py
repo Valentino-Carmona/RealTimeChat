@@ -13,6 +13,11 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.core.dependencies import (
+    get_realtime_broker,
+    get_realtime_lifecycle_handler,
+    get_ws_ticket_store,
+)
 from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     TYPING_SIGNAL_USER_RULE,
@@ -23,9 +28,6 @@ from app.modules.accounts.api.dependencies import (
     get_current_session,
     get_current_user,
     get_rate_limiter,
-    get_realtime_broker,
-    get_realtime_lifecycle_handler,
-    get_ws_ticket_store,
 )
 from app.modules.accounts.domain.entities import DeviceSession, UserAccount
 from app.modules.accounts.infrastructure.repository import AccountsRepository
@@ -144,29 +146,6 @@ async def websocket_endpoint(
 
     await websocket.accept()
     was_online = broker.is_user_online(record.user_id)
-    lifecycle_handler = get_realtime_lifecycle_handler(websocket)
-    # Run delivery catch-up and online lifecycle before emitting `connected` so any
-    # DB connection used by catch-up is released before the client observes `connected`.
-    await lifecycle_handler.on_user_connected(
-        user_id=record.user_id,
-        became_online=not was_online,
-    )
-    connected_event = build_event_envelope(
-        "connected",
-        ConnectedPayload(server_time=datetime.now(UTC)),
-    )
-    try:
-        # Send handshake before registering so no broker event can precede `connected`.
-        await websocket.send_json(connected_event.to_dict())
-    except WebSocketDisconnect:
-        return
-    except Exception:
-        logger.debug(
-            "WebSocket failed while sending connected handshake",
-            extra={"event": "ws_connected_send_error"},
-        )
-        return
-
     try:
         connection_id = await broker.register_connection(
             websocket=websocket,
@@ -181,8 +160,21 @@ async def websocket_endpoint(
         )
         return
 
+    lifecycle_handler = get_realtime_lifecycle_handler(websocket)
     frame_timestamps: deque[float] = deque()
     try:
+        # Run delivery catch-up and online lifecycle after registration (so `finally`
+        # always pairs with `unregister_connection`) and before emitting `connected`
+        # (so clients observe persisted catch-up as soon as `connected` arrives).
+        await lifecycle_handler.on_user_connected(
+            user_id=record.user_id,
+            became_online=not was_online,
+        )
+        connected_event = build_event_envelope(
+            "connected",
+            ConnectedPayload(server_time=datetime.now(UTC)),
+        )
+        await websocket.send_json(connected_event.to_dict())
         while True:
             raw_text = await websocket.receive_text()
             if len(raw_text.encode("utf-8")) > MAX_CLIENT_FRAME_BYTES:
