@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
+
+OfflineCallback = Callable[[UUID], Awaitable[None]]
 
 
 class RealtimeConnection(Protocol):
@@ -80,4 +82,32 @@ class RealtimeBroker(Protocol):
 
     def active_connection_count(self) -> int:
         """Return the number of currently registered connections."""
+        ...
+
+    def is_user_online(self, user_id: UUID) -> bool:
+        """Return whether the user has at least one active WebSocket connection."""
+        ...
+
+    def set_offline_callback(self, callback: OfflineCallback | None) -> None:
+        """Register the callback invoked when a user's active connections drop 1 -> 0."""
+        ...
+
+
+class RealtimeLifecycleHandler(Protocol):
+    async def on_user_connected(self, *, user_id: UUID, became_online: bool) -> None:
+        """Handle delivery catch-up and online presence broadcast after WS registration."""
+        ...
+
+    async def on_user_disconnected(self, *, user_id: UUID) -> None:
+        """Handle last_seen_at persistence, typing clear, and offline presence broadcast."""
+        ...
+
+    async def on_typing_signal(
+        self,
+        *,
+        user_id: UUID,
+        conversation_id: UUID,
+        is_typing: bool,
+    ) -> None:
+        """Validate and propagate an ephemeral typing_start or typing_stop signal."""
         ...

@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from app.modules.realtime.domain.ports import (
     ConnectionLimitExceededError,
+    OfflineCallback,
     RealtimeConnection,
 )
 
@@ -48,9 +49,16 @@ class InMemoryRealtimeBroker:
         self._by_id: dict[UUID, ClientConnection] = {}
         self._by_user: dict[UUID, set[UUID]] = {}
         self._by_session: dict[UUID, set[UUID]] = {}
+        self._offline_callback: OfflineCallback | None = None
 
     def active_connection_count(self) -> int:
         return len(self._by_id)
+
+    def is_user_online(self, user_id: UUID) -> bool:
+        return bool(self._by_user.get(user_id))
+
+    def set_offline_callback(self, callback: OfflineCallback | None) -> None:
+        self._offline_callback = callback
 
     def can_accept_connection(self, *, user_id: UUID, session_id: UUID) -> bool:
         if len(self._by_id) >= self._max_global_connections:
@@ -92,15 +100,25 @@ class InMemoryRealtimeBroker:
         if conn is None:
             return
         user_conns = self._by_user.get(conn.user_id)
+        became_offline = False
         if user_conns is not None:
             user_conns.discard(connection_id)
             if not user_conns:
                 self._by_user.pop(conn.user_id, None)
+                became_offline = True
         session_conns = self._by_session.get(conn.session_id)
         if session_conns is not None:
             session_conns.discard(connection_id)
             if not session_conns:
                 self._by_session.pop(conn.session_id, None)
+        if became_offline and self._offline_callback is not None:
+            try:
+                await self._offline_callback(conn.user_id)
+            except Exception:
+                logger.exception(
+                    "Realtime offline callback failed",
+                    extra={"event": "ws_offline_callback_failed", "user_id": str(conn.user_id)},
+                )
 
     async def _safe_close(
         self,
