@@ -18,6 +18,7 @@ export interface PresenceTypingStoreState {
   removeTyper: (conversationId: string, userId: string) => void;
   clearTypingForConversation: (conversationId: string) => void;
   clearAllTyping: () => void;
+  clearAllPresence: () => void;
   setWsFrameSender: (sender: WsFrameSender | null) => void;
   sendWsFrame: (frame: RealtimeClientFrame) => boolean;
   reset: () => void;
@@ -64,6 +65,7 @@ export const usePresenceTypingStore = create<PresenceTypingStoreState>((set, get
       return { typingByConversationId: next };
     }),
   clearAllTyping: () => set({ typingByConversationId: {} }),
+  clearAllPresence: () => set({ presenceByUserId: {} }),
   setWsFrameSender: (sender) => set({ wsFrameSender: sender }),
   sendWsFrame: (frame) => {
     const sender = get().wsFrameSender;
