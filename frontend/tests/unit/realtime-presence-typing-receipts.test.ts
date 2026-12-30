@@ -516,4 +516,18 @@ describe("realtime presence, typing, and receipt events", () => {
       ])?.partner_presence,
     ).toBeNull();
   });
+
+  it("clears stale Zustand presence on clearAllPresence after reconnect", () => {
+    const store = usePresenceTypingStore.getState();
+    store.reset();
+    store.setPresence("user-b", { is_online: true, last_seen_at: null });
+    expect(usePresenceTypingStore.getState().presenceByUserId["user-b"]).toEqual({
+      is_online: true,
+      last_seen_at: null,
+    });
+
+    usePresenceTypingStore.getState().clearAllPresence();
+    expect(usePresenceTypingStore.getState().presenceByUserId).toEqual({});
+    expect("user-b" in usePresenceTypingStore.getState().presenceByUserId).toBe(false);
+  });
 });
