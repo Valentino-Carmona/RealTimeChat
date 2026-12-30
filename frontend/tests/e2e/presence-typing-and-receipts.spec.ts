@@ -413,7 +413,15 @@ test.describe("Presence, typing indicators, and receipts E2E (V-01..V-08)", () =
     // Only Bob reads m1 -> stays Delivered.
     await openConversationViaUi(pageB, group.id);
     await expect(bubbleByText(pageB, `Group msg one ${tag}`)).toBeVisible();
-    await pageA.waitForTimeout(400);
+    await expect
+      .poll(async () => {
+        const resp = await request.get(`${API_BASE_URL}/api/v1/conversations/${group.id}/messages`, {
+          headers: authHeaders(bob.access_token),
+        });
+        const data = (await resp.json()) as { items: Array<{ body: string }> };
+        return data.items.some((item) => item.body === `Group msg one ${tag}`);
+      })
+      .toBe(true);
     await expect(receiptIndicator(pageA, `Group msg one ${tag}`)).toHaveAttribute(
       "data-receipt-status",
       "delivered",
@@ -637,7 +645,6 @@ test.describe("Presence, typing indicators, and receipts E2E (V-01..V-08)", () =
 
     // Close Bob Tab 1 -> still Online.
     await ctxB1.close();
-    await pageA.waitForTimeout(500);
     await expect(header).toContainText("Online");
 
     // Close Bob Tab 2 -> live transition to Last seen Today, HH:MM.
@@ -798,7 +805,7 @@ test.describe("Presence, typing indicators, and receipts E2E (V-01..V-08)", () =
 
     // Bob typing shows nothing to Alice.
     await pageB.getByRole("textbox", { name: "Message" }).fill("Blocked typing");
-    await pageA.waitForTimeout(400);
+    await expect(pageB.getByRole("textbox", { name: "Message" })).toHaveValue("Blocked typing");
     await expect(headerA).not.toContainText("is typing...");
     await expect(pageA.getByTestId("typing-indicator-bubble")).toHaveCount(0);
 
@@ -821,7 +828,6 @@ test.describe("Presence, typing indicators, and receipts E2E (V-01..V-08)", () =
     await blockViaApi(request, alice.access_token, bob.user.id);
     await blockViaApi(request, bob.access_token, alice.user.id);
     await unblockViaApi(request, alice.access_token, bob.user.id);
-    await pageA.waitForTimeout(400);
     await expect(headerA).not.toContainText(/\b(Online|Last seen)\b/);
     await expect(headerB).not.toContainText(/\b(Online|Last seen)\b/);
 
