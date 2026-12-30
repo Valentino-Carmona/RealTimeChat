@@ -138,6 +138,14 @@ async def websocket_endpoint(
         return
 
     await websocket.accept()
+    was_online = broker.is_user_online(record.user_id)
+    lifecycle_handler = get_realtime_lifecycle_handler(websocket)
+    # Run delivery catch-up and online lifecycle before emitting `connected` so any
+    # DB connection used by catch-up is released before the client observes `connected`.
+    await lifecycle_handler.on_user_connected(
+        user_id=record.user_id,
+        became_online=not was_online,
+    )
     connected_event = build_event_envelope(
         "connected",
         ConnectedPayload(server_time=datetime.now(UTC)),
@@ -155,7 +163,6 @@ async def websocket_endpoint(
         return
 
     try:
-        was_online = broker.is_user_online(record.user_id)
         connection_id = await broker.register_connection(
             websocket=websocket,
             user_id=record.user_id,
@@ -168,12 +175,6 @@ async def websocket_endpoint(
             reason="Connection limit exceeded",
         )
         return
-
-    lifecycle_handler = get_realtime_lifecycle_handler(websocket)
-    await lifecycle_handler.on_user_connected(
-        user_id=record.user_id,
-        became_online=not was_online,
-    )
 
     frame_timestamps: deque[float] = deque()
     try:
