@@ -13,7 +13,6 @@ const BASE_MSG: UserMessageFeedItem = {
   kind: "user_message",
   id: "m-1",
   seq: 1,
-  conversationId: "conv-1",
   senderId: "u-bob",
   senderDisplayName: "Bob",
   body: "Hello there",
@@ -27,8 +26,7 @@ const DM_CONV: ConversationSummary = {
   partnerId: "u-alex",
   partnerUsername: "alex",
   partnerPresence: { isOnline: true, lastSeenAt: null },
-  lastMessageAt: "2026-12-30T12:00:00Z",
-  effectiveActivityAt: "2026-12-30T12:00:00Z",
+  lastMessagePreview: "Hi",
   unreadCount: 0,
 };
 
@@ -38,26 +36,22 @@ const GROUP_CONV: ConversationSummary = {
   title: "Product Team",
   activeMemberCount: 4,
   membershipStatus: "active",
-  lastMessageAt: "2026-12-30T12:00:00Z",
-  effectiveActivityAt: "2026-12-30T12:00:00Z",
+  lastMessagePreview: "Hi",
   unreadCount: 0,
 };
 
 describe("formatTypingLabel", () => {
   it("formats 0, 1, 2, and 3+ typers deterministically", () => {
     expect(formatTypingLabel([])).toBeNull();
-    expect(formatTypingLabel([{ userId: "1", displayName: "Alex" }])).toBe("Alex is typing...");
+    expect(formatTypingLabel([{ displayName: "Alex" }])).toBe("Alex is typing...");
     expect(
-      formatTypingLabel([
-        { userId: "1", displayName: "Alex" },
-        { userId: "2", displayName: "Sam" },
-      ]),
+      formatTypingLabel([{ displayName: "Alex" }, { displayName: "Sam" }]),
     ).toBe("Alex and Sam are typing...");
     expect(
       formatTypingLabel([
-        { userId: "1", displayName: "Alex" },
-        { userId: "2", displayName: "Sam" },
-        { userId: "3", displayName: "Mia" },
+        { displayName: "Alex" },
+        { displayName: "Sam" },
+        { displayName: "Mia" },
       ]),
     ).toBe("Several people are typing...");
   });
@@ -78,7 +72,7 @@ describe("TypingIndicatorBubble", () => {
     );
 
     const status = screen.getByRole("status");
-    expect(status).toHaveTextContent("Alex is typing...");
+    expect(status.textContent).toContain("Alex is typing...");
     expect(container.querySelectorAll(".typing-dot")).toHaveLength(3);
   });
 
@@ -93,7 +87,7 @@ describe("TypingIndicatorBubble", () => {
       />,
     );
 
-    expect(screen.getByRole("status")).toHaveTextContent("Alex and Sam are typing...");
+    expect(screen.getByRole("status").textContent).toContain("Alex and Sam are typing...");
     expect(container.querySelectorAll(".typing-dot")).toHaveLength(3);
 
     rerender(
@@ -106,7 +100,7 @@ describe("TypingIndicatorBubble", () => {
         ]}
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("Several people are typing...");
+    expect(screen.getByRole("status").textContent).toContain("Several people are typing...");
   });
 });
 
@@ -121,7 +115,7 @@ describe("MessageFeed typing bubble scroll stability", () => {
       />,
     );
 
-    expect(screen.getByTestId("typing-indicator-bubble")).toBeInTheDocument();
+    expect(screen.getByTestId("typing-indicator-bubble")).not.toBeNull();
 
     const scroller = screen.getByTestId("message-feed-scroll");
     Object.defineProperty(scroller, "scrollHeight", { value: 1200, configurable: true });
@@ -132,7 +126,7 @@ describe("MessageFeed typing bubble scroll stability", () => {
       scroller.dispatchEvent(new Event("scroll"));
     });
 
-    expect(screen.queryByTestId("typing-indicator-bubble")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("typing-indicator-bubble")).toBeNull();
     expect(scroller.scrollTop).toBe(100);
   });
 });
@@ -254,23 +248,23 @@ describe("ConversationPanel dual header typing replacement", () => {
     const { rerender } = render(
       <ConversationPanel conversation={DM_CONV} typingLabel={null} />,
     );
-    expect(screen.getByText("Online")).toBeInTheDocument();
-    expect(screen.getByText("@alex")).toBeInTheDocument();
+    expect(screen.getByText("Online")).not.toBeNull();
+    expect(screen.getByText("@alex")).not.toBeNull();
 
     rerender(<ConversationPanel conversation={DM_CONV} typingLabel="Alex is typing..." />);
-    expect(screen.getByText("Alex is typing...")).toBeInTheDocument();
-    expect(screen.queryByText("Online")).not.toBeInTheDocument();
-    expect(screen.getByText("@alex")).toBeInTheDocument();
+    expect(screen.getByText("Alex is typing...")).not.toBeNull();
+    expect(screen.queryByText("Online")).toBeNull();
+    expect(screen.getByText("@alex")).not.toBeNull();
 
     rerender(<ConversationPanel conversation={DM_CONV} typingLabel={null} />);
-    expect(screen.getByText("Online")).toBeInTheDocument();
+    expect(screen.getByText("Online")).not.toBeNull();
   });
 
   it("temporarily replaces group member count with typing text and restores on stop", () => {
     const { rerender } = render(
       <ConversationPanel conversation={GROUP_CONV} typingLabel={null} />,
     );
-    expect(screen.getByText("4 members")).toBeInTheDocument();
+    expect(screen.getByText("4 members")).not.toBeNull();
 
     rerender(
       <ConversationPanel
@@ -278,10 +272,10 @@ describe("ConversationPanel dual header typing replacement", () => {
         typingLabel="Alex and Sam are typing..."
       />,
     );
-    expect(screen.getByText("Alex and Sam are typing...")).toBeInTheDocument();
-    expect(screen.queryByText("4 members")).not.toBeInTheDocument();
+    expect(screen.getByText("Alex and Sam are typing...")).not.toBeNull();
+    expect(screen.queryByText("4 members")).toBeNull();
 
     rerender(<ConversationPanel conversation={GROUP_CONV} typingLabel={null} />);
-    expect(screen.getByText("4 members")).toBeInTheDocument();
+    expect(screen.getByText("4 members")).not.toBeNull();
   });
 });

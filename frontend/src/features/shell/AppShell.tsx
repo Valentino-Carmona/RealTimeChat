@@ -41,6 +41,7 @@ import { DeleteMessageDialog } from "@/features/messaging/components/DeleteMessa
 import { MessageComposer } from "@/features/messaging/components/MessageComposer";
 import { MessageDetailsDrawer } from "@/features/messaging/components/MessageDetailsDrawer";
 import { MessageFeed } from "@/features/messaging/components/MessageFeed";
+import { formatTypingLabel } from "@/features/messaging/date-format";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import { toFeedItem, type UserMessageFeedItem } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
@@ -245,6 +246,9 @@ export function AppShell({
     activePartnerId && activePartnerId in state.presenceByUserId
       ? state.presenceByUserId[activePartnerId]
       : undefined,
+  );
+  const rawActiveTypers = usePresenceTypingStore((state) =>
+    activeConversationId ? state.typingByConversationId[activeConversationId] : undefined,
   );
   const resolvedActiveConversation = useMemo(() => {
     if (!activeConversation || activeConversation.type === "group") {
@@ -1296,6 +1300,15 @@ export function AppShell({
     activeConversation !== null &&
     activeConversation.type !== "group" &&
     Boolean(activeConversation.isBlockedByMe);
+  const isDmBlockedEitherDirection =
+    resolvedActiveConversation !== null &&
+    resolvedActiveConversation.type !== "group" &&
+    resolvedActiveConversation.partnerPresence === null;
+  const activeTypers =
+    isBlockedDm || isDmBlockedEitherDirection || isDepartedGroup || !rawActiveTypers
+      ? []
+      : rawActiveTypers.filter((typer) => typer.userId !== user.id);
+  const activeTypingLabel = formatTypingLabel(activeTypers);
 
   const activeFeedElement = activeConversation ? (
     messagesQuery.isLoading ? (
@@ -1336,6 +1349,7 @@ export function AppShell({
         onOpenMessageDetails={handleOpenMessageDetails}
         onMediaRejected={handleMediaRejected}
         onActionMenuOpenChange={setIsMessageMenuOpen}
+        typers={activeTypers}
       />
     )
   ) : null;
@@ -1431,6 +1445,7 @@ export function AppShell({
                   : undefined
               }
               profilePopover={activeProfilePopover}
+              typingLabel={activeTypingLabel}
               searchToggleButton={activeSearchToggleButton}
               searchBar={activeSearchBar}
               actionsMenu={activeHeaderActionsMenu}
@@ -1471,6 +1486,7 @@ export function AppShell({
               : undefined
           }
           profilePopover={activeProfilePopover}
+          typingLabel={activeTypingLabel}
           backButton={mobileBackButton}
           searchToggleButton={activeSearchToggleButton}
           searchBar={activeSearchBar}
