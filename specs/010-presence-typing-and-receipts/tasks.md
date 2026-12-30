@@ -177,3 +177,13 @@
 2. Deliver **Phase 5 (`US3`)** — 3-line DM header (`display_name`, `"Online"` / `"Last seen ..."`, `@username`), multi-session presence, and discreet bidirectional block suppression.
 3. Deliver **Phase 6 (`US4`)** — Dual-placement live typing indicators in DMs and groups with prompt clearance and block suppression.
 4. Close with **Phase 7 (`T033`–`T035`)** — Full Playwright E2E `V-01`–`V-08` and all `quickstart.md` CI parity gates.
+
+
+---
+
+## Phase 8: Convergence
+
+**GitHub Issue**: [#172](https://github.com/Valentino-Carmona/RealTimeChat/issues/172)
+
+- [ ] T036 Populate live `partner_presence` on `ConversationSnapshotPayload` in `MessagingService.send_message` (and preserve cached presence when omitted in `frontend/src/features/realtime/event-handlers.ts`) with regression tests so sending or receiving a DM does not clear DM header presence or suppress typing indicators per FR-014, FR-015, FR-018, contracts/websocket-protocol.md §1 (partial)
+- [ ] T037 Exclude blocked DMs (`is_blocked_between`) from DM delivery catch-up (`record_delivery_catchup_for_user`) and DM read receipt updates (`record_read_for_conversation`) in `backend/app/modules/messaging/infrastructure/repository.py` with integration tests per data-model.md §2.1, contracts/rest-api.md §2 (partial)
