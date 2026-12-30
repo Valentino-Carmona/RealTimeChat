@@ -17,6 +17,8 @@
 
 ## Phase 1: Setup (Shared Schema, Rate Limits & Design Tokens)
 
+**GitHub Issue**: [#158](https://github.com/Valentino-Carmona/RealTimeChat/issues/158)
+
 **Purpose**: Establish database schema migration, test cleanup, rate-limit rules, and WCAG 2.2 AA CSS tokens shared across all user stories.
 
 - [ ] T001 Create Alembic migration `0015_presence_and_receipts.py` (`down_revision = "0014_member_interval_checks"`) adding `users.last_seen_at` (`ck_users_last_seen_after_created`), `messages.receipt_status` (`ck_messages_receipt_status_valid`), `message_receipts` (`ck_message_receipts_read_after_delivered`), `idx_message_receipts_recipient_msg`, and partial index `idx_messages_conv_pending_receipts` in `backend/alembic/versions/0015_presence_and_receipts.py` (covers FR-023, INV-2, INV-6, INV-9)
@@ -29,6 +31,8 @@
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
+
+**GitHub Issue**: [#159](https://github.com/Valentino-Carmona/RealTimeChat/issues/159)
 
 **Purpose**: Core ORM models, acyclic domain ports, ephemeral presence/typing trackers, `v: 1` WebSocket event envelopes, and frontend realtime store/handler infrastructure that MUST complete before user story implementation begins.
 
@@ -49,6 +53,8 @@
 
 ## Phase 3: User Story 1 - Track delivery and read receipts in direct messages (`US-37`, Priority: P1) 🎯 MVP
 
+**GitHub Issue**: [#160](https://github.com/Valentino-Carmona/RealTimeChat/issues/160)
+
 **Goal**: Deliver durable, monotonic `Sent -> Delivered -> Read` progression in direct messages, holding at `Sent` while the recipient is offline, updating live upon reconnection and viewing, suppressing receipts on deleted messages, and keeping blocked-period sends permanently fixed at `Sent`.
 
 **Independent Test**: Send a DM from user A while user B is offline verifying `Sent` holds; sign user B in (without opening the DM) verifying live update to `Delivered`; open the DM as user B verifying live update to `Read` with durability across reload and zero backward regression; block user B and verify blocked-period sends stay at `Sent` forever (even after unblock).
@@ -63,6 +69,8 @@
 ---
 
 ## Phase 4: User Story 2 - Track delivery and read receipts with reader details in groups (`US-38`, Priority: P1)
+
+**GitHub Issue**: [#161](https://github.com/Valentino-Carmona/RealTimeChat/issues/161)
 
 **Goal**: Deliver symmetric group `Sent -> Delivered -> Read` progression over eligible active members `E(m)`, immediate live recalculation when an unread member leaves or is removed, solo-member/zero-eligible protection, and permanent sender-only `"Message details"` slide-over drawer inspection with live updates.
 
@@ -81,6 +89,8 @@
 
 ## Phase 5: User Story 3 - View direct message header and participant presence (`US-14`, Priority: P2)
 
+**GitHub Issue**: [#162](https://github.com/Valentino-Carmona/RealTimeChat/issues/162)
+
 **Goal**: Deliver the 3-line direct message header (`display_name`, live `"Online"` / `"Last seen <24h>"`, `@username`), multi-session online accuracy with disconnect-only `last_seen_at` persistence, and live bidirectional block suppression with zero disclosure.
 
 **Independent Test**: Open `DM(A, B)` while B has 2 active tabs verifying 3-line header (`display_name`, `"Online"`, `@username`); close Tab 1 verifying `"Online"` remains; close Tab 2 verifying live transition to `"Last seen ..."` persisting across reload; block B verifying Line 2 collapses live for both A and B with zero error to B, and restores live on unblock when no reverse block exists.
@@ -96,6 +106,8 @@
 
 ## Phase 6: User Story 4 - See live typing indicators in direct messages and groups (`US-36`, Priority: P3)
 
+**GitHub Issue**: [#163](https://github.com/Valentino-Carmona/RealTimeChat/issues/163)
+
 **Goal**: Deliver ephemeral live typing indicators inside open direct messages and groups with dual placement (header subtitle replacement + non-yanking bottom ephemeral bubble), 1/2/3+ group formatting, prompt clearance on pause/clear/send/departure/disconnect, and bidirectional suppression in blocked DMs.
 
 **Independent Test**: Type in an unblocked DM verifying live `"[Name] is typing..."` in both header Line 2 and bottom bubble (excluding self across tabs) and prompt clearance on send/clear/pause; verify blocked DMs show zero typing indicators; type with 1, 2, and 3 members in a group verifying exact formatting, scroll stability when scrolled up, and immediate clearance when a typer leaves or is removed.
@@ -110,6 +122,8 @@
 ---
 
 ## Phase 7: Polish, End-to-End Verification & Cross-Cutting Concerns
+
+**GitHub Issue**: [#164](https://github.com/Valentino-Carmona/RealTimeChat/issues/164)
 
 **Purpose**: Verify full cross-story journeys (`V-01`–`V-08`), `320px` responsive WCAG 2.2 AA compliance, and all repository CI quality gates from `quickstart.md`.
 
