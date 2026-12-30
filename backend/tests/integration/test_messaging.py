@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import JsonFormatter
@@ -553,8 +553,21 @@ async def test_concurrent_message_inserts_serialize_seq_and_commit_order(
     t1 = asyncio.create_task(tx1())
     t2 = asyncio.create_task(tx2())
     await tx1_ready.wait()
-    await asyncio.sleep(0.05)
-    # Tx2 must still be waiting on the conversation row lock while Tx1 is open.
+    # Wait deterministically until PostgreSQL reports Tx2 blocked on the row lock.
+    async with session_factory() as obs:
+        lock_observed = False
+        for _ in range(500):
+            res = await obs.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+            if int(res.scalar_one()) > 0:
+                lock_observed = True
+                break
+            await asyncio.sleep(0)
+        assert lock_observed, "Tx2 must block on the conversation row lock while Tx1 is open"
     assert not t2.done()
     tx1_release.set()
     await asyncio.gather(t1, t2)

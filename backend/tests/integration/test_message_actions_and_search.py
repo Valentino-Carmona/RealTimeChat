@@ -2196,7 +2196,21 @@ async def test_send_message_quote_locks_row_for_share_against_concurrent_delete(
                 )
 
         quote_task = asyncio.create_task(attempt_quote())
-        await asyncio.sleep(0.1)
+        # Wait deterministically until PostgreSQL reports Session 2 blocked on the row lock.
+        async with session_factory() as obs:
+            lock_observed = False
+            for _ in range(500):
+                res = await obs.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    )
+                )
+                if int(res.scalar_one()) > 0:
+                    lock_observed = True
+                    break
+                await asyncio.sleep(0)
+            assert lock_observed, "send_message must wait for FOR UPDATE lock on quoted row"
         assert not quote_task.done(), "send_message must wait for FOR UPDATE lock on quoted row"
 
         await s1.commit()

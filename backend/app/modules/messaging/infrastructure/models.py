@@ -75,7 +75,8 @@ class MessageModel(Base):
             name="ck_messages_kind_fields",
         ),
         CheckConstraint(
-            "(system_notice_type <> 'member_added') OR (system_target_user_id IS NOT NULL)",
+            "(system_notice_type NOT IN ('member_added', 'member_removed', 'member_demoted')) "
+            "OR (system_target_user_id IS NOT NULL)",
             name="ck_messages_system_notice_target",
         ),
         CheckConstraint(

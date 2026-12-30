@@ -16,14 +16,19 @@ import type {
   CreateGroupResponse,
   DirectorySearchResponse,
   GroupDetailResponse,
+  GroupRole,
   HideConversationResponse,
+  LeaveGroupResponse,
   MarkReadResponse,
   OpenDmResponse,
+  RemoveDepartedGroupResponse,
+  RemoveGroupMemberResponse,
   SidebarFilter,
+  UpdateGroupMemberRoleResponse,
   UpdateGroupRequest,
   UpdateGroupResponse,
 } from "@/features/conversations/types";
-import { getMessagesQueryKey } from "@/features/messaging/api";
+import { getMessagesQueryKey, MESSAGE_SEARCH_QUERY_KEY } from "@/features/messaging/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import type { MessagePageResponse } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
@@ -58,6 +63,7 @@ export function toConversationSummary(dto: ConversationSummaryResponse): Convers
     groupDescription: dto.group_description ?? null,
     activeMemberCount: dto.active_member_count ?? null,
     viewerRole: dto.viewer_role ?? null,
+    membershipStatus: dto.membership_status ?? null,
   };
 }
 
@@ -423,6 +429,136 @@ export function useAddGroupMembers(conversationId: string) {
             }
           : conversation,
       );
+    },
+  });
+}
+
+export function useRemoveGroupMember(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (memberUserId: string) =>
+      apiRequest<RemoveGroupMemberResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(memberUserId)}`,
+        {
+          method: "DELETE",
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData([...GROUP_DETAIL_QUERY_KEY, data.group.id], data.group);
+      mapCachedConversations(queryClient, (conversation) => {
+        if (conversation.id !== data.group.id) {
+          return conversation;
+        }
+        return {
+          ...conversation,
+          active_member_count: data.group.active_member_count,
+          last_message_preview: data.system_notice.body,
+          last_message_kind: "system_notice",
+          last_message_is_deleted: false,
+          last_message_at: data.system_notice.created_at,
+          effective_activity_at: data.system_notice.created_at,
+        };
+      });
+    },
+  });
+}
+
+export function useLeaveGroup(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<LeaveGroupResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/leave`,
+        {
+          method: "POST",
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.removeQueries({
+        queryKey: [...GROUP_DETAIL_QUERY_KEY, data.conversation.id],
+        exact: true,
+      });
+      mapCachedConversations(queryClient, (conversation) => {
+        if (conversation.id !== data.conversation.id) {
+          return conversation;
+        }
+        return {
+          ...conversation,
+          ...data.conversation,
+          unread_count: data.conversation.unread_count ?? conversation.unread_count,
+        };
+      });
+      useDraftStore.getState().clearDraft(data.conversation.id);
+    },
+  });
+}
+
+export function purgeDepartedGroupCaches(
+  queryClient: ReturnType<typeof useQueryClient>,
+  conversationId: string,
+): void {
+  removeConversationFromCaches(queryClient, conversationId);
+  queryClient.removeQueries({ queryKey: getMessagesQueryKey(conversationId), exact: true });
+  queryClient.removeQueries({ queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversationId] });
+  queryClient.removeQueries({ queryKey: [...GROUP_DETAIL_QUERY_KEY, conversationId], exact: true });
+  useDraftStore.getState().clearReplyTarget(conversationId);
+  void queryClient.invalidateQueries({ queryKey: COMBINED_SEARCH_QUERY_KEY });
+}
+
+export function useRemoveDepartedGroupFromSidebar() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (conversationId: string) =>
+      apiRequest<RemoveDepartedGroupResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/remove-from-sidebar`,
+        {
+          method: "POST",
+        },
+      ),
+    onSuccess: (data) => {
+      purgeDepartedGroupCaches(queryClient, data.conversation_id);
+    },
+  });
+}
+
+export function useUpdateGroupMemberRole(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (params: { memberUserId: string; role: GroupRole }) =>
+      apiRequest<UpdateGroupMemberRoleResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(params.memberUserId)}/role`,
+        {
+          method: "PATCH",
+          body: { role: params.role },
+        },
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData<GroupDetailResponse>(
+        [...GROUP_DETAIL_QUERY_KEY, data.group.id],
+        data.group,
+      );
+      if (data.changed && data.system_notice) {
+        const notice = data.system_notice;
+        mapCachedConversations(queryClient, (conversation) => {
+          if (conversation.id !== data.group.id) {
+            return conversation;
+          }
+          return {
+            ...conversation,
+            viewer_role: data.group.viewer_role,
+            active_member_count: data.group.active_member_count,
+            last_message_preview: notice.body,
+            last_message_kind: "system_notice",
+            last_message_is_deleted: false,
+            last_message_at: notice.created_at,
+            effective_activity_at: notice.created_at,
+          };
+        });
+      }
     },
   });
 }

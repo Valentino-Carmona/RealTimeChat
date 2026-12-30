@@ -159,3 +159,62 @@ def test_group_members_added_event_serialization() -> None:
     assert data["payload"]["added_members"][0]["id"] == str(lucia_id)
     assert data["payload"]["added_members"][0]["role"] == "member"
     assert data["payload"]["system_notices"][0]["system_notice_type"] == "member_added"
+
+
+def test_group_sidebar_removed_event_serialization() -> None:
+    now = datetime(2026, 12, 29, 12, 20, 0, tzinfo=UTC)
+    group_id = uuid4()
+    payload = events.GroupSidebarRemovedPayload(conversation_id=group_id)
+    envelope = events.build_event_envelope("group_sidebar_removed", payload, occurred_at=now)
+    data = envelope.to_dict()
+
+    assert data["v"] == 1
+    assert data["type"] == "group_sidebar_removed"
+    assert data["payload"] == {"conversation_id": str(group_id)}
+
+
+def test_group_updated_and_snapshot_governance_fields() -> None:
+    now = datetime(2026, 12, 29, 12, 10, 0, tzinfo=UTC)
+    group_id = uuid4()
+    user_id = uuid4()
+
+    snapshot = events.ConversationSnapshotPayload(
+        id=group_id,
+        type="group",
+        title="Engineering",
+        partner=None,
+        created_at=now,
+        last_message_at=now,
+        effective_activity_at=now,
+        last_message_preview="Elena left",
+        last_message_sender_id=user_id,
+        last_message_sender_display_name="Elena",
+        last_message_kind="system_notice",
+        unread_count=1,
+        first_unread_seq=5,
+        last_read_seq=4,
+        can_modify_messages=False,
+        active_member_count=None,
+        viewer_role=None,
+        membership_status="left",
+    )
+    snap_dict = snapshot.to_dict()
+    assert snap_dict["membership_status"] == "left"
+
+    updated = events.GroupUpdatedPayload(
+        conversation_id=group_id,
+        action="member_removed",
+        group_name="Engineering",
+        read_only_for_viewer=True,
+        active_member_count=None,
+        viewer_role=None,
+        membership_status="removed",
+        system_notice=None,
+        effective_activity_at=now,
+        affected_user_ids=[user_id],
+    )
+    upd_dict = updated.to_dict()
+    assert upd_dict["active_member_count"] is None
+    assert upd_dict["viewer_role"] is None
+    assert upd_dict["membership_status"] == "removed"
+    assert upd_dict["read_only_for_viewer"] is True

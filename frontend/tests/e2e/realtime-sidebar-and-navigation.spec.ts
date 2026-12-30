@@ -370,7 +370,10 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
       { wsUrl: WS_BASE_URL, rawTicket: revokeTicket },
     );
 
-    await page.waitForTimeout(150);
+    await page.waitForFunction(() => document.readyState === "complete");
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
     const logoutResp = await request.post(`${API_BASE_URL}/api/v1/auth/logout`, {
       data: { refresh_token: alice.refresh_token },
     });
@@ -397,7 +400,9 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
         }),
       { wsUrl: WS_BASE_URL, rawTicket: resetTicket },
     );
-    await page.waitForTimeout(150);
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    );
     const forgotResp = await request.post(`${API_BASE_URL}/api/v1/auth/password-recovery/request`, {
       data: { email: alice.user.email },
     });
@@ -568,7 +573,6 @@ test.describe("Realtime sidebar and navigation E2E journeys (V-01..V-08, V-10)",
     });
     await sendMessageViaApi(request, alice.access_token, dm.conversation.id, "Arrives while hidden");
     await expect(tab2.getByRole("log", { name: "Messages" }).getByText("Arrives while hidden")).toBeVisible();
-    await tab2.waitForTimeout(300);
     await expect(rowTab1.locator('[aria-label*="unread message"]')).toHaveCount(0);
 
     await contextB.close();

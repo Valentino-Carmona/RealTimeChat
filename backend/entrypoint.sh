@@ -48,7 +48,15 @@ set -- uvicorn app.main:create_app --factory \
     --ws-ping-timeout "${UVICORN_WS_PING_TIMEOUT:-20}"
 
 if is_truthy "${TRUST_PROXY_HEADERS:-false}"; then
-    set -- "$@" --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-*}"
+    app_env="$(printf '%s' "${APP_ENV:-development}" | tr '[:upper:]' '[:lower:]')"
+    forwarded_ips="${FORWARDED_ALLOW_IPS:-127.0.0.1}"
+    if [ "$app_env" = "production" ] || [ "$app_env" = "staging" ]; then
+        if [ -z "${FORWARDED_ALLOW_IPS:-}" ] || [ "$forwarded_ips" = "*" ]; then
+            echo "FORWARDED_ALLOW_IPS must be set to explicit trusted proxy IP(s)/CIDR(s) when TRUST_PROXY_HEADERS=true in ${app_env}." >&2
+            exit 1
+        fi
+    fi
+    set -- "$@" --proxy-headers --forwarded-allow-ips "$forwarded_ips"
 fi
 
 exec "$@"

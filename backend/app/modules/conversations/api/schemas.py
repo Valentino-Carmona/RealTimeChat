@@ -17,8 +17,13 @@ from app.modules.conversations.domain.entities import (
     GroupMemberEntry,
     GroupRole,
     HideConversationResult,
+    LeaveGroupResult,
+    MembershipStatus,
     OpenDmResult,
     ReadStateResult,
+    RemoveDepartedGroupResult,
+    RemoveGroupMemberResult,
+    UpdateGroupMemberRoleResult,
     UpdateGroupResult,
 )
 
@@ -107,6 +112,7 @@ class ConversationSummaryResponse(BaseModel):
     group_description: str | None = None
     active_member_count: int | None = None
     viewer_role: GroupRole | None = None
+    membership_status: MembershipStatus | None = None
 
     @classmethod
     def from_entity(cls, entity: ConversationSummary) -> ConversationSummaryResponse:
@@ -136,6 +142,7 @@ class ConversationSummaryResponse(BaseModel):
             group_description=entity.group_description,
             active_member_count=entity.active_member_count,
             viewer_role=entity.viewer_role,
+            membership_status=entity.membership_status,
         )
 
 
@@ -340,4 +347,116 @@ class AddGroupMembersResponse(BaseModel):
                 )
                 for n_id, n_seq, n_body, n_created_at, _ in result.system_notices
             ],
+        )
+
+
+class RemoveGroupMemberResponse(BaseModel):
+    group: GroupDetailResponse
+    removed_user_id: UUID
+    system_notice: GroupSystemNoticeResponse
+
+    @classmethod
+    def from_result(
+        cls,
+        result: RemoveGroupMemberResult,
+        *,
+        actor_id: UUID,
+    ) -> RemoveGroupMemberResponse:
+        return cls(
+            group=GroupDetailResponse.from_entity(result.group),
+            removed_user_id=result.removed_user_id,
+            system_notice=GroupSystemNoticeResponse(
+                id=result.system_notice_id,
+                seq=result.system_notice_seq,
+                conversation_id=result.group.id,
+                system_notice_type="member_removed",
+                sender_id=actor_id,
+                sender_display_name=result.actor_display_name,
+                body=result.system_notice_body,
+                created_at=result.system_notice_created_at,
+            ),
+        )
+
+
+class LeaveGroupResponse(BaseModel):
+    conversation: ConversationSummaryResponse
+    system_notice: GroupSystemNoticeResponse
+
+    @classmethod
+    def from_result(
+        cls,
+        result: LeaveGroupResult,
+        *,
+        actor_id: UUID,
+    ) -> LeaveGroupResponse:
+        return cls(
+            conversation=ConversationSummaryResponse.from_entity(result.departed_summary),
+            system_notice=GroupSystemNoticeResponse(
+                id=result.left_notice_id,
+                seq=result.left_notice_seq,
+                conversation_id=result.departed_summary.id,
+                system_notice_type="member_left",
+                sender_id=actor_id,
+                sender_display_name=result.leaver_display_name,
+                body=result.left_notice_body,
+                created_at=result.left_notice_created_at,
+            ),
+        )
+
+
+class UpdateGroupMemberRoleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: GroupRole
+
+
+class UpdateGroupMemberRoleResponse(BaseModel):
+    group: GroupDetailResponse
+    member: GroupMemberResponse
+    changed: bool
+    system_notice: GroupSystemNoticeResponse | None
+
+    @classmethod
+    def from_result(
+        cls,
+        result: UpdateGroupMemberRoleResult,
+        *,
+        actor_id: UUID,
+    ) -> UpdateGroupMemberRoleResponse:
+        system_notice: GroupSystemNoticeResponse | None = None
+        if (
+            result.changed
+            and result.system_notice_id is not None
+            and result.system_notice_seq is not None
+            and result.system_notice_type is not None
+            and result.system_notice_body is not None
+            and result.system_notice_created_at is not None
+        ):
+            system_notice = GroupSystemNoticeResponse(
+                id=result.system_notice_id,
+                seq=result.system_notice_seq,
+                conversation_id=result.group.id,
+                system_notice_type=result.system_notice_type,
+                sender_id=actor_id,
+                sender_display_name=result.actor_display_name,
+                body=result.system_notice_body,
+                created_at=result.system_notice_created_at,
+            )
+        return cls(
+            group=GroupDetailResponse.from_entity(result.group),
+            member=GroupMemberResponse.from_entity(result.member),
+            changed=result.changed,
+            system_notice=system_notice,
+        )
+
+
+class RemoveDepartedGroupResponse(BaseModel):
+    conversation_id: UUID
+    removed: bool
+
+    @classmethod
+    def from_result(cls, result: RemoveDepartedGroupResult) -> RemoveDepartedGroupResponse:
+        return cls(
+            conversation_id=result.conversation_id,
+            removed=result.removed,
         )

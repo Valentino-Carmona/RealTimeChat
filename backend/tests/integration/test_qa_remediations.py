@@ -313,9 +313,11 @@ async def test_hardening_indexes_updated_at_trigger_and_temporal_checks(
     user_row = (
         await db_session.execute(select(UserModel).where(UserModel.id == user_id))
     ).scalar_one()
-    initial_updated_at = user_row.updated_at
-
-    await asyncio.sleep(0.02)
+    initial_updated_at = user_row.updated_at - timedelta(seconds=1)
+    await db_session.execute(
+        update(UserModel).where(UserModel.id == user_id).values(updated_at=initial_updated_at)
+    )
+    await db_session.commit()
     await db_session.execute(
         update(UserModel).where(UserModel.id == user_id).values(display_name="Trigger Updated")
     )

@@ -23,6 +23,7 @@ EventType = Literal[
     "group_created",
     "group_updated",
     "group_members_added",
+    "group_sidebar_removed",
 ]
 
 GroupAction = Literal[
@@ -126,6 +127,7 @@ class ConversationSnapshotPayload:
     group_description: str | None = None
     active_member_count: int | None = None
     viewer_role: Literal["admin", "member"] | None = None
+    membership_status: Literal["active", "left", "removed"] | None = None
     last_message_sender_display_name: str | None = None
     last_message_kind: Literal["user_message", "system_notice"] | None = None
 
@@ -155,6 +157,7 @@ class ConversationSnapshotPayload:
             "group_description": self.group_description,
             "active_member_count": self.active_member_count,
             "viewer_role": self.viewer_role,
+            "membership_status": self.membership_status,
         }
 
 
@@ -416,6 +419,9 @@ class GroupUpdatedPayload:
     effective_activity_at: datetime
     affected_user_ids: Sequence[UUID]
     group_description: str | None = None
+    active_member_count: int | None = None
+    viewer_role: Literal["admin", "member"] | None = None
+    membership_status: Literal["active", "left", "removed"] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -424,10 +430,21 @@ class GroupUpdatedPayload:
             "group_name": self.group_name,
             "group_description": self.group_description,
             "read_only_for_viewer": self.read_only_for_viewer,
+            "active_member_count": self.active_member_count,
+            "viewer_role": self.viewer_role,
+            "membership_status": self.membership_status,
             "system_notice": (None if self.system_notice is None else self.system_notice.to_dict()),
             "effective_activity_at": format_utc_timestamp(self.effective_activity_at),
             "affected_user_ids": [str(user_id) for user_id in self.affected_user_ids],
         }
+
+
+@dataclass(frozen=True, slots=True)
+class GroupSidebarRemovedPayload:
+    conversation_id: UUID
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"conversation_id": str(self.conversation_id)}
 
 
 @dataclass(frozen=True, slots=True)

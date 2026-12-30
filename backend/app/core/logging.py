@@ -113,6 +113,23 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, default=str, ensure_ascii=False)
 
 
+class QuerySecretRedactionFilter(logging.Filter):
+    """Redact sensitive query parameters (e.g. ?ticket=, ?token=) in uvicorn.access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = _redact_string(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                _redact_string(arg) if isinstance(arg, str) else arg for arg in record.args
+            )
+        elif isinstance(record.args, dict):
+            record.args = {
+                k: _redact_string(v) if isinstance(v, str) else v for k, v in record.args.items()
+            }
+        return True
+
+
 def configure_logging(level: str = "INFO") -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
@@ -121,3 +138,7 @@ def configure_logging(level: str = "INFO") -> None:
     root_logger.handlers.clear()
     root_logger.addHandler(handler)
     root_logger.setLevel(level.upper())
+
+    uvicorn_access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, QuerySecretRedactionFilter) for f in uvicorn_access.filters):
+        uvicorn_access.addFilter(QuerySecretRedactionFilter())

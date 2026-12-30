@@ -24,10 +24,15 @@ from app.modules.conversations.api.schemas import (
     CreateGroupResponse,
     GroupDetailResponse,
     HideConversationResponse,
+    LeaveGroupResponse,
     MarkReadRequest,
     MarkReadResponse,
     OpenDmRequest,
     OpenDmResponse,
+    RemoveDepartedGroupResponse,
+    RemoveGroupMemberResponse,
+    UpdateGroupMemberRoleRequest,
+    UpdateGroupMemberRoleResponse,
     UpdateGroupRequest,
     UpdateGroupResponse,
 )
@@ -211,6 +216,111 @@ async def add_group_members(
         raw_user_ids=payload.user_ids,
     )
     return AddGroupMembersResponse.from_result(result, actor_id=current_user.id)
+
+
+@conversations_router.delete(
+    "/{conversation_id}/members/{member_user_id}",
+    response_model=RemoveGroupMemberResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def remove_group_member(
+    conversation_id: str,
+    member_user_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> RemoveGroupMemberResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.remove_group_member(
+        current_user_id=current_user.id,
+        actor_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+        raw_member_user_id=member_user_id,
+    )
+    return RemoveGroupMemberResponse.from_result(result, actor_id=current_user.id)
+
+
+@conversations_router.patch(
+    "/{conversation_id}/members/{member_user_id}/role",
+    response_model=UpdateGroupMemberRoleResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def update_group_member_role(
+    conversation_id: str,
+    member_user_id: str,
+    payload: UpdateGroupMemberRoleRequest,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> UpdateGroupMemberRoleResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.update_group_member_role(
+        current_user_id=current_user.id,
+        actor_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+        raw_member_user_id=member_user_id,
+        new_role=payload.role,
+    )
+    return UpdateGroupMemberRoleResponse.from_result(result, actor_id=current_user.id)
+
+
+@conversations_router.post(
+    "/{conversation_id}/leave",
+    response_model=LeaveGroupResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def leave_group(
+    conversation_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> LeaveGroupResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.leave_group(
+        current_user_id=current_user.id,
+        actor_display_name=current_user.display_name,
+        raw_conversation_id=conversation_id,
+    )
+    return LeaveGroupResponse.from_result(result, actor_id=current_user.id)
+
+
+@conversations_router.post(
+    "/{conversation_id}/remove-from-sidebar",
+    response_model=RemoveDepartedGroupResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def remove_departed_group_from_sidebar(
+    conversation_id: str,
+    current_user: Annotated[UserAccount, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+) -> RemoveDepartedGroupResponse:
+    service = ConversationsService(
+        session=session,
+        rate_limiter=rate_limiter,
+        realtime_broker=realtime_broker,
+    )
+    result = await service.remove_departed_group_from_sidebar(
+        current_user_id=current_user.id,
+        raw_conversation_id=conversation_id,
+    )
+    return RemoveDepartedGroupResponse.from_result(result)
 
 
 @conversations_router.post(
