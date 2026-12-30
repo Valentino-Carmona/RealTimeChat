@@ -53,7 +53,7 @@ async def _create_user(db: AsyncSession, suffix: str) -> str:
 
 def test_alembic_head_and_round_trip(migrated_database_url: str) -> None:
     current = _run_alembic(migrated_database_url, "current").stdout
-    assert "0012_groups_gov_departures" in current
+    assert "0014_member_interval_checks" in current
 
     _run_alembic(migrated_database_url, "downgrade", "0010_qa_integrity_search")
     downgraded = _run_alembic(migrated_database_url, "current").stdout
@@ -61,7 +61,7 @@ def test_alembic_head_and_round_trip(migrated_database_url: str) -> None:
 
     _run_alembic(migrated_database_url, "upgrade", "head")
     upgraded = _run_alembic(migrated_database_url, "current").stdout
-    assert "0012_groups_gov_departures" in upgraded
+    assert "0014_member_interval_checks" in upgraded
 
 
 @pytest.mark.asyncio
