@@ -1222,7 +1222,18 @@ class MessagingRepository:
         message_created_at: datetime,
         sender_id: UUID,
         current_status: ReceiptStatus,
-    ) -> ReceiptStatus:
+    ) -> tuple[bool, ReceiptStatus]:
+        locked_status_raw = (
+            await self._session.execute(
+                select(MessageModel.receipt_status)
+                .where(MessageModel.id == message_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if locked_status_raw is None:
+            return False, current_status
+        effective_current = cast(ReceiptStatus, locked_status_raw)
+
         total, delivered, read = await self._compute_group_receipt_candidate(
             conversation_id=conversation_id,
             message_id=message_id,
@@ -1231,7 +1242,7 @@ class MessagingRepository:
             sender_id=sender_id,
         )
         if total == 0:
-            return current_status
+            return False, effective_current
         candidate: ReceiptStatus
         if read == total:
             candidate = "read"
@@ -1239,17 +1250,21 @@ class MessagingRepository:
             candidate = "delivered"
         else:
             candidate = "sent"
-        new_status = max_receipt_status(current_status, candidate)
-        if new_status != current_status:
-            await self._session.execute(
-                update(MessageModel)
-                .where(
-                    MessageModel.id == message_id,
-                    MessageModel.receipt_status == current_status,
+        new_status = max_receipt_status(effective_current, candidate)
+        if new_status != effective_current:
+            updated_id = (
+                await self._session.execute(
+                    update(MessageModel)
+                    .where(
+                        MessageModel.id == message_id,
+                        MessageModel.receipt_status == effective_current,
+                    )
+                    .values(receipt_status=new_status)
+                    .returning(MessageModel.id)
                 )
-                .values(receipt_status=new_status)
-            )
-        return new_status
+            ).scalar_one_or_none()
+            return (updated_id is not None), new_status
+        return False, effective_current
 
     async def record_delivery_for_message(
         self,
@@ -1277,6 +1292,7 @@ class MessagingRepository:
                 )
                 .join(ConversationModel, ConversationModel.id == MessageModel.conversation_id)
                 .where(MessageModel.id == message_id)
+                .with_for_update(of=MessageModel)
             )
         ).one_or_none()
         if (
@@ -1312,7 +1328,7 @@ class MessagingRepository:
 
         current_status = cast(ReceiptStatus, msg_row.receipt_status)
         if msg_row.conv_type == "group":
-            new_status = await self._recalculate_group_message_status(
+            changed, new_status = await self._recalculate_group_message_status(
                 conversation_id=msg_row.conversation_id,
                 message_id=msg_row.id,
                 message_seq=msg_row.seq,
@@ -1320,7 +1336,7 @@ class MessagingRepository:
                 sender_id=msg_row.sender_id,
                 current_status=current_status,
             )
-            if new_status == current_status:
+            if not changed:
                 return []
             return [
                 ReceiptTransition(
@@ -1336,14 +1352,19 @@ class MessagingRepository:
         if new_status == current_status:
             return []
 
-        await self._session.execute(
-            update(MessageModel)
-            .where(
-                MessageModel.id == msg_row.id,
-                MessageModel.receipt_status == current_status,
+        updated_id = (
+            await self._session.execute(
+                update(MessageModel)
+                .where(
+                    MessageModel.id == msg_row.id,
+                    MessageModel.receipt_status == current_status,
+                )
+                .values(receipt_status=new_status)
+                .returning(MessageModel.id)
             )
-            .values(receipt_status=new_status)
-        )
+        ).scalar_one_or_none()
+        if updated_id is None:
+            return []
         return [
             ReceiptTransition(
                 conversation_id=msg_row.conversation_id,
@@ -1518,7 +1539,7 @@ class MessagingRepository:
 
         for row in group_rows:
             current_status = cast(ReceiptStatus, row.receipt_status)
-            new_status = await self._recalculate_group_message_status(
+            changed, new_status = await self._recalculate_group_message_status(
                 conversation_id=row.conversation_id,
                 message_id=row.id,
                 message_seq=row.seq,
@@ -1526,7 +1547,7 @@ class MessagingRepository:
                 sender_id=row.sender_id,
                 current_status=current_status,
             )
-            if new_status != current_status:
+            if changed:
                 transitions.append(
                     ReceiptTransition(
                         conversation_id=row.conversation_id,
@@ -1656,7 +1677,7 @@ class MessagingRepository:
             transitions: list[ReceiptTransition] = []
             for row in group_pending:
                 current_status = cast(ReceiptStatus, row.receipt_status)
-                new_status = await self._recalculate_group_message_status(
+                _changed, new_status = await self._recalculate_group_message_status(
                     conversation_id=row.conversation_id,
                     message_id=row.id,
                     message_seq=row.seq,
@@ -1782,7 +1803,7 @@ class MessagingRepository:
         transitions: list[ReceiptTransition] = []
         for row in pending_rows:
             current_status = cast(ReceiptStatus, row.receipt_status)
-            new_status = await self._recalculate_group_message_status(
+            changed, new_status = await self._recalculate_group_message_status(
                 conversation_id=row.conversation_id,
                 message_id=row.id,
                 message_seq=row.seq,
@@ -1790,7 +1811,7 @@ class MessagingRepository:
                 sender_id=row.sender_id,
                 current_status=current_status,
             )
-            if new_status != current_status:
+            if changed:
                 transitions.append(
                     ReceiptTransition(
                         conversation_id=row.conversation_id,
