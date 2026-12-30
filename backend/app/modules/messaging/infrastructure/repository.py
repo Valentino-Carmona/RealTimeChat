@@ -2087,6 +2087,7 @@ class MessagingRepository:
         conversation_id: UUID,
         message_id: UUID,
         viewer_id: UUID,
+        visibility: ParticipantVisibility | None = None,
     ) -> MessageDetailsResult:
         conv_type = (
             await self._session.execute(
@@ -2107,6 +2108,7 @@ class MessagingRepository:
                     MessageModel.kind,
                     MessageModel.deleted_at,
                     MessageModel.receipt_status,
+                    MessageModel.visible_only_to_user_id,
                 ).where(
                     MessageModel.id == message_id,
                     MessageModel.conversation_id == conversation_id,
@@ -2114,6 +2116,18 @@ class MessagingRepository:
             )
         ).one_or_none()
         if msg_row is None or msg_row.kind != "user_message":
+            raise MessageNotFoundError()
+        if visibility is not None and not is_message_row_visible_to_viewer(
+            viewer_id=viewer_id,
+            message_seq=msg_row.seq,
+            message_created_at=msg_row.created_at,
+            visible_only_to_user_id=msg_row.visible_only_to_user_id,
+            cleared_at=visibility.cleared_at,
+            cleared_before_seq=visibility.cleared_before_seq,
+            joined_at=visibility.joined_at,
+            joined_after_seq=visibility.joined_after_seq,
+            visibility_intervals=visibility.visibility_intervals,
+        ):
             raise MessageNotFoundError()
         if msg_row.sender_id != viewer_id:
             raise MessageDetailsForbiddenError()
