@@ -1456,7 +1456,6 @@ class MessagingRepository:
                     MessageModel.deleted_at.is_(None),
                     MessageModel.visible_only_to_user_id.is_(None),
                     MessageModel.sender_id != user_id,
-                    MessageModel.receipt_status != "read",
                     MessageReceiptModel.message_id.is_(None),
                     group_interval_exists,
                 )
@@ -1639,7 +1638,6 @@ class MessagingRepository:
                         MessageModel.visible_only_to_user_id.is_(None),
                         MessageModel.sender_id != reader_id,
                         MessageModel.seq <= last_read_seq,
-                        MessageModel.receipt_status != "read",
                         MessageReceiptModel.read_at.is_(None),
                         group_interval_exists,
                     )
