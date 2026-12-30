@@ -42,6 +42,7 @@
   --bubble-own: #d9f0e9;
   --bubble-own-foreground: #0e2b25;
   --bubble-own-meta: #2d584e;
+  --receipt-read: #0b57d0;
 
   --bubble-other: #ffffff;
   --bubble-other-foreground: #111a17;
@@ -120,6 +121,7 @@
   --bubble-own: #144d42;
   --bubble-own-foreground: #eef6f4;
   --bubble-own-meta: #b7dbd2;
+  --receipt-read: #7dd3fc;
 
   --bubble-other: #1e2a26;
   --bubble-other-foreground: #eef3f1;
@@ -186,6 +188,7 @@
   --color-bubble-own: var(--bubble-own);
   --color-bubble-own-foreground: var(--bubble-own-foreground);
   --color-bubble-own-meta: var(--bubble-own-meta);
+  --color-receipt-read: var(--receipt-read);
   --color-bubble-other: var(--bubble-other);
   --color-bubble-other-foreground: var(--bubble-other-foreground);
   --color-bubble-other-meta: var(--bubble-other-meta);
@@ -269,4 +272,37 @@
 
 .shadow-card {
   box-shadow: var(--shadow-card);
+}
+
+@keyframes typing-dot-bounce {
+  0%,
+  80%,
+  100% {
+    opacity: 0.4;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-0.1875rem);
+  }
+}
+
+.typing-dot {
+  animation: typing-dot-bounce 1.2s infinite ease-in-out;
+}
+
+.typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-dot {
+    animation: none;
+    opacity: 0.75;
+    transform: none;
+  }
 }
