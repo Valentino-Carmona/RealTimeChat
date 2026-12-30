@@ -75,6 +75,7 @@ For any non-deleted, non-isolated `user_message` `m` (`m.kind = 'user_message' A
         AND gmi.user_id = cm.user_id
         AND gmi.is_discarded = FALSE
         AND :message_seq > gmi.start_seq
+        AND :message_created_at >= gmi.start_at
         AND (gmi.end_seq IS NULL OR :message_seq <= gmi.end_seq)
     )
   ```
@@ -117,7 +118,7 @@ For `GET /api/v1/conversations/{conversation_id}/messages/{message_id}/details` 
 **State Transitions**:
 - `0 -> 1` (first WS connects): `is_online = True` -> broadcast `presence_updated(is_online=True, last_seen_at=None)` to online unblocked DM partners.
 - `k -> k+1` (`k >= 1`) or `k -> k-1` (`k >= 2`): remains `is_online = True` -> no broadcast, no DB write.
-- `1 -> 0` (last WS disconnects or revoked): `is_online = False`, persist `users.last_seen_at = now_utc`, clear all active typing entries for `user_id`, broadcast `presence_updated(is_online=False, last_seen_at=now_utc)` to online unblocked DM partners.
+- `1 -> 0` (last WS disconnects, signs out via `disconnect_sessions`/`disconnect_user`, hits `close_connection`, or is evicted in `_deliver` — triggered centrally by `InMemoryRealtimeBroker.unregister_connection` when `_by_user[user_id]` empties): `is_online = False`, persist `users.last_seen_at = now_utc`, clear all active typing entries for `user_id`, broadcast `presence_updated(is_online=False, last_seen_at=now_utc)` to online unblocked DM partners.
 
 ### 3.2. `TypingEntry` (`InMemoryTypingTracker`)
 

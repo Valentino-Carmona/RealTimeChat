@@ -8,7 +8,7 @@
 
 `010-presence-typing-and-receipts` builds directly on `001`–`009` to deliver the live real-time awareness and receipt signals expected in modern messaging applications: progressive `Sent -> Delivered -> Read` direct message receipts holding at `Sent` while offline and keeping blocked-period sends permanently at `Sent` (`US-37`), group `Sent -> Delivered -> Read` receipts calculated strictly over eligible active members with immediate departure/removal recalculation and sender-scoped **Message details** reader inspection (`US-38`), live multi-session `Online` / `Last seen` presence in direct message headers with bidirectional block suppression (`US-14`), and ephemeral live typing indicators in direct messages and groups with dual placement (header subtitle + bottom ephemeral bubble) and prompt clearing (`US-36`).
 
-The backend extends the existing FastAPI modular monolith (`accounts`, `blocking`, `conversations`, `messaging`, `realtime`), keeping the module dependency graph strictly acyclic (`messaging -> conversations -> blocking -> realtime -> accounts`) via two minimal port interfaces (`RealtimeLifecycleHandler` and `BlockPresenceNotifier`) wired in `app/main.py`. Alembic migration `0015_presence_and_receipts.py` (`down_revision = "0014_member_interval_checks"`) adds `users.last_seen_at` (persisted solely when a user's last active WebSocket disconnects to conserve Neon Free Tier compute), `messages.receipt_status` (monotonic `'sent' | 'delivered' | 'read'` avoiding per-page receipt joins), and `message_receipts` (`(message_id, recipient_user_id)`, `delivered_at`, `read_at`) plus targeted indexes. Live online state derives from `InMemoryRealtimeBroker`, live typing runs in a bounded `InMemoryTypingTracker` (`5.0s` TTL, deterministic `(started_at_utc, user_id)` ordering, `15/10s` typing throttle) over existing `WS /api/v1/ws` client frames (`typing_start`, `typing_stop`) and `v: 1` server events (`presence_updated`, `typing_updated`, `message_receipt_updated`), and one new REST endpoint (`GET /api/v1/conversations/{id}/messages/{mid}/details`, `30/60s` rate limit) serves sender-only group reader details. The frontend extends `features/realtime/`, `features/messaging/`, and `features/shell/` with zero-dependency WCAG 2.2 AA components (`MessageReceiptIndicator`, `TypingIndicatorBubble`, `MessageDetailsDrawer`, 3-line DM header stack, and permanent `"Message details"` menu item) preserving 100% backward compatibility with `001`–`009`.
+The backend extends the existing FastAPI modular monolith (`accounts`, `blocking`, `conversations`, `messaging`, `realtime`), keeping the module dependency graph strictly acyclic (`messaging -> conversations -> blocking -> realtime -> accounts`) via three minimal port interfaces (`RealtimeLifecycleHandler`, `BlockPresenceNotifier`, and `ConversationReceiptHook`) wired in `app/main.py`. Alembic migration `0015_presence_and_receipts.py` (`down_revision = "0014_member_interval_checks"`) adds `users.last_seen_at` (persisted solely when a user's last active WebSocket disconnects to conserve Neon Free Tier compute), `messages.receipt_status` (monotonic `'sent' | 'delivered' | 'read'` avoiding per-page receipt joins), and `message_receipts` (`(message_id, recipient_user_id)`, `delivered_at`, `read_at`) plus targeted indexes. Live online state derives from `InMemoryRealtimeBroker`, live typing runs in a bounded `InMemoryTypingTracker` (`5.0s` TTL, deterministic `(started_at_utc, user_id)` ordering, `15/10s` typing throttle) over existing `WS /api/v1/ws` client frames (`typing_start`, `typing_stop`) and `v: 1` server events (`presence_updated`, `typing_updated`, `message_receipt_updated`), and one new REST endpoint (`GET /api/v1/conversations/{id}/messages/{mid}/details`, `30/60s` rate limit) serves sender-only group reader details. The frontend extends `features/realtime/`, `features/messaging/`, and `features/shell/` with zero-dependency WCAG 2.2 AA components (`MessageReceiptIndicator`, `TypingIndicatorBubble`, `MessageDetailsDrawer`, 3-line DM header stack, and permanent `"Message details"` menu item) preserving 100% backward compatibility with `001`–`009`.
 
 ## Technical Context
 
@@ -46,7 +46,7 @@ The backend extends the existing FastAPI modular monolith (`accounts`, `blocking
 | **II. Pure WhatsApp Message Anatomy & Accessible UI** | PASS | PASS | 3-line DM header (`display_name`, `"Online"`/`"Last seen ..."`/`"[Name] is typing..."`, `@username`), dual-placement typing indicator (header subtitle + non-yanking ephemeral bottom bubble), WhatsApp check icons (`Check` / `CheckCheck` / accent `CheckCheck`) paired with `"Sent"` / `"Delivered"` / `"Read"` accessible labels & tooltips, permanent `"Message details"` menu item opening right-anchored/full-width `MessageDetailsDrawer`, WCAG 2.2 AA (`4.5:1`, `44x44px`, focus trap/restore, `Escape` isolation, `320px` 0 overflow, `prefers-reduced-motion`), 100% English literals; `.agents/skills/shadcn/SKILL.md` excluded. |
 | **III. Authoritative Domain Invariants & Privacy Boundaries** | PASS | PASS | Server UTC authority for `last_seen_at`, `delivered_at`, `read_at`; multi-session presence (`INV-2`); bidirectional discreet block suppression with zero block-named flags (`INV-3`); permanent `'sent'` isolation for blocked sends (`INV-4`); monotonic `Sent -> Delivered -> Read` (`INV-6`); multi-interval group eligibility & solo-member boundary + immediate departure/removal recalculation (`INV-7`); sender-only active-member **Message details** exact partition (`INV-8`); `0` post-departure signals (`INV-1`). |
 | **IV. Resource-Efficient Modern Stack (Render & Neon Free Tiers)** | PASS | PASS | Exact existing stack with zero new dependencies, zero Redis, ephemeral in-memory presence & typing (`InMemoryRealtimeBroker`, `InMemoryTypingTracker`), disconnect-only `last_seen_at` writes, monotonic `messages.receipt_status` avoiding feed joins, conservative partial index `idx_messages_conv_pending_receipts`. |
-| **V. Modular Monolith & Clean Architectural Boundaries** | PASS | PASS | Extends existing 5 backend modules keeping DAG strictly acyclic (`messaging -> conversations -> blocking -> realtime -> accounts`) via minimal `RealtimeLifecycleHandler` and `BlockPresenceNotifier` ports wired in `app/main.py` (`R-01`). Frontend mirrors cleanly across `features/{realtime,messaging,shell}/`. |
+| **V. Modular Monolith & Clean Architectural Boundaries** | PASS | PASS | Extends existing 5 backend modules keeping DAG strictly acyclic (`messaging -> conversations -> blocking -> realtime -> accounts`) via minimal `RealtimeLifecycleHandler`, `BlockPresenceNotifier`, and `ConversationReceiptHook` ports wired in `app/main.py` (`R-01`). Frontend mirrors cleanly across `features/{realtime,messaging,shell}/`. |
 | **VI. Security, Cross-Origin Multi-Device Auth & Real Transactional Email** | PASS | PASS | Reuses `get_current_user` and `WS /api/v1/ws` single-use ticket auth, `Cache-Control: no-store` on `/api/v1/conversations*`, user-keyed rate limits (`30/60s` details, `15/10s` typing), strict server-side authorization (`401`/`403`/`404`/`409`), and silent rejection of unauthorized/blocked typing frames. |
 | **VII. Reliability, Multi-Device Consistency & Honest Offline Recovery** | PASS | PASS | Durable PostgreSQL persistence for `last_seen_at`, `messages.receipt_status`, and `message_receipts`; multi-session presence accuracy; multi-tab live receipt/typing/details convergence; WS reconnect catch-up marks newly delivered messages and refreshes presence/receipts/details without reload (`011`/`012` scope preserved cleanly). |
 | **VIII. Test-Backed Quality Gates & Spec-Driven Delivery** | PASS | PASS | Full existing CI gates (`ruff`, `mypy --strict`, Alembic round-trip, `pytest` with real PG + WS, `ESLint`, `tsc --noEmit`, `Vitest`, `Playwright E2E`). `V-01`–`V-08` in [quickstart.md](quickstart.md) cover all stories, multi-session presence, blocking, departure recalculation, solo boundary, negative auth paths, rate limits, and `320px` WCAG 2.2 AA. Zero unresolved doubts requiring `grill-me`. |
@@ -137,7 +137,7 @@ RealTimeChat/
 │   ├── alembic/versions/
 │   │   └── 0015_presence_and_receipts.py # New migration (down_revision: 0014_member_interval_checks)
 │   ├── app/
-│   │   ├── main.py                      # Instantiate InMemoryTypingTracker, wire RealtimeLifecycleHandler & BlockPresenceNotifier on app.state
+│   │   ├── main.py                      # Instantiate InMemoryTypingTracker, wire RealtimeLifecycleHandler, BlockPresenceNotifier, ConversationReceiptHook & broker offline callback on app.state
 │   │   ├── core/
 │   │   │   └── rate_limit.py            # Add MESSAGE_DETAILS_USER_RULE & TYPING_SIGNAL_USER_RULE
 │   │   └── modules/
@@ -145,7 +145,7 @@ RealTimeChat/
 │   │       │   ├── infrastructure/
 │   │       │   │   ├── models.py        # Add last_seen_at column + ck_users_last_seen_after_created on UserModel
 │   │       │   │   └── repository.py    # Add update_last_seen(user_id, now_utc) & get_last_seen_map(user_ids)
-│   │       │   └── api/dependencies.py  # Add get_typing_tracker / get_realtime_lifecycle_handler / get_block_presence_notifier
+│   │       │   └── api/dependencies.py  # Add get_typing_tracker / get_realtime_lifecycle_handler / get_block_presence_notifier / get_conversation_receipt_hook
 │   │       ├── blocking/
 │   │       │   ├── domain/ports.py      # Add minimal BlockPresenceNotifier protocol
 │   │       │   ├── application/service.py # Notify BlockPresenceNotifier post-commit on block/unblock
@@ -153,26 +153,30 @@ RealTimeChat/
 │   │       ├── realtime/
 │   │       │   ├── domain/
 │   │       │   │   ├── events.py        # Add presence_updated, typing_updated, message_receipt_updated; additive partner_presence & receipt_status
-│   │       │   │   └── ports.py         # Add is_user_online on RealtimeBroker; add RealtimeLifecycleHandler protocol
+│   │       │   │   └── ports.py         # Add is_user_online & set_offline_callback on RealtimeBroker; add RealtimeLifecycleHandler protocol
 │   │       │   ├── infrastructure/
-│   │       │   │   ├── in_memory_broker.py # Implement is_user_online & return became_online / became_offline transitions
+│   │       │   │   ├── in_memory_broker.py # Implement is_user_online, became_online on register, and centralized 1 -> 0 offline callback in unregister_connection (covering WS close, disconnect_sessions, disconnect_user, close_connection, _deliver eviction)
 │   │       │   │   └── typing_tracker.py   # New InMemoryTypingTracker (5.0s TTL, (started_at_utc, user_id) ordering)
-│   │       │   └── api/router.py        # Handle typing_start/typing_stop frames (rate-limited), raise MAX_CLIENT_FRAMES_PER_WINDOW=40, invoke RealtimeLifecycleHandler on connect/disconnect
+│   │       │   └── api/router.py        # Handle typing_start/typing_stop frames (rate-limited), raise MAX_CLIENT_FRAMES_PER_WINDOW=40, invoke RealtimeLifecycleHandler.on_user_connected on connect
 │   │       ├── conversations/
-│   │       │   ├── domain/entities.py   # Add PartnerPresence; additive partner_presence on ConversationSummary
-│   │       │   ├── infrastructure/repository.py # Query unblocked DM partner IDs & partner last_seen_at; active-member read receipt upsert & departure recalculation hooks
-│   │       │   ├── application/service.py # Populate partner_presence (null when blocked or group), clear typing & recalculate receipts on leave/remove, update receipts on mark_conversation_read
-│   │       │   └── api/schemas.py       # Add PartnerPresenceResponse; additive partner_presence on ConversationSummaryResponse
+│   │       │   ├── domain/
+│   │       │   │   ├── entities.py      # Add PartnerPresence; additive partner_presence on ConversationSummary
+│   │       │   │   └── ports.py         # New minimal ConversationReceiptHook protocol (read receipts, departure receipt recalc, typing clear)
+│   │       │   ├── infrastructure/repository.py # Query unblocked DM partner IDs & partner last_seen_at
+│   │       │   ├── application/service.py # Populate partner_presence (null when blocked or group); invoke ConversationReceiptHook on mark_conversation_read, leave_group, remove_group_member
+│   │       │   └── api/
+│   │       │       ├── schemas.py       # Add PartnerPresenceResponse; additive partner_presence on ConversationSummaryResponse
+│   │       │       └── router.py        # Inject realtime_broker into list_conversations/get_conversation/search_combined and ConversationReceiptHook into mark_read/leave_group/remove_group_member
 │   │       └── messaging/
 │   │           ├── domain/
 │   │           │   ├── entities.py      # Add ReceiptStatus, MessageReaderEntry, MessageUnreadMemberEntry, MessageDetailsResult; additive receipt_status on MessageRecord
-│   │           │   └── errors.py        # Add MessageDetailsForbiddenError (403), MessageDeletedError (409)
+│   │           │   └── errors.py        # Add MessageDetailsForbiddenError (403); reuse existing MessageAlreadyDeletedError (409 message_already_deleted)
 │   │           ├── infrastructure/
 │   │           │   ├── models.py        # Add receipt_status on MessageModel; add MessageReceiptModel (message_receipts)
-│   │           │   └── repository.py    # Delivery/read receipt upserts, monotonic aggregate recalculation (incl. multi-interval E(m) & departure recalc), get_group_message_details
+│   │           │   └── repository.py    # Single authoritative owner of all message_receipts & E(m) SQL: delivery/read upserts, monotonic aggregate & departure recalc, get_group_message_details
 │   │           ├── application/
 │   │           │   ├── service.py       # Record delivery after WS push on send_message, clear sender typing, get_group_message_details
-│   │           │   └── realtime_lifecycle.py # Concrete RealtimeLifecycleHandler & BlockPresenceNotifier implementation (keeps DAG strictly acyclic)
+│   │           │   └── realtime_lifecycle.py # Concrete RealtimeLifecycleHandler, BlockPresenceNotifier & ConversationReceiptHook implementation (keeps DAG strictly acyclic)
 │   │           └── api/
 │   │               ├── schemas.py       # Additive receipt_status on MessageItemResponse; MessageReaderResponse, MessageUnreadMemberResponse, MessageDetailsResponse
 │   │               └── router.py        # Add GET /api/v1/conversations/{conversation_id}/messages/{message_id}/details
@@ -199,7 +203,7 @@ RealTimeChat/
     │       ├── messaging/
     │       │   ├── types.ts             # Add ReceiptStatus, MessageReaderEntry, MessageUnreadMemberEntry, MessageDetailsResponse; additive receipt_status / receiptStatus
     │       │   ├── api.ts               # Add MESSAGE_DETAILS_QUERY_KEY & useMessageDetailsQuery
-    │       │   ├── date-format.ts       # Add formatLastSeenLabel ("Last seen Today, HH:MM" / "Yesterday, HH:MM" / "21 December 2026, HH:MM") & formatTypingLabel
+    │       │   ├── date-format.ts       # Add shared formatRelativeDateTime ("Today, HH:MM" / "Yesterday, HH:MM" / "21 December 2026, HH:MM"), formatLastSeenLabel ("Last seen " + formatRelativeDateTime), & formatTypingLabel
     │       │   ├── use-typing-emitter.ts # Throttled typing_start (2.5s) & typing_stop (3.5s pause / empty / send / unmount)
     │       │   └── components/
     │       │       ├── MessageReceiptIndicator.tsx # WhatsApp Check / CheckCheck / accent CheckCheck + aria-label & title
@@ -230,4 +234,4 @@ RealTimeChat/
 
 ## Complexity Tracking
 
-No Constitution Check violations require justification. `RealtimeLifecycleHandler` and `BlockPresenceNotifier` directly mirror `004`'s `SessionDisconnector` seam to preserve Constitution Principle V's acyclic module boundaries.
+No Constitution Check violations require justification. `RealtimeLifecycleHandler`, `BlockPresenceNotifier`, and `ConversationReceiptHook` directly mirror `004`'s `SessionDisconnector` seam to preserve Constitution Principle V's acyclic module boundaries.

@@ -2,7 +2,7 @@
 
 **Feature**: `010-presence-typing-and-receipts`  
 **Date**: 2026-12-30  
-**Spec**: [spec.md](spec.md) · **Research**: [../research.md](../research.md)
+**Spec**: [../spec.md](../spec.md) · **Research**: [../research.md](../research.md)
 
 All UI copy is 100% English preserving exact upstream literals: `"Online"`, `"Last seen"`, `"[Name] is typing..."`, `"[Name 1] and [Name 2] are typing..."`, `"Several people are typing..."`, `"Sent"`, `"Delivered"`, `"Read"`, and `"Message details"`. All surfaces comply with WCAG 2.2 AA (`>= 4.5:1` contrast, `>= 44x44px` primary touch targets, focus trapping & restoration, `Escape` overlay isolation, `0` horizontal overflow down to `320px`, `prefers-reduced-motion`). Zero new npm dependencies; `.agents/skills/shadcn/SKILL.md` explicitly excluded.
 
@@ -78,10 +78,10 @@ Displayed simultaneously in two places strictly inside the open conversation (ne
   - Compact quoted preview of the inspected message (plain text + send timestamp + current aggregate status label `"Sent"`, `"Delivered"`, or `"Read"`).
   - **When `read_by.length === 0 && unread_by.length === 0`** (solo-member group / 0 other eligible active members, `FR-010`): calm honest empty state `"No other active members are eligible to read this message."`.
   - **Otherwise**:
-    - Section 1 — `"Read by"` (`read_by.length` count): each row shows live `display_name`, immutable `@username`, and exact local 24-hour date and time (`formatFullDateTime(entry.read_at)` or `Today/Yesterday, HH:MM`). When `read_by.length === 0`: `"No one has read this message yet."`.
+    - Section 1 — `"Read by"` (`read_by.length` count): each row shows live `display_name`, immutable `@username`, and exact local 24-hour date and time via the shared `formatRelativeDateTime(entry.read_at)` helper (`"Today, HH:MM"` / `"Yesterday, HH:MM"` / `"21 December 2026, HH:MM"`). When `read_by.length === 0`: `"No one has read this message yet."`.
     - Section 2 — `"Not yet read"` (`unread_by.length` count): each row shows live `display_name` and immutable `@username`. When `unread_by.length === 0`: `"Everyone has read this message."`.
 - **Live Updates & Deletion Handling (`FR-012`, `FR-013`)**:
   - Updates live without reload as `message_receipt_updated` or `group_updated` (`member_left` / `member_removed`) events arrive.
-  - If the inspected message is deleted while the drawer is open (via `message_deleted` WS event or `409 message_deleted` refetch), displays `"This message was deleted."` or closes cleanly without crashing.
+  - If the inspected message is deleted while the drawer is open (via `message_deleted` WS event or `409 message_already_deleted` refetch), displays `"This message was deleted."` or closes cleanly without crashing.
 - **Error & Rate Limit Handling (`FR-024`)**: Failed fetch or `429 rate_limited` renders a neutral English `Alert` (`role="alert"`) inside the drawer.
 - **`Escape` Precedence (`002` `INV-6`)**: Pressing `Escape` while `MessageDetailsDrawer` is open closes the drawer via `preventDefault()` / `stopPropagation()` and restores focus without deselecting the active conversation.

@@ -2,7 +2,7 @@
 
 **Feature**: `010-presence-typing-and-receipts`  
 **Date**: 2026-12-30  
-**Spec**: [spec.md](spec.md) · **Data Model**: [../data-model.md](../data-model.md)
+**Spec**: [../spec.md](../spec.md) · **Data Model**: [../data-model.md](../data-model.md)
 
 All endpoints require an active, non-revoked authenticated session (`Authorization: Bearer <access_jwt>` -> `401` if missing/invalid/revoked) and emit `Cache-Control: no-store` (already active for `/api/v1/conversations*`). Error responses follow the standard `AppError` envelope `{ "error": { "code": "...", "message": "...", "field_errors"?: {...} } }`.
 
@@ -18,7 +18,7 @@ All endpoints require an active, non-revoked authenticated session (`Authorizati
   - Caller MUST be an active member (`status = 'active'`) of a **group** conversation `conversation_id` (`404 conversation_unavailable` for non-existent conversation, non-member, departed/removed member, or DM).
   - Target `message_id` MUST exist in `conversation_id` with `kind = 'user_message'` (`404 message_not_found` otherwise).
   - Caller MUST be the message's sender (`message.sender_id == current_user.id`; `403 message_details_forbidden` for other active group members).
-  - Target message MUST NOT be deleted (`409 message_deleted` when `deleted_at IS NOT NULL`).
+  - Target message MUST NOT be deleted (`409 message_already_deleted` via existing `MessageAlreadyDeletedError` when `deleted_at IS NOT NULL`).
 - **Rate Limit**: `MESSAGE_DETAILS_USER_RULE` (`30` requests / `60s` per `user_id`) -> `429 rate_limited` + `Retry-After`.
 - **Response (`200 OK`)**:
   ```json
@@ -51,7 +51,7 @@ All endpoints require an active, non-revoked authenticated session (`Authorizati
   - `403 message_details_forbidden`: `"Only the message sender can view message details."`
   - `404 conversation_unavailable`: `"That conversation is not available."`
   - `404 message_not_found`: `"That message is not available."`
-  - `409 message_deleted`: `"This message was deleted."`
+  - `409 message_already_deleted`: `"This message was already deleted."`
   - `429 rate_limited`: `"Too many requests. Please try again later."`
 
 ---

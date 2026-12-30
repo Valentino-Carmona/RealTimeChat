@@ -2,7 +2,7 @@
 
 **Feature**: `010-presence-typing-and-receipts`  
 **Date**: 2026-12-30  
-**Spec**: [spec.md](spec.md) · **Data Model**: [../data-model.md](../data-model.md)
+**Spec**: [../spec.md](../spec.md) · **Data Model**: [../data-model.md](../data-model.md)
 
 Extends the `v: 1` JSON WebSocket envelope (`WS /api/v1/ws?ticket=...`) established in `004`–`009` using the existing `InMemoryRealtimeBroker`. All timestamps are UTC ISO-8601 (`Z`).
 
