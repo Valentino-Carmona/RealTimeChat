@@ -25,6 +25,7 @@ from app.modules.conversations.domain.entities import (
     GroupRole,
     HideConversationResult,
     ParticipantVisibility,
+    PartnerPresence,
     ReadStateResult,
     SidebarFilter,
     VisibilityInterval,
@@ -128,6 +129,7 @@ def _row_to_conversation_summary(r: Any) -> ConversationSummary:
     active_member_count: int | None = None
     viewer_role: GroupRole | None = None
     membership_status = None
+    partner_presence: PartnerPresence | None = None
     if conv_type == "dm":
         partner = DirectoryUserEntry(
             id=r.partner_id,
@@ -135,6 +137,11 @@ def _row_to_conversation_summary(r: Any) -> ConversationSummary:
             username=r.partner_username,
         )
         title = r.partner_display_name
+        if bool(r.can_modify_messages):
+            partner_presence = PartnerPresence(
+                is_online=False,
+                last_seen_at=r.partner_last_seen_at,
+            )
     else:
         title = r.group_name or "Group"
         group_description = r.group_description
@@ -177,6 +184,7 @@ def _row_to_conversation_summary(r: Any) -> ConversationSummary:
         active_member_count=active_member_count,
         viewer_role=viewer_role,
         membership_status=membership_status,
+        partner_presence=partner_presence,
     )
 
 
@@ -234,6 +242,7 @@ def _conversation_summary_sql(
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
+                u.last_seen_at AS partner_last_seen_at,
                 CASE
                     WHEN c.type = 'group' AND cm.status = 'active'
                         THEN grp_cnt.active_member_count
@@ -665,6 +674,7 @@ class ConversationsRepository:
                 u.id AS partner_id,
                 u.display_name AS partner_display_name,
                 u.username AS partner_username,
+                u.last_seen_at AS partner_last_seen_at,
                 grp_cnt.active_member_count AS active_member_count,
                 sender_u.display_name AS last_message_sender_display_name,
                 COALESCE(unread.unread_count, 0) AS unread_count,
@@ -2176,3 +2186,29 @@ class ConversationsRepository:
                 "caller_id": caller_id,
             },
         )
+
+    async def list_unblocked_dm_partner_ids(self, *, user_id: UUID) -> list[UUID]:
+        stmt = text(
+            """
+            SELECT CASE
+                WHEN c.dm_user_low_id = :user_id THEN c.dm_user_high_id
+                ELSE c.dm_user_low_id
+            END AS partner_id
+            FROM conversations c
+            WHERE c.type = 'dm'
+              AND (c.dm_user_low_id = :user_id OR c.dm_user_high_id = :user_id)
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM user_blocks ub
+                  WHERE (
+                      ub.blocker_user_id = c.dm_user_low_id
+                      AND ub.blocked_user_id = c.dm_user_high_id
+                  ) OR (
+                      ub.blocker_user_id = c.dm_user_high_id
+                      AND ub.blocked_user_id = c.dm_user_low_id
+                  )
+              )
+            """
+        )
+        rows = (await self._session.execute(stmt, {"user_id": user_id})).scalars().all()
+        return list(rows)

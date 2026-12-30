@@ -18,6 +18,7 @@ from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.accounts.infrastructure.security import decode_access_token
 
 if TYPE_CHECKING:
+    from app.modules.blocking.domain.ports import BlockPresenceNotifier
     from app.modules.conversations.domain.ports import ConversationReceiptHook
     from app.modules.realtime.domain.ports import RealtimeBroker, RealtimeLifecycleHandler
     from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
@@ -51,6 +52,10 @@ def get_realtime_lifecycle_handler(connection: HTTPConnection) -> RealtimeLifecy
 
 def get_conversation_receipt_hook(request: Request) -> ConversationReceiptHook:
     return cast("ConversationReceiptHook", request.app.state.conversation_receipt_hook)
+
+
+def get_block_presence_notifier(request: Request) -> BlockPresenceNotifier:
+    return cast("BlockPresenceNotifier", request.app.state.block_presence_notifier)
 
 
 def get_ws_ticket_store(connection: HTTPConnection) -> InMemoryWsTicketStore:

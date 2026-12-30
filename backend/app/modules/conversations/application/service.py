@@ -45,6 +45,7 @@ from app.modules.conversations.domain.entities import (
     LeaveGroupResult,
     OpenDmResult,
     ParticipantVisibility,
+    PartnerPresence,
     ReadStateResult,
     RemoveDepartedGroupResult,
     RemoveGroupMemberResult,
@@ -91,6 +92,7 @@ from app.modules.realtime.domain.events import (
     GroupUpdatedPayload,
     MessageItemPayload,
     PartnerPayload,
+    PartnerPresencePayload,
     ReadStateUpdatedPayload,
     build_event_envelope,
 )
@@ -146,23 +148,26 @@ class ConversationsService:
                 },
             )
 
-    def _to_snapshot_payload(self, summary: ConversationSummary) -> ConversationSnapshotPayload:
-        return ConversationSnapshotPayload(
+    def _enrich_presence(self, summary: ConversationSummary) -> ConversationSummary:
+        if summary.type != "dm" or summary.partner is None or summary.partner_presence is None:
+            return summary
+        if self._realtime_broker is None:
+            return summary
+        is_online = self._realtime_broker.is_user_online(summary.partner.id)
+        if not is_online and not summary.partner_presence.is_online:
+            return summary
+        updated_presence = PartnerPresence(
+            is_online=is_online,
+            last_seen_at=None if is_online else summary.partner_presence.last_seen_at,
+        )
+        return ConversationSummary(
             id=summary.id,
             type=summary.type,
-            title=summary.resolved_title,
-            partner=(
-                None
-                if summary.partner is None
-                else PartnerPayload(
-                    id=summary.partner.id,
-                    display_name=summary.partner.display_name,
-                    username=summary.partner.username,
-                )
-            ),
+            partner=summary.partner,
             created_at=summary.created_at,
             last_message_at=summary.last_message_at,
-            effective_activity_at=summary.resolved_effective_activity_at,
+            title=summary.title,
+            effective_activity_at=summary.effective_activity_at,
             last_message_preview=summary.last_message_preview,
             last_message_sender_id=summary.last_message_sender_id,
             last_message_sender_display_name=summary.last_message_sender_display_name,
@@ -170,6 +175,7 @@ class ConversationsService:
             unread_count=summary.unread_count,
             first_unread_seq=summary.first_unread_seq,
             last_read_seq=summary.last_read_seq,
+            is_hidden=summary.is_hidden,
             is_blocked_by_me=summary.is_blocked_by_me,
             last_message_is_deleted=summary.last_message_is_deleted,
             can_modify_messages=summary.can_modify_messages,
@@ -177,6 +183,49 @@ class ConversationsService:
             active_member_count=summary.active_member_count,
             viewer_role=summary.viewer_role,
             membership_status=summary.membership_status,
+            partner_presence=updated_presence,
+        )
+
+    def _to_snapshot_payload(self, summary: ConversationSummary) -> ConversationSnapshotPayload:
+        enriched = self._enrich_presence(summary)
+        return ConversationSnapshotPayload(
+            id=enriched.id,
+            type=enriched.type,
+            title=enriched.resolved_title,
+            partner=(
+                None
+                if enriched.partner is None
+                else PartnerPayload(
+                    id=enriched.partner.id,
+                    display_name=enriched.partner.display_name,
+                    username=enriched.partner.username,
+                )
+            ),
+            created_at=enriched.created_at,
+            last_message_at=enriched.last_message_at,
+            effective_activity_at=enriched.resolved_effective_activity_at,
+            last_message_preview=enriched.last_message_preview,
+            last_message_sender_id=enriched.last_message_sender_id,
+            last_message_sender_display_name=enriched.last_message_sender_display_name,
+            last_message_kind=enriched.last_message_kind,
+            unread_count=enriched.unread_count,
+            first_unread_seq=enriched.first_unread_seq,
+            last_read_seq=enriched.last_read_seq,
+            is_blocked_by_me=enriched.is_blocked_by_me,
+            last_message_is_deleted=enriched.last_message_is_deleted,
+            can_modify_messages=enriched.can_modify_messages,
+            group_description=enriched.group_description,
+            active_member_count=enriched.active_member_count,
+            viewer_role=enriched.viewer_role,
+            membership_status=enriched.membership_status,
+            partner_presence=(
+                None
+                if enriched.partner_presence is None
+                else PartnerPresencePayload(
+                    is_online=enriched.partner_presence.is_online,
+                    last_seen_at=enriched.partner_presence.last_seen_at,
+                )
+            ),
         )
 
     async def create_group(
@@ -1209,11 +1258,16 @@ class ConversationsService:
         cursor: str | None = None,
     ) -> ConversationPage:
         decoded_cursor = decode_sidebar_cursor(cursor) if cursor is not None else None
-        return await self._repo.list_visible_dms(
+        page = await self._repo.list_visible_dms(
             user_id=current_user_id,
             sidebar_filter=sidebar_filter,
             limit=limit,
             cursor=decoded_cursor,
+        )
+        return ConversationPage(
+            items=[self._enrich_presence(item) for item in page.items],
+            has_more=page.has_more,
+            next_cursor=page.next_cursor,
         )
 
     async def open_or_create_dm(
@@ -1253,6 +1307,7 @@ class ConversationsService:
         )
         if summary is None:
             raise ConversationUnavailableError()
+        summary = self._enrich_presence(summary)
 
         if unhidden and self._realtime_broker is not None:
             event = build_event_envelope(
@@ -1282,7 +1337,7 @@ class ConversationsService:
         )
         if summary is None:
             raise ConversationUnavailableError()
-        return summary
+        return self._enrich_presence(summary)
 
     async def get_group_detail(
         self,
@@ -1516,8 +1571,12 @@ class ConversationsService:
         if normalized is None:
             return CombinedSearchResult(conversations=[], users=[])
 
-        return await self._repo.search_combined(
+        result = await self._repo.search_combined(
             user_id=current_user_id,
             normalized=normalized,
             limit=MAX_DIRECTORY_RESULTS,
+        )
+        return CombinedSearchResult(
+            conversations=[self._enrich_presence(item) for item in result.conversations],
+            users=result.users,
         )

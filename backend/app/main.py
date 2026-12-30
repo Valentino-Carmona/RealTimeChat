@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -204,6 +205,12 @@ def create_app(
     )
     app.state.realtime_lifecycle_handler = lifecycle_service
     app.state.conversation_receipt_hook = lifecycle_service
+    app.state.block_presence_notifier = lifecycle_service
+
+    async def _on_user_offline(user_id: UUID) -> None:
+        await lifecycle_service.on_user_disconnected(user_id=user_id)
+
+    app.state.realtime_broker.set_offline_callback(_on_user_offline)
 
     register_exception_handlers(app)
 

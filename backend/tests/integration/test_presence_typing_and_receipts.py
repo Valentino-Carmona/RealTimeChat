@@ -689,9 +689,9 @@ def test_group_solo_member_and_zero_eligible_stay_non_read(
     _leave_group(tc, bob, conv_id)
 
     msgs_after = _list_messages(tc, alice, conv_id)
-    assert next(m for m in msgs_after if m["id"] == msg_before_leave["id"])[
-        "receipt_status"
-    ] == "sent"
+    assert (
+        next(m for m in msgs_after if m["id"] == msg_before_leave["id"])["receipt_status"] == "sent"
+    )
 
     solo_details = _get_message_details(tc, alice, conv_id, str(msg_before_leave["id"])).json()
     assert solo_details["receipt_status"] == "sent"
@@ -912,28 +912,34 @@ def test_dm_presence_brand_new_offline_online_and_multi_session_stability(
 
             # Bob session 2 connects while session 1 is active.
             bob_t2 = _issue_ticket(tc, bob_session_2)
-            with tc.websocket_connect(
+            ws_bob_2_ctx = tc.websocket_connect(
                 f"/api/v1/ws?ticket={bob_t2}", headers={"origin": ALLOWED_ORIGIN}
-            ) as ws_bob_2:
-                assert ws_bob_2.receive_json()["type"] == "connected"
-                # Closing session 1 leaves session 2 active -> Bob stays Online!
-                ws_bob_1.close()
+            )
+            ws_bob_2 = ws_bob_2_ctx.__enter__()
+            assert ws_bob_2.receive_json()["type"] == "connected"
 
-                still_online = _get_conversation(tc, alice, conv_id)["partner_presence"]
-                assert still_online == {"is_online": True, "last_seen_at": None}
+        # Session 1 has now exited its context manager while session 2 stays active.
+        try:
+            still_online = _get_conversation(tc, alice, conv_id)["partner_presence"]
+            assert still_online == {"is_online": True, "last_seen_at": None}
 
-            # Closing last socket (session 2) transitions 1 -> 0 and persists last_seen_at.
+            # Close session 2 and wait for the server to process disconnect before
+            # TestClient's ExitStack cancels the WebSocket task.
+            ws_bob_2.close()
             offline_evt = _receive_until_type(ws_alice, "presence_updated")
-            assert offline_evt["payload"]["user_id"] == bob_id
-            assert offline_evt["payload"]["presence"]["is_online"] is False
-            persisted_ts = offline_evt["payload"]["presence"]["last_seen_at"]
-            assert persisted_ts is not None
+        finally:
+            ws_bob_2_ctx.__exit__(None, None, None)
 
-            detail_after_close = _get_conversation(tc, alice, conv_id)
-            assert detail_after_close["partner_presence"] == {
-                "is_online": False,
-                "last_seen_at": persisted_ts,
-            }
+        assert offline_evt["payload"]["user_id"] == bob_id
+        assert offline_evt["payload"]["presence"]["is_online"] is False
+        persisted_ts = offline_evt["payload"]["presence"]["last_seen_at"]
+        assert persisted_ts is not None
+
+        detail_after_close = _get_conversation(tc, alice, conv_id)
+        assert detail_after_close["partner_presence"] == {
+            "is_online": False,
+            "last_seen_at": persisted_ts,
+        }
 
 
 def test_dm_presence_logout_triggers_centralized_offline_callback(
@@ -1011,8 +1017,10 @@ def test_dm_presence_bidirectional_block_suppression_and_mutual_unblock(
         assert _get_conversation(tc, alice, conv_id)["partner_presence"] is None
         assert _get_conversation(tc, bob, conv_id)["partner_presence"] is None
 
-        # Mutual block: Bob also blocks Alice.
+        # Mutual block: Bob also blocks Alice (drain the redundant null presence events).
         _block_user(tc, bob, alice_id)
+        assert _receive_until_type(ws_alice, "presence_updated")["payload"]["presence"] is None
+        assert _receive_until_type(ws_bob, "presence_updated")["payload"]["presence"] is None
         # Alice unblocks Bob while reverse block (Bob -> Alice) still exists -> stays null!
         _unblock_user(tc, alice, bob_id)
         assert _get_conversation(tc, alice, conv_id)["partner_presence"] is None
@@ -1067,4 +1075,3 @@ def test_shared_group_receipts_and_details_continue_under_block(
     assert details["receipt_status"] == "read"
     assert [r["user_id"] for r in details["read_by"]] == [_user_id(bob)]
     assert details["unread_by"] == []
-

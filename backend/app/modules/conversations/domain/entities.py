@@ -91,6 +91,12 @@ class GroupDetail:
 
 
 @dataclass(frozen=True, slots=True)
+class PartnerPresence:
+    is_online: bool
+    last_seen_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
 class ConversationSummary:
     id: UUID
     type: Literal["dm", "group"]
@@ -114,6 +120,7 @@ class ConversationSummary:
     active_member_count: int | None = None
     viewer_role: GroupRole | None = None
     membership_status: MembershipStatus | None = None
+    partner_presence: PartnerPresence | None = None
 
     @property
     def resolved_title(self) -> str:
