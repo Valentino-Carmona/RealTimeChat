@@ -24,6 +24,9 @@ EventType = Literal[
     "group_updated",
     "group_members_added",
     "group_sidebar_removed",
+    "presence_updated",
+    "typing_updated",
+    "message_receipt_updated",
 ]
 
 GroupAction = Literal[
@@ -108,6 +111,20 @@ class PartnerPayload:
 
 
 @dataclass(frozen=True, slots=True)
+class PartnerPresencePayload:
+    is_online: bool
+    last_seen_at: datetime | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "is_online": self.is_online,
+            "last_seen_at": (
+                None if self.last_seen_at is None else format_utc_timestamp(self.last_seen_at)
+            ),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ConversationSnapshotPayload:
     id: UUID
     type: Literal["dm", "group"]
@@ -130,6 +147,7 @@ class ConversationSnapshotPayload:
     membership_status: Literal["active", "left", "removed"] | None = None
     last_message_sender_display_name: str | None = None
     last_message_kind: Literal["user_message", "system_notice"] | None = None
+    partner_presence: PartnerPresencePayload | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -158,6 +176,9 @@ class ConversationSnapshotPayload:
             "active_member_count": self.active_member_count,
             "viewer_role": self.viewer_role,
             "membership_status": self.membership_status,
+            "partner_presence": (
+                None if self.partner_presence is None else self.partner_presence.to_dict()
+            ),
         }
 
 
@@ -198,6 +219,7 @@ class MessageItemPayload:
     quoted_message: QuotedMessagePayload | None = None
     kind: Literal["user_message", "system_notice"] = "user_message"
     system_notice_type: str | None = None
+    receipt_status: Literal["sent", "delivered", "read"] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -217,6 +239,9 @@ class MessageItemPayload:
             ),
             "quoted_message": (
                 None if self.quoted_message is None else self.quoted_message.to_dict()
+            ),
+            "receipt_status": (
+                None if self.is_deleted or self.kind == "system_notice" else self.receipt_status
             ),
         }
 
@@ -462,4 +487,66 @@ class GroupMembersAddedPayload:
             "added_members": [member.to_dict() for member in self.added_members],
             "system_notices": [notice.to_dict() for notice in self.system_notices],
             "effective_activity_at": format_utc_timestamp(self.effective_activity_at),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class PresenceUpdatedPayload:
+    user_id: UUID
+    presence: PartnerPresencePayload | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "user_id": str(self.user_id),
+            "presence": None if self.presence is None else self.presence.to_dict(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class TypingUserPayload:
+    user_id: UUID
+    display_name: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "user_id": str(self.user_id),
+            "display_name": self.display_name,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class TypingUpdatedPayload:
+    conversation_id: UUID
+    typers: Sequence[TypingUserPayload]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation_id": str(self.conversation_id),
+            "typers": [typer.to_dict() for typer in self.typers],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MessageReceiptUpdateItemPayload:
+    message_id: UUID
+    seq: int
+    receipt_status: Literal["sent", "delivered", "read"]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "message_id": str(self.message_id),
+            "seq": self.seq,
+            "receipt_status": self.receipt_status,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MessageReceiptUpdatedPayload:
+    conversation_id: UUID
+    updates: Sequence[MessageReceiptUpdateItemPayload]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "conversation_id": str(self.conversation_id),
+            "updates": [item.to_dict() for item in self.updates],
         }
