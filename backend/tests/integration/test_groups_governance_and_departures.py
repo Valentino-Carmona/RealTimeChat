@@ -17,7 +17,7 @@ from app.core.rate_limit import (
     GROUP_MEMBER_ROLE_USER_RULE,
     GROUP_SIDEBAR_REMOVE_USER_RULE,
 )
-from app.modules.accounts.api.dependencies import get_realtime_broker
+from app.core.dependencies import get_realtime_broker
 from app.modules.accounts.domain.entities import normalize_directory_query
 from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.conversations.infrastructure.repository import ConversationsRepository
