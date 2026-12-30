@@ -21,7 +21,7 @@
 
 **Purpose**: Establish database schema migration, test cleanup, rate-limit rules, and WCAG 2.2 AA CSS tokens shared across all user stories.
 
-- [ ] T001 Create Alembic migration `0015_presence_and_receipts.py` (`down_revision = "0014_member_interval_checks"`) adding `users.last_seen_at` (`ck_users_last_seen_after_created`), `messages.receipt_status` (`ck_messages_receipt_status_valid`), `message_receipts` (`ck_message_receipts_read_after_delivered`), `idx_message_receipts_recipient_msg`, and partial index `idx_messages_conv_pending_receipts` in `backend/alembic/versions/0015_presence_and_receipts.py` (covers FR-023, INV-2, INV-6, INV-9)
+- [X] T001 Create Alembic migration `0015_presence_and_receipts.py` (`down_revision = "0014_member_interval_checks"`) adding `users.last_seen_at` (`ck_users_last_seen_after_created`), `messages.receipt_status` (`ck_messages_receipt_status_valid`), `message_receipts` (`ck_message_receipts_read_after_delivered`), `idx_message_receipts_recipient_msg`, and partial index `idx_messages_conv_pending_receipts` in `backend/alembic/versions/0015_presence_and_receipts.py` (covers FR-023, INV-2, INV-6, INV-9)
 - [ ] T002 [P] Add `message_receipts` to the `TRUNCATE` cleanup statement before `messages` in `backend/tests/conftest.py` (covers FR-023, INV-9)
 - [ ] T003 [P] Add `MESSAGE_DETAILS_USER_RULE` (`30/60s`) and `TYPING_SIGNAL_USER_RULE` (`15/10s`) constants in `backend/app/core/rate_limit.py` (covers FR-024, INV-9, A-007)
 - [ ] T004 [P] Add WCAG 2.2 AA `--receipt-read` color tokens (light and dark, contrast >= 4.5:1 on `bg-bubble-own`) and reduced-motion typing dot animation keyframes in `frontend/src/index.css` (covers FR-002, FR-022, FR-024, INV-9, SC-006)
