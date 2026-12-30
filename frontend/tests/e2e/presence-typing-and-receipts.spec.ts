@@ -416,7 +416,7 @@ test.describe("Presence, typing indicators, and receipts E2E (V-01..V-08)", () =
     await expect
       .poll(async () => {
         const resp = await request.get(`${API_BASE_URL}/api/v1/conversations/${group.id}/messages`, {
-          headers: authHeaders(bob.access_token),
+          headers: { Authorization: `Bearer ${bob.access_token}` },
         });
         const data = (await resp.json()) as { items: Array<{ body: string }> };
         return data.items.some((item) => item.body === `Group msg one ${tag}`);
