@@ -521,10 +521,10 @@ describe("realtime presence, typing, and receipt events", () => {
   it("clears stale Zustand presence on clearAllPresence after reconnect", () => {
     const store = usePresenceTypingStore.getState();
     store.reset();
-    store.setPresence("user-b", { is_online: true, last_seen_at: null });
+    store.setPresence("user-b", { isOnline: true, lastSeenAt: null });
     expect(usePresenceTypingStore.getState().presenceByUserId["user-b"]).toEqual({
-      is_online: true,
-      last_seen_at: null,
+      isOnline: true,
+      lastSeenAt: null,
     });
 
     usePresenceTypingStore.getState().clearAllPresence();
