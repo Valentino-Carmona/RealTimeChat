@@ -1536,7 +1536,7 @@ class ConversationsService:
                 conversation_id=result.conversation_id,
                 payload=event.to_dict(),
             )
-        if result.advanced and self._receipt_hook is not None and result.last_read_seq is not None:
+        if self._receipt_hook is not None and result.last_read_seq is not None:
             try:
                 await self._receipt_hook.on_conversation_read(
                     conversation_id=result.conversation_id,
