@@ -2,6 +2,16 @@ export type SidebarFilter = "all" | "dm" | "groups" | "unread";
 export type GroupRole = "admin" | "member";
 export type MembershipStatus = "active" | "left" | "removed";
 
+export interface PartnerPresenceResponse {
+  is_online: boolean;
+  last_seen_at: string | null;
+}
+
+export interface PartnerPresence {
+  readonly isOnline: boolean;
+  readonly lastSeenAt: string | null;
+}
+
 export interface DirectoryUserEntry {
   id: string;
   display_name: string;
@@ -136,6 +146,7 @@ export interface ConversationSummaryResponse {
   active_member_count?: number | null;
   viewer_role?: GroupRole | null;
   membership_status?: MembershipStatus | null;
+  partner_presence?: PartnerPresenceResponse | null;
 }
 
 export interface ConversationListResponse {

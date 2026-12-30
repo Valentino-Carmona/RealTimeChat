@@ -1,5 +1,44 @@
 export type ConversationKind = "dm" | "group";
 
+export type ReceiptStatus = "sent" | "delivered" | "read";
+
+export const RECEIPT_STATUS_RANK: Readonly<Record<ReceiptStatus, number>> = {
+  sent: 0,
+  delivered: 1,
+  read: 2,
+};
+
+export function maxReceiptStatus(
+  current: ReceiptStatus | null | undefined,
+  candidate: ReceiptStatus,
+): ReceiptStatus {
+  if (!current) {
+    return candidate;
+  }
+  return RECEIPT_STATUS_RANK[candidate] > RECEIPT_STATUS_RANK[current] ? candidate : current;
+}
+
+export interface MessageReaderEntry {
+  readonly user_id: string;
+  readonly display_name: string;
+  readonly username: string;
+  readonly read_at: string;
+}
+
+export interface MessageUnreadMemberEntry {
+  readonly user_id: string;
+  readonly display_name: string;
+  readonly username: string;
+}
+
+export interface MessageDetailsResponse {
+  readonly message_id: string;
+  readonly conversation_id: string;
+  readonly receipt_status: ReceiptStatus;
+  readonly read_by: readonly MessageReaderEntry[];
+  readonly unread_by: readonly MessageUnreadMemberEntry[];
+}
+
 export interface QuotedMessageResponse {
   readonly id: string;
   readonly seq: number;
@@ -56,6 +95,7 @@ export interface MessageItemResponse {
   readonly is_deleted?: boolean;
   readonly deleted_at?: string | null;
   readonly quoted_message?: QuotedMessageResponse | null;
+  readonly receipt_status?: ReceiptStatus | null;
 }
 
 export interface MessagePageResponse {
@@ -76,6 +116,7 @@ export interface UserMessageFeedItem {
   readonly isDeleted?: boolean;
   readonly deletedAt?: string | null;
   readonly quotedMessage?: QuotedMessageFeedItem | null;
+  readonly receiptStatus?: ReceiptStatus | null;
 }
 
 export interface SystemNoticeFeedItem {
@@ -118,6 +159,7 @@ export function toUserMessageFeedItem(dto: MessageItemResponse): UserMessageFeed
     isDeleted: dto.is_deleted ?? false,
     deletedAt: dto.deleted_at ?? null,
     quotedMessage: toQuotedMessageFeedItem(dto.quoted_message),
+    receiptStatus: dto.is_deleted ? null : (dto.receipt_status ?? null),
   };
 }
 

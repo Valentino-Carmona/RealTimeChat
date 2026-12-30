@@ -7,6 +7,19 @@ from uuid import UUID
 
 DELETED_MESSAGE_PLACEHOLDER = "This message was deleted"
 
+ReceiptStatus = Literal["sent", "delivered", "read"]
+
+RECEIPT_STATUS_RANK: dict[ReceiptStatus, int] = {
+    "sent": 0,
+    "delivered": 1,
+    "read": 2,
+}
+
+
+def max_receipt_status(current: ReceiptStatus, candidate: ReceiptStatus) -> ReceiptStatus:
+    """Return the higher status in the monotonic lattice sent < delivered < read."""
+    return candidate if RECEIPT_STATUS_RANK[candidate] > RECEIPT_STATUS_RANK[current] else current
+
 
 @dataclass(frozen=True, slots=True)
 class QuotedMessageRecord:
