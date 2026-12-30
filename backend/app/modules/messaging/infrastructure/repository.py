@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, Select, exists, func, or_, select, true, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -29,7 +32,10 @@ from app.modules.messaging.domain.entities import (
     MessageSearchMatch,
     MessageSearchResult,
     QuotedMessageRecord,
+    ReceiptStatus,
+    ReceiptTransition,
     SendMessageOutcome,
+    max_receipt_status,
 )
 from app.modules.messaging.domain.errors import (
     InvalidQuotedMessageError,
@@ -43,7 +49,7 @@ from app.modules.messaging.domain.validators import (
     is_within_edit_delete_window,
     validate_message_body,
 )
-from app.modules.messaging.infrastructure.models import MessageModel
+from app.modules.messaging.infrastructure.models import MessageModel, MessageReceiptModel
 
 MAX_AFFECTED_REPLY_IDS = 500
 
@@ -371,6 +377,7 @@ class MessagingRepository:
             body=model.body,
             created_at=model.created_at,
             quoted_message=quoted_record,
+            receipt_status="sent",
         )
         return SendMessageOutcome(record=record, isolated_to_sender=isolated_to_sender)
 
@@ -398,6 +405,7 @@ class MessagingRepository:
                 MessageModel.edited_at,
                 MessageModel.deleted_at,
                 MessageModel.kind,
+                MessageModel.receipt_status,
                 MessageModel.system_notice_type,
                 MessageModel.system_new_group_name,
                 MessageModel.system_target_user_id,
@@ -501,6 +509,11 @@ class MessagingRepository:
                     quoted_message=quoted_record,
                     kind="system_notice" if row.kind == "system_notice" else "user_message",
                     system_notice_type=row.system_notice_type,
+                    receipt_status=(
+                        None
+                        if row.kind == "system_notice" or row.deleted_at is not None
+                        else cast(ReceiptStatus, row.receipt_status)
+                    ),
                 )
             )
         return items, has_more
@@ -731,7 +744,18 @@ class MessagingRepository:
         viewer_id: UUID,
         visibility: ParticipantVisibility,
         server_now_utc: datetime,
-    ) -> tuple[UUID, int, UUID, str, datetime, datetime | None, str, bool, UUID | None]:
+    ) -> tuple[
+        UUID,
+        int,
+        UUID,
+        str,
+        datetime,
+        datetime | None,
+        str,
+        bool,
+        UUID | None,
+        ReceiptStatus,
+    ]:
         # Canonical lock order: conversations -> conversation_members -> messages.
         # FOR SHARE serializes against concurrent removal/departure (FOR UPDATE) without
         # unnecessarily serializing independent message edits/deletes.
@@ -773,6 +797,7 @@ class MessagingRepository:
                     MessageModel.visible_only_to_user_id,
                     MessageModel.quoted_message_id,
                     MessageModel.kind,
+                    MessageModel.receipt_status,
                     UserModel.display_name,
                 )
                 .join(UserModel, UserModel.id == MessageModel.sender_id)
@@ -835,6 +860,7 @@ class MessagingRepository:
             row.display_name,
             isolated_to_sender,
             row.quoted_message_id,
+            cast(ReceiptStatus, row.receipt_status),
         )
 
     async def _resolve_affected_reply_ids_by_viewer(
@@ -937,6 +963,7 @@ class MessagingRepository:
             row_display_name,
             isolated_to_sender,
             row_quoted_message_id,
+            row_receipt_status,
         ) = await self._lock_and_validate_modification(
             conversation_id=conversation_id,
             message_id=message_id,
@@ -965,6 +992,7 @@ class MessagingRepository:
                 edited_at=row_edited_at,
                 deleted_at=None,
                 quoted_message=quoted_record,
+                receipt_status=row_receipt_status,
             )
             return (
                 EditMessageOutcome(
@@ -1010,6 +1038,7 @@ class MessagingRepository:
             edited_at=effective_edited_at,
             deleted_at=None,
             quoted_message=quoted_record,
+            receipt_status=row_receipt_status,
         )
         return (
             EditMessageOutcome(
@@ -1042,6 +1071,7 @@ class MessagingRepository:
             _row_display_name,
             isolated_to_sender,
             _row_quoted_message_id,
+            _row_receipt_status,
         ) = await self._lock_and_validate_modification(
             conversation_id=conversation_id,
             message_id=message_id,
@@ -1130,3 +1160,271 @@ class MessagingRepository:
             matches=matches,
             truncated=truncated,
         )
+
+    async def record_delivery_for_message(
+        self,
+        *,
+        message_id: UUID,
+        recipient_user_ids: Sequence[UUID],
+        now_utc: datetime,
+    ) -> list[ReceiptTransition]:
+        if not recipient_user_ids:
+            return []
+
+        msg_row = (
+            await self._session.execute(
+                select(
+                    MessageModel.id,
+                    MessageModel.seq,
+                    MessageModel.conversation_id,
+                    MessageModel.sender_id,
+                    MessageModel.receipt_status,
+                    MessageModel.kind,
+                    MessageModel.deleted_at,
+                    MessageModel.visible_only_to_user_id,
+                    ConversationModel.type.label("conv_type"),
+                )
+                .join(ConversationModel, ConversationModel.id == MessageModel.conversation_id)
+                .where(MessageModel.id == message_id)
+            )
+        ).one_or_none()
+        if (
+            msg_row is None
+            or msg_row.kind != "user_message"
+            or msg_row.deleted_at is not None
+            or msg_row.visible_only_to_user_id is not None
+            or msg_row.conv_type != "dm"
+        ):
+            return []
+
+        eligible_recipients = [uid for uid in recipient_user_ids if uid != msg_row.sender_id]
+        if not eligible_recipients:
+            return []
+
+        insert_stmt = (
+            pg_insert(MessageReceiptModel)
+            .values(
+                [
+                    {
+                        "message_id": msg_row.id,
+                        "recipient_user_id": uid,
+                        "delivered_at": now_utc,
+                    }
+                    for uid in eligible_recipients
+                ]
+            )
+            .on_conflict_do_nothing(
+                index_elements=["message_id", "recipient_user_id"],
+            )
+        )
+        await self._session.execute(insert_stmt)
+
+        current_status = cast(ReceiptStatus, msg_row.receipt_status)
+        new_status = max_receipt_status(current_status, "delivered")
+        if new_status == current_status:
+            return []
+
+        await self._session.execute(
+            update(MessageModel)
+            .where(
+                MessageModel.id == msg_row.id,
+                MessageModel.receipt_status == current_status,
+            )
+            .values(receipt_status=new_status)
+        )
+        return [
+            ReceiptTransition(
+                conversation_id=msg_row.conversation_id,
+                sender_id=msg_row.sender_id,
+                message_id=msg_row.id,
+                seq=msg_row.seq,
+                receipt_status=new_status,
+            )
+        ]
+
+    async def record_delivery_catchup_for_user(
+        self,
+        *,
+        user_id: UUID,
+        now_utc: datetime,
+    ) -> list[ReceiptTransition]:
+        pending_rows = (
+            await self._session.execute(
+                select(
+                    MessageModel.id,
+                    MessageModel.seq,
+                    MessageModel.conversation_id,
+                    MessageModel.sender_id,
+                    MessageModel.receipt_status,
+                )
+                .join(ConversationModel, ConversationModel.id == MessageModel.conversation_id)
+                .join(
+                    ConversationMemberModel,
+                    (ConversationMemberModel.conversation_id == MessageModel.conversation_id)
+                    & (ConversationMemberModel.user_id == user_id),
+                )
+                .outerjoin(
+                    MessageReceiptModel,
+                    (MessageReceiptModel.message_id == MessageModel.id)
+                    & (MessageReceiptModel.recipient_user_id == user_id),
+                )
+                .where(
+                    ConversationModel.type == "dm",
+                    ConversationMemberModel.status == "active",
+                    MessageModel.kind == "user_message",
+                    MessageModel.deleted_at.is_(None),
+                    MessageModel.visible_only_to_user_id.is_(None),
+                    MessageModel.sender_id != user_id,
+                    MessageModel.receipt_status != "read",
+                    MessageReceiptModel.message_id.is_(None),
+                )
+                .order_by(MessageModel.seq.asc())
+            )
+        ).all()
+        if not pending_rows:
+            return []
+
+        insert_stmt = (
+            pg_insert(MessageReceiptModel)
+            .values(
+                [
+                    {
+                        "message_id": row.id,
+                        "recipient_user_id": user_id,
+                        "delivered_at": now_utc,
+                    }
+                    for row in pending_rows
+                ]
+            )
+            .on_conflict_do_nothing(
+                index_elements=["message_id", "recipient_user_id"],
+            )
+        )
+        await self._session.execute(insert_stmt)
+
+        to_advance = [
+            row
+            for row in pending_rows
+            if max_receipt_status(cast(ReceiptStatus, row.receipt_status), "delivered")
+            != cast(ReceiptStatus, row.receipt_status)
+        ]
+        if not to_advance:
+            return []
+
+        advance_ids = [row.id for row in to_advance]
+        updated_rows = (
+            await self._session.execute(
+                update(MessageModel)
+                .where(
+                    MessageModel.id.in_(advance_ids),
+                    MessageModel.receipt_status == "sent",
+                )
+                .values(receipt_status="delivered")
+                .returning(
+                    MessageModel.conversation_id,
+                    MessageModel.sender_id,
+                    MessageModel.id,
+                    MessageModel.seq,
+                )
+            )
+        ).all()
+        return [
+            ReceiptTransition(
+                conversation_id=row.conversation_id,
+                sender_id=row.sender_id,
+                message_id=row.id,
+                seq=row.seq,
+                receipt_status="delivered",
+            )
+            for row in updated_rows
+        ]
+
+    async def record_read_for_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+        reader_id: UUID,
+        last_read_seq: int,
+        now_utc: datetime,
+    ) -> list[ReceiptTransition]:
+        conv_type = (
+            await self._session.execute(
+                select(ConversationModel.type).where(ConversationModel.id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        if conv_type != "dm":
+            return []
+
+        pending_rows = (
+            await self._session.execute(
+                select(
+                    MessageModel.id,
+                    MessageModel.seq,
+                    MessageModel.conversation_id,
+                    MessageModel.sender_id,
+                    MessageModel.receipt_status,
+                )
+                .where(
+                    MessageModel.conversation_id == conversation_id,
+                    MessageModel.kind == "user_message",
+                    MessageModel.deleted_at.is_(None),
+                    MessageModel.visible_only_to_user_id.is_(None),
+                    MessageModel.sender_id != reader_id,
+                    MessageModel.seq <= last_read_seq,
+                    MessageModel.receipt_status != "read",
+                )
+                .order_by(MessageModel.seq.asc())
+            )
+        ).all()
+        if not pending_rows:
+            return []
+
+        insert_stmt = pg_insert(MessageReceiptModel).values(
+            [
+                {
+                    "message_id": row.id,
+                    "recipient_user_id": reader_id,
+                    "delivered_at": now_utc,
+                    "read_at": now_utc,
+                }
+                for row in pending_rows
+            ]
+        )
+        upsert_stmt = insert_stmt.on_conflict_do_update(
+            index_elements=["message_id", "recipient_user_id"],
+            set_={
+                "read_at": func.coalesce(
+                    MessageReceiptModel.read_at,
+                    func.greatest(MessageReceiptModel.delivered_at, insert_stmt.excluded.read_at),
+                )
+            },
+        )
+        await self._session.execute(upsert_stmt)
+
+        pending_ids = [row.id for row in pending_rows]
+        updated_rows = (
+            await self._session.execute(
+                update(MessageModel)
+                .where(
+                    MessageModel.id.in_(pending_ids),
+                    MessageModel.receipt_status != "read",
+                )
+                .values(receipt_status="read")
+                .returning(
+                    MessageModel.conversation_id,
+                    MessageModel.sender_id,
+                    MessageModel.id,
+                    MessageModel.seq,
+                )
+            )
+        ).all()
+        return [
+            ReceiptTransition(
+                conversation_id=row.conversation_id,
+                sender_id=row.sender_id,
+                message_id=row.id,
+                seq=row.seq,
+                receipt_status="read",
+            )
+            for row in updated_rows
+        ]

@@ -310,7 +310,7 @@ def test_dm_send_to_online_recipient_delivers_live(
 def test_dm_large_unread_cursor_defers_read_beyond_last_read_seq(
     env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
 ) -> None:
-    _, tc, _ = env
+    _, tc, limiter = env
     alice = _register_user(tc, display_name="Alice", username="alice_55", email="a_55@ex.com")
     bob = _register_user(tc, display_name="Bob", username="bob_55", email="b_55@ex.com")
     dm = _open_dm(tc, alice, _user_id(bob))
@@ -318,6 +318,8 @@ def test_dm_large_unread_cursor_defers_read_beyond_last_read_seq(
 
     sent_ids_and_seqs: list[tuple[str, int]] = []
     for idx in range(55):
+        if idx > 0 and idx % 15 == 0:
+            limiter.reset_all()
         msg = _send_message(tc, alice, conv_id, f"Unread message {idx + 1}")
         sent_ids_and_seqs.append((str(msg["id"]), int(msg["seq"])))
 

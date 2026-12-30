@@ -67,6 +67,7 @@ from app.modules.conversations.domain.errors import (
     GroupMustLeaveBeforeRemovingError,
     GroupSelfRemoveNotAllowedError,
 )
+from app.modules.conversations.domain.ports import ConversationReceiptHook
 from app.modules.conversations.domain.validators import (
     GROUP_MAX_PARTICIPANTS,
     GROUP_MIN_PARTICIPANTS,
@@ -108,6 +109,7 @@ class ConversationsService:
         accounts_repo: AccountsRepository | None = None,
         blocking_queries: BlockingQueryPort | None = None,
         realtime_broker: RealtimeBroker | None = None,
+        receipt_hook: ConversationReceiptHook | None = None,
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
@@ -119,6 +121,7 @@ class ConversationsService:
             blocking_queries if blocking_queries is not None else BlockingRepository(session)
         )
         self._realtime_broker = realtime_broker
+        self._receipt_hook = receipt_hook
 
     async def _publish_realtime_best_effort(
         self,
@@ -1447,6 +1450,21 @@ class ConversationsService:
                 conversation_id=result.conversation_id,
                 payload=event.to_dict(),
             )
+        if result.advanced and self._receipt_hook is not None and result.last_read_seq is not None:
+            try:
+                await self._receipt_hook.on_conversation_read(
+                    conversation_id=result.conversation_id,
+                    reader_id=current_user_id,
+                    last_read_seq=result.last_read_seq,
+                )
+            except Exception:
+                logger.warning(
+                    "Post-commit receipt hook failed for mark_conversation_read",
+                    extra={
+                        "event": "receipt_hook_failed",
+                        "conversation_id": str(result.conversation_id),
+                    },
+                )
         return result
 
     async def search_combined(

@@ -21,6 +21,7 @@ from app.modules.messaging.application.cursor import (
     decode_message_cursor,
     encode_message_cursor,
 )
+from app.modules.messaging.application.realtime_lifecycle import publish_receipt_transitions
 from app.modules.messaging.domain.entities import (
     DELETED_MESSAGE_PLACEHOLDER,
     DeleteMessageOutcome,
@@ -182,6 +183,7 @@ class MessagingService:
                                 user_ids=other_viewer_ids,
                             )
                         )
+                delivered_recipient_ids: list[UUID] = []
                 for viewer_id, summary in participant_summaries:
                     if outcome.isolated_to_sender and viewer_id != current_user_id:
                         continue
@@ -238,6 +240,7 @@ class MessagingService:
                         body=record.body,
                         created_at=record.created_at,
                         quoted_message=quoted_payload,
+                        receipt_status=record.receipt_status,
                     )
                     event = build_event_envelope(
                         "message_created",
@@ -276,7 +279,27 @@ class MessagingService:
                             message=message_payload,
                         ),
                     )
-                    await self._realtime_broker.publish_to_user(viewer_id, event.to_dict())
+                    delivered_count = await self._realtime_broker.publish_to_user(
+                        viewer_id, event.to_dict()
+                    )
+                    if (
+                        delivered_count > 0
+                        and viewer_id != current_user_id
+                        and not outcome.isolated_to_sender
+                    ):
+                        delivered_recipient_ids.append(viewer_id)
+                if delivered_recipient_ids:
+                    transitions = await self._repo.record_delivery_for_message(
+                        message_id=record.id,
+                        recipient_user_ids=delivered_recipient_ids,
+                        now_utc=datetime.now(UTC),
+                    )
+                    if transitions:
+                        await self._session.commit()
+                        await publish_receipt_transitions(
+                            realtime_broker=self._realtime_broker,
+                            transitions=transitions,
+                        )
             except Exception:
                 logger.warning(
                     "Post-commit realtime publish failed for message_created",
