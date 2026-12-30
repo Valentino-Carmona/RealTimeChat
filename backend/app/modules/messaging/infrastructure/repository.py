@@ -1326,8 +1326,7 @@ class MessagingRepository:
                         MessageReceiptModel,
                         (MessageReceiptModel.message_id == MessageModel.id)
                         & (
-                            MessageReceiptModel.recipient_user_id
-                            == ConversationMemberModel.user_id
+                            MessageReceiptModel.recipient_user_id == ConversationMemberModel.user_id
                         ),
                     )
                     .where(
@@ -1366,31 +1365,39 @@ class MessagingRepository:
 
             if to_read:
                 updated_read_ids = (
-                    await self._session.execute(
-                        update(MessageModel)
-                        .where(
-                            MessageModel.id.in_(to_read),
-                            MessageModel.receipt_status != "read",
+                    (
+                        await self._session.execute(
+                            update(MessageModel)
+                            .where(
+                                MessageModel.id.in_(to_read),
+                                MessageModel.receipt_status != "read",
+                            )
+                            .values(receipt_status="read")
+                            .returning(MessageModel.id)
                         )
-                        .values(receipt_status="read")
-                        .returning(MessageModel.id)
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for msg_id in updated_read_ids:
                     results[msg_id] = (True, "read")
 
             if to_delivered:
                 updated_deliv_ids = (
-                    await self._session.execute(
-                        update(MessageModel)
-                        .where(
-                            MessageModel.id.in_(to_delivered),
-                            MessageModel.receipt_status == "sent",
+                    (
+                        await self._session.execute(
+                            update(MessageModel)
+                            .where(
+                                MessageModel.id.in_(to_delivered),
+                                MessageModel.receipt_status == "sent",
+                            )
+                            .values(receipt_status="delivered")
+                            .returning(MessageModel.id)
                         )
-                        .values(receipt_status="delivered")
-                        .returning(MessageModel.id)
                     )
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for msg_id in updated_deliv_ids:
                     results[msg_id] = (True, "delivered")
 

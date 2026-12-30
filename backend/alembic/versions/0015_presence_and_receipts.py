@@ -86,12 +86,8 @@ def upgrade() -> None:
     )
 
     with op.get_context().autocommit_block():
-        op.execute(
-            "ALTER TABLE users VALIDATE CONSTRAINT ck_users_last_seen_after_created"
-        )
-        op.execute(
-            "ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_receipt_status_valid"
-        )
+        op.execute("ALTER TABLE users VALIDATE CONSTRAINT ck_users_last_seen_after_created")
+        op.execute("ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_receipt_status_valid")
         op.execute(
             """
             CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_messages_conv_pending_receipts

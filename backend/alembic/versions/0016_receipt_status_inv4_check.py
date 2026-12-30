@@ -31,9 +31,7 @@ def upgrade() -> None:
     )
 
     with op.get_context().autocommit_block():
-        op.execute(
-            "ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_receipt_status_inv4"
-        )
+        op.execute("ALTER TABLE messages VALIDATE CONSTRAINT ck_messages_receipt_status_inv4")
 
 
 def downgrade() -> None:
