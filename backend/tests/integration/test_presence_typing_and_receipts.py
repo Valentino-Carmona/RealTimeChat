@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Any
 
 import pytest
@@ -177,14 +179,30 @@ def _unblock_user(
     assert resp.status_code in (200, 204), resp.text
 
 
-def _receive_until_type(ws: Any, expected_type: str, max_events: int = 10) -> dict[str, Any]:
+def _receive_until_type(
+    ws: Any,
+    expected_type: str,
+    max_events: int = 10,
+    timeout_seconds: float = 3.0,
+) -> dict[str, Any]:
     seen: list[str] = []
-    for _ in range(max_events):
-        event = ws.receive_json()
-        event_type = event.get("type")
-        seen.append(str(event_type))
-        if event_type == expected_type:
-            return event  # type: ignore[no-any-return]
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        for _ in range(max_events):
+            future = executor.submit(ws.receive_json)
+            try:
+                event = future.result(timeout=timeout_seconds)
+            except FuturesTimeoutError as exc:
+                raise AssertionError(
+                    f"Timed out after {timeout_seconds}s waiting for WS event "
+                    f"{expected_type!r}, saw {seen}"
+                ) from exc
+            event_type = event.get("type")
+            seen.append(str(event_type))
+            if event_type == expected_type:
+                return event  # type: ignore[no-any-return]
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     raise AssertionError(f"Expected WS event {expected_type!r}, saw {seen}")
 
 
@@ -398,3 +416,403 @@ def test_deleted_message_exposes_null_receipt_status(
     assert len(items) == 1
     assert items[0]["is_deleted"] is True
     assert items[0]["receipt_status"] is None
+
+
+# ---------------------------------------------------------------------------
+# US2 (US-38): Group Receipts & Message Details
+# ---------------------------------------------------------------------------
+
+
+def _create_group(
+    tc: TestClient,
+    auth_payload: dict[str, Any],
+    *,
+    name: str,
+    member_ids: list[str],
+    description: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"name": name, "member_ids": member_ids}
+    if description is not None:
+        payload["description"] = description
+    resp = tc.post(
+        "/api/v1/conversations/groups",
+        json=payload,
+        headers=_auth_headers(auth_payload),
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["group"]  # type: ignore[no-any-return]
+
+
+def _add_group_members(
+    tc: TestClient,
+    auth_payload: dict[str, Any],
+    conversation_id: str,
+    user_ids: list[str],
+) -> None:
+    resp = tc.post(
+        f"/api/v1/conversations/{conversation_id}/members",
+        json={"user_ids": user_ids},
+        headers=_auth_headers(auth_payload),
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def _remove_group_member(
+    tc: TestClient,
+    auth_payload: dict[str, Any],
+    conversation_id: str,
+    member_user_id: str,
+) -> None:
+    resp = tc.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{member_user_id}",
+        headers=_auth_headers(auth_payload),
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def _leave_group(
+    tc: TestClient,
+    auth_payload: dict[str, Any],
+    conversation_id: str,
+) -> None:
+    resp = tc.post(
+        f"/api/v1/conversations/{conversation_id}/leave",
+        headers=_auth_headers(auth_payload),
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def _get_message_details(
+    tc: TestClient,
+    auth_payload: dict[str, Any],
+    conversation_id: str,
+    message_id: str,
+) -> Any:
+    return tc.get(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/details",
+        headers=_auth_headers(auth_payload),
+    )
+
+
+def _update_display_name(
+    tc: TestClient,
+    auth_payload: dict[str, Any],
+    display_name: str,
+) -> None:
+    resp = tc.patch(
+        "/api/v1/users/me",
+        json={"display_name": display_name},
+        headers=_auth_headers(auth_payload),
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_group_receipt_progression_partial_read_and_details_partition(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="grp_alice", email="ga@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="grp_bob", email="gb@ex.com")
+    carol = _register_user(tc, display_name="Carol", username="grp_carol", email="gc@ex.com")
+    group = _create_group(
+        tc,
+        alice,
+        name="Receipt Group",
+        member_ids=[_user_id(bob), _user_id(carol)],
+    )
+    conv_id = str(group["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    carol_t = _issue_ticket(tc, carol)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={carol_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_carol,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+        assert ws_carol.receive_json()["type"] == "connected"
+
+        msg = _send_message(tc, alice, conv_id, "Hello team!")
+        assert msg["receipt_status"] == "sent"
+
+        delivered_evt = _receive_until_type(ws_alice, "message_receipt_updated")
+        assert delivered_evt["payload"]["conversation_id"] == conv_id
+        assert delivered_evt["payload"]["updates"] == [
+            {
+                "message_id": msg["id"],
+                "seq": msg["seq"],
+                "receipt_status": "delivered",
+            }
+        ]
+
+        # Only Bob reads -> aggregate MUST stay "delivered".
+        _mark_read(tc, bob, conv_id, last_read_seq=int(msg["seq"]))
+        partial_evt = _receive_until_type(ws_alice, "message_receipt_updated")
+        assert partial_evt["payload"]["updates"][0]["message_id"] == msg["id"]
+        assert partial_evt["payload"]["updates"][0]["receipt_status"] == "delivered"
+
+        details_resp = _get_message_details(tc, alice, conv_id, str(msg["id"]))
+        assert details_resp.status_code == 200, details_resp.text
+        details = details_resp.json()
+        assert details["message_id"] == msg["id"]
+        assert details["conversation_id"] == conv_id
+        assert details["receipt_status"] == "delivered"
+        assert [r["user_id"] for r in details["read_by"]] == [_user_id(bob)]
+        assert details["read_by"][0]["display_name"] == "Bob"
+        assert details["read_by"][0]["username"] == "grp_bob"
+        assert details["read_by"][0]["read_at"] is not None
+        assert [u["user_id"] for u in details["unread_by"]] == [_user_id(carol)]
+        assert details["unread_by"][0]["display_name"] == "Carol"
+        assert details["unread_by"][0]["username"] == "grp_carol"
+
+        # Disjoint partition check
+        read_ids = {r["user_id"] for r in details["read_by"]}
+        unread_ids = {u["user_id"] for u in details["unread_by"]}
+        assert read_ids.isdisjoint(unread_ids)
+        assert read_ids | unread_ids == {_user_id(bob), _user_id(carol)}
+
+        # Carol reads -> aggregate transitions live to "read" and read_by sorts read_at DESC.
+        _mark_read(tc, carol, conv_id, last_read_seq=int(msg["seq"]))
+        read_evt = _receive_until_type(ws_alice, "message_receipt_updated")
+        assert read_evt["payload"]["updates"] == [
+            {
+                "message_id": msg["id"],
+                "seq": msg["seq"],
+                "receipt_status": "read",
+            }
+        ]
+
+        # Live display_name update reflects in Message details.
+        _update_display_name(tc, carol, "Carolina")
+
+        details_after_resp = _get_message_details(tc, alice, conv_id, str(msg["id"]))
+        assert details_after_resp.status_code == 200, details_after_resp.text
+        details_after = details_after_resp.json()
+        assert details_after["receipt_status"] == "read"
+        assert [r["user_id"] for r in details_after["read_by"]] == [
+            _user_id(carol),
+            _user_id(bob),
+        ]
+        assert details_after["read_by"][0]["display_name"] == "Carolina"
+        assert details_after["unread_by"] == []
+
+
+def test_group_receipt_recalculates_on_unread_leave_and_removal(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="dep_alice", email="da@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="dep_bob", email="db@ex.com")
+    carol = _register_user(tc, display_name="Carol", username="dep_carol", email="dc@ex.com")
+    group = _create_group(
+        tc,
+        alice,
+        name="Departure Group",
+        member_ids=[_user_id(bob), _user_id(carol)],
+    )
+    conv_id = str(group["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        # Carol is offline -> msg1 stays "sent" while Bob receives and reads it.
+        msg1 = _send_message(tc, alice, conv_id, "Waiting on Carol")
+        assert msg1["receipt_status"] == "sent"
+        _mark_read(tc, bob, conv_id, last_read_seq=int(msg1["seq"]))
+
+        # Before Carol leaves, aggregate is still "sent" because Carol is offline.
+        msgs_before = _list_messages(tc, alice, conv_id)
+        msg1_before = next(m for m in msgs_before if m["id"] == msg1["id"])
+        assert msg1_before["receipt_status"] == "sent"
+
+        # Unread Carol leaves -> only Bob remains in E(m1), and Bob already read it -> "read"!
+        _leave_group(tc, carol, conv_id)
+        evt = _receive_until_type(ws_alice, "message_receipt_updated")
+        assert any(
+            u["message_id"] == msg1["id"] and u["receipt_status"] == "read"
+            for u in evt["payload"]["updates"]
+        )
+
+        details_1 = _get_message_details(tc, alice, conv_id, str(msg1["id"])).json()
+        assert details_1["receipt_status"] == "read"
+        assert [r["user_id"] for r in details_1["read_by"]] == [_user_id(bob)]
+        assert details_1["unread_by"] == []
+
+        # Re-add Carol, send msg2 while Carol is offline -> stays "sent".
+        # Remove Carol -> Bob has only delivered (not read), wait: let's add Dave too.
+        _add_group_members(tc, alice, conv_id, [_user_id(carol)])
+        msg2 = _send_message(tc, alice, conv_id, "Delivered after Carol removed")
+        assert msg2["receipt_status"] == "sent"
+        _remove_group_member(tc, alice, conv_id, _user_id(carol))
+
+        evt2 = _receive_until_type(ws_alice, "message_receipt_updated")
+        assert any(
+            u["message_id"] == msg2["id"] and u["receipt_status"] == "delivered"
+            for u in evt2["payload"]["updates"]
+        )
+
+
+def test_group_solo_member_and_zero_eligible_stay_non_read(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="solo_alice", email="sa@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="solo_bob", email="sb@ex.com")
+    group = _create_group(tc, alice, name="Two Then One", member_ids=[_user_id(bob)])
+    conv_id = str(group["id"])
+
+    msg_before_leave = _send_message(tc, alice, conv_id, "Bob never read this")
+    assert msg_before_leave["receipt_status"] == "sent"
+
+    # Bob leaves before reading -> 0 eligible active members remain.
+    _leave_group(tc, bob, conv_id)
+
+    msgs_after = _list_messages(tc, alice, conv_id)
+    assert next(m for m in msgs_after if m["id"] == msg_before_leave["id"])[
+        "receipt_status"
+    ] == "sent"
+
+    solo_details = _get_message_details(tc, alice, conv_id, str(msg_before_leave["id"])).json()
+    assert solo_details["receipt_status"] == "sent"
+    assert solo_details["read_by"] == []
+    assert solo_details["unread_by"] == []
+
+    # Send a new message in the 1-member solo group -> stays "sent".
+    solo_msg = _send_message(tc, alice, conv_id, "Solo message")
+    assert solo_msg["receipt_status"] == "sent"
+    solo_msg_details = _get_message_details(tc, alice, conv_id, str(solo_msg["id"])).json()
+    assert solo_msg_details["receipt_status"] == "sent"
+    assert solo_msg_details["read_by"] == []
+    assert solo_msg_details["unread_by"] == []
+
+
+def test_group_post_send_joiner_and_absence_gap_excluded(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="gap_alice", email="gap_a@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="gap_bob", email="gap_b@ex.com")
+    carol = _register_user(tc, display_name="Carol", username="gap_carol", email="gap_c@ex.com")
+    dave = _register_user(tc, display_name="Dave", username="gap_dave", email="gap_d@ex.com")
+    group = _create_group(
+        tc,
+        alice,
+        name="Gap Group",
+        member_ids=[_user_id(bob), _user_id(carol)],
+    )
+    conv_id = str(group["id"])
+
+    # Carol leaves before gap_msg is sent.
+    _leave_group(tc, carol, conv_id)
+    gap_msg = _send_message(tc, alice, conv_id, "During Carol absence")
+
+    # Add post-send joiner Dave and re-add Carol.
+    _add_group_members(tc, alice, conv_id, [_user_id(dave), _user_id(carol)])
+
+    # Only Bob is eligible for gap_msg; Bob reads it -> gap_msg becomes "read" even though
+    # neither Carol nor Dave read it.
+    _mark_read(tc, bob, conv_id, last_read_seq=int(gap_msg["seq"]))
+    details = _get_message_details(tc, alice, conv_id, str(gap_msg["id"])).json()
+    assert details["receipt_status"] == "read"
+    assert [r["user_id"] for r in details["read_by"]] == [_user_id(bob)]
+    assert details["unread_by"] == []
+
+
+def test_group_message_details_auth_errors_and_rate_limit(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, limiter = env
+    alice = _register_user(tc, display_name="Alice", username="auth_alice", email="au_a@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="auth_bob", email="au_b@ex.com")
+    outsider = _register_user(tc, display_name="Out", username="auth_out", email="au_o@ex.com")
+    group = _create_group(tc, alice, name="Auth Group", member_ids=[_user_id(bob)])
+    conv_id = str(group["id"])
+    dm = _open_dm(tc, alice, _user_id(bob))
+    dm_id = str(dm["id"])
+
+    grp_msg = _send_message(tc, alice, conv_id, "Secret stats")
+    del_msg = _send_message(tc, alice, conv_id, "Will delete")
+    dm_msg = _send_message(tc, alice, dm_id, "DM msg")
+
+    del_resp = tc.delete(
+        f"/api/v1/conversations/{conv_id}/messages/{del_msg['id']}",
+        headers=_auth_headers(alice),
+    )
+    assert del_resp.status_code == 200
+
+    # Non-sender active member -> 403 message_details_forbidden
+    r_non_sender = _get_message_details(tc, bob, conv_id, str(grp_msg["id"]))
+    assert r_non_sender.status_code == 403
+    assert r_non_sender.json()["error"]["code"] == "message_details_forbidden"
+
+    # Non-member -> 404 conversation_unavailable
+    r_outsider = _get_message_details(tc, outsider, conv_id, str(grp_msg["id"]))
+    assert r_outsider.status_code == 404
+    assert r_outsider.json()["error"]["code"] == "conversation_unavailable"
+
+    # DM -> 404 conversation_unavailable
+    r_dm = _get_message_details(tc, alice, dm_id, str(dm_msg["id"]))
+    assert r_dm.status_code == 404
+    assert r_dm.json()["error"]["code"] == "conversation_unavailable"
+
+    # Deleted message -> 409 message_already_deleted
+    r_deleted = _get_message_details(tc, alice, conv_id, str(del_msg["id"]))
+    assert r_deleted.status_code == 409
+    assert r_deleted.json()["error"]["code"] == "message_already_deleted"
+
+    # Departed sender -> 404 conversation_unavailable
+    _leave_group(tc, alice, conv_id)
+    r_departed = _get_message_details(tc, alice, conv_id, str(grp_msg["id"]))
+    assert r_departed.status_code == 404
+    assert r_departed.json()["error"]["code"] == "conversation_unavailable"
+
+    # Rate limit 30/60s -> 429 rate_limited
+    group2 = _create_group(tc, bob, name="RL Group", member_ids=[_user_id(outsider)])
+    g2_id = str(group2["id"])
+    g2_msg = _send_message(tc, bob, g2_id, "Rate limit me")
+    limiter.reset_all()
+    for _ in range(30):
+        ok_resp = _get_message_details(tc, bob, g2_id, str(g2_msg["id"]))
+        assert ok_resp.status_code == 200
+    limited_resp = _get_message_details(tc, bob, g2_id, str(g2_msg["id"]))
+    assert limited_resp.status_code == 429
+    assert limited_resp.json()["error"]["code"] == "rate_limited"
+
+
+def test_shared_group_receipts_and_details_continue_under_block(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="blk_g_a", email="bga@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="blk_g_b", email="bgb@ex.com")
+    group = _create_group(tc, alice, name="Shared Blocked Group", member_ids=[_user_id(bob)])
+    conv_id = str(group["id"])
+
+    _block_user(tc, alice, _user_id(bob))
+
+    msg = _send_message(tc, alice, conv_id, "Still visible in shared group")
+    _mark_read(tc, bob, conv_id, last_read_seq=int(msg["seq"]))
+
+    details = _get_message_details(tc, alice, conv_id, str(msg["id"])).json()
+    assert details["receipt_status"] == "read"
+    assert [r["user_id"] for r in details["read_by"]] == [_user_id(bob)]
+    assert details["unread_by"] == []
+
