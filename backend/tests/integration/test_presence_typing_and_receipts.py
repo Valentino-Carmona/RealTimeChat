@@ -1075,3 +1075,273 @@ def test_shared_group_receipts_and_details_continue_under_block(
     assert details["receipt_status"] == "read"
     assert [r["user_id"] for r in details["read_by"]] == [_user_id(bob)]
     assert details["unread_by"] == []
+
+
+# ---------------------------------------------------------------------------
+# US4 (US-36): Live Typing Indicators in Direct Messages and Groups
+# ---------------------------------------------------------------------------
+
+
+def _send_typing(ws: Any, conversation_id: str, *, active: bool) -> None:
+    ws.send_json(
+        {
+            "v": 1,
+            "type": "typing_start" if active else "typing_stop",
+            "payload": {"conversation_id": conversation_id},
+        }
+    )
+
+
+def _assert_no_ws_event(ws: Any, expected_type: str, timeout_seconds: float = 0.25) -> None:
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        future = executor.submit(ws.receive_json)
+        try:
+            event = future.result(timeout=timeout_seconds)
+        except FuturesTimeoutError:
+            return
+        if event.get("type") == expected_type:
+            raise AssertionError(f"Unexpected WS event {expected_type!r}: {event}")
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+def test_dm_typing_live_start_stop_send_and_display_name_update(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alex", username="typ_alice", email="ta@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="typ_bob", email="tb@ex.com")
+    alice_id = _user_id(alice)
+    dm = _open_dm(tc, alice, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        # Alex starts typing -> Bob receives typing_updated with Alex's display_name.
+        _send_typing(ws_alice, conv_id, active=True)
+        start_evt = _receive_until_type(ws_bob, "typing_updated")
+        assert start_evt["v"] == 1
+        assert start_evt["payload"] == {
+            "conversation_id": conv_id,
+            "typers": [{"user_id": alice_id, "display_name": "Alex"}],
+        }
+
+        # Alex stops typing -> Bob receives empty typers list.
+        _send_typing(ws_alice, conv_id, active=False)
+        stop_evt = _receive_until_type(ws_bob, "typing_updated")
+        assert stop_evt["payload"] == {"conversation_id": conv_id, "typers": []}
+
+        # Alex updates display_name -> subsequent typing_start carries updated name.
+        _update_display_name(tc, alice, "Alexander")
+        _send_typing(ws_alice, conv_id, active=True)
+        renamed_evt = _receive_until_type(ws_bob, "typing_updated")
+        assert renamed_evt["payload"] == {
+            "conversation_id": conv_id,
+            "typers": [{"user_id": alice_id, "display_name": "Alexander"}],
+        }
+
+        # Sending a message clears typing immediately.
+        _send_message(tc, alice, conv_id, "Finished typing!")
+        cleared_evt = _receive_until_type(ws_bob, "typing_updated")
+        assert cleared_evt["payload"] == {"conversation_id": conv_id, "typers": []}
+
+
+def test_group_typing_ordering_and_clear_on_leave_remove_and_disconnect(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="gt_a", email="gta@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="gt_b", email="gtb@ex.com")
+    carol = _register_user(tc, display_name="Carol", username="gt_c", email="gtc@ex.com")
+    dave = _register_user(tc, display_name="Dave", username="gt_d", email="gtd@ex.com")
+    group = _create_group(
+        tc,
+        alice,
+        name="Typing Group",
+        member_ids=[_user_id(bob), _user_id(carol), _user_id(dave)],
+    )
+    conv_id = str(group["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    carol_t = _issue_ticket(tc, carol)
+    dave_t = _issue_ticket(tc, dave)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={carol_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_carol,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+        assert ws_carol.receive_json()["type"] == "connected"
+
+        # 1 typer -> Bob.
+        _send_typing(ws_bob, conv_id, active=True)
+        e1 = _receive_until_type(ws_alice, "typing_updated")
+        assert [t["display_name"] for t in e1["payload"]["typers"]] == ["Bob"]
+
+        # 2 typers -> deterministic started_at_utc order: [Bob, Carol].
+        _send_typing(ws_carol, conv_id, active=True)
+        e2 = _receive_until_type(ws_alice, "typing_updated")
+        assert [t["display_name"] for t in e2["payload"]["typers"]] == ["Bob", "Carol"]
+
+        # 3 typers -> connect Dave, start typing, then close Dave's socket to test disconnect.
+        ws_dave_ctx = tc.websocket_connect(
+            f"/api/v1/ws?ticket={dave_t}", headers={"origin": ALLOWED_ORIGIN}
+        )
+        ws_dave = ws_dave_ctx.__enter__()
+        try:
+            assert ws_dave.receive_json()["type"] == "connected"
+            _send_typing(ws_dave, conv_id, active=True)
+            e3 = _receive_until_type(ws_alice, "typing_updated")
+            assert [t["display_name"] for t in e3["payload"]["typers"]] == [
+                "Bob",
+                "Carol",
+                "Dave",
+            ]
+            ws_dave.close()
+            e_disc = _receive_until_type(ws_alice, "typing_updated")
+            assert [t["display_name"] for t in e_disc["payload"]["typers"]] == ["Bob", "Carol"]
+        finally:
+            ws_dave_ctx.__exit__(None, None, None)
+
+        # Carol leaves voluntarily -> cleared immediately.
+        _leave_group(tc, carol, conv_id)
+        e_leave = _receive_until_type(ws_alice, "typing_updated")
+        assert [t["display_name"] for t in e_leave["payload"]["typers"]] == ["Bob"]
+
+        # Departed member Carol silently rejected if she tries to emit typing_start.
+        _send_typing(ws_carol, conv_id, active=True)
+        _assert_no_ws_event(ws_alice, "typing_updated", timeout_seconds=0.2)
+
+        # Bob removed by admin Alice -> cleared immediately.
+        _remove_group_member(tc, alice, conv_id, _user_id(bob))
+        e_rem = _receive_until_type(ws_alice, "typing_updated")
+        assert e_rem["payload"]["typers"] == []
+
+
+def test_dm_typing_blocked_suppression_and_mid_typing_block_clear(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="tb_a", email="tba@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="tb_b", email="tbb@ex.com")
+    bob_id = _user_id(bob)
+    dm = _open_dm(tc, alice, bob_id)
+    conv_id = str(dm["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        # Bob is actively typing when Alice blocks him -> cleared live for both.
+        _send_typing(ws_bob, conv_id, active=True)
+        assert len(_receive_until_type(ws_alice, "typing_updated")["payload"]["typers"]) == 1
+
+        _block_user(tc, alice, bob_id)
+        clear_a = _receive_until_type(ws_alice, "typing_updated")
+        clear_b = _receive_until_type(ws_bob, "typing_updated")
+        assert clear_a["payload"] == {"conversation_id": conv_id, "typers": []}
+        assert clear_b["payload"] == {"conversation_id": conv_id, "typers": []}
+        assert "block" not in str(clear_a).lower()
+        assert "block" not in str(clear_b).lower()
+
+        # While blocked, typing frames from either side are silently dropped.
+        _send_typing(ws_bob, conv_id, active=True)
+        _assert_no_ws_event(ws_alice, "typing_updated", timeout_seconds=0.2)
+        _send_typing(ws_alice, conv_id, active=True)
+        _assert_no_ws_event(ws_bob, "typing_updated", timeout_seconds=0.2)
+
+
+def test_typing_throttle_drops_excess_without_closing_socket(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="thr_a", email="thra@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="thr_b", email="thrb@ex.com")
+    dm = _open_dm(tc, alice, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        # Send 20 rapid typing_start frames (exceeding 15/10s typing throttle,
+        # staying below MAX_CLIENT_FRAMES_PER_WINDOW = 40).
+        for _ in range(20):
+            _send_typing(ws_alice, conv_id, active=True)
+
+        # Socket must stay open and respond to ping -> pong.
+        ws_alice.send_json({"v": 1, "type": "ping"})
+        pong = _receive_until_type(ws_alice, "pong")
+        assert pong["type"] == "pong"
+
+
+def test_typing_ttl_auto_expiry_clears_indicator(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    app, tc, _ = env
+    # Speed up TTL strictly on the tracker instance for deterministic test speed.
+    app.state.typing_tracker._ttl_seconds = 0.25
+
+    alice = _register_user(tc, display_name="Alice", username="ttl_a", email="ttla@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="ttl_b", email="ttlb@ex.com")
+    dm = _open_dm(tc, alice, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        _send_typing(ws_alice, conv_id, active=True)
+        start_evt = _receive_until_type(ws_bob, "typing_updated")
+        assert len(start_evt["payload"]["typers"]) == 1
+
+        # Without sending typing_stop, TTL expires and broadcasts typers: [].
+        expired_evt = _receive_until_type(ws_bob, "typing_updated", timeout_seconds=2.0)
+        assert expired_evt["payload"] == {"conversation_id": conv_id, "typers": []}

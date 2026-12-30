@@ -2212,3 +2212,103 @@ class ConversationsRepository:
         )
         rows = (await self._session.execute(stmt, {"user_id": user_id})).scalars().all()
         return list(rows)
+
+    async def get_dm_conversation_id_between(
+        self,
+        *,
+        user_a_id: UUID,
+        user_b_id: UUID,
+    ) -> UUID | None:
+        low_id, high_id = (
+            (user_a_id, user_b_id) if user_a_id < user_b_id else (user_b_id, user_a_id)
+        )
+        stmt = text(
+            """
+            SELECT id
+            FROM conversations
+            WHERE type = 'dm'
+              AND dm_user_low_id = :low_id
+              AND dm_user_high_id = :high_id
+            LIMIT 1
+            """
+        )
+        return (
+            await self._session.execute(stmt, {"low_id": low_id, "high_id": high_id})
+        ).scalar_one_or_none()
+
+    async def get_active_member_ids_for_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+    ) -> list[UUID]:
+        stmt = text(
+            """
+            SELECT cm.user_id
+            FROM conversation_members cm
+            WHERE cm.conversation_id = :conversation_id
+              AND cm.status = 'active'
+            """
+        )
+        rows = (
+            (await self._session.execute(stmt, {"conversation_id": conversation_id}))
+            .scalars()
+            .all()
+        )
+        return list(rows)
+
+    async def get_typing_dispatch_context(
+        self,
+        *,
+        conversation_id: UUID,
+        user_id: UUID,
+    ) -> tuple[str, list[UUID]] | None:
+        """Return (display_name, active_recipient_ids) if user can type, else None."""
+        stmt = text(
+            """
+            SELECT c.type, c.dm_user_low_id, c.dm_user_high_id, u.display_name
+            FROM conversations c
+            INNER JOIN conversation_members cm
+                ON cm.conversation_id = c.id
+               AND cm.user_id = :user_id
+               AND cm.status = 'active'
+            INNER JOIN users u ON u.id = :user_id
+            WHERE c.id = :conversation_id
+            LIMIT 1
+            """
+        )
+        row = (
+            await self._session.execute(
+                stmt,
+                {"conversation_id": conversation_id, "user_id": user_id},
+            )
+        ).first()
+        if row is None:
+            return None
+
+        conv_type = str(row.type)
+        display_name = str(row.display_name)
+        if conv_type == "dm":
+            low_id = row.dm_user_low_id
+            high_id = row.dm_user_high_id
+            block_stmt = text(
+                """
+                SELECT 1
+                FROM user_blocks ub
+                WHERE (ub.blocker_user_id = :low_id AND ub.blocked_user_id = :high_id)
+                   OR (ub.blocker_user_id = :high_id AND ub.blocked_user_id = :low_id)
+                LIMIT 1
+                """
+            )
+            blocked = (
+                await self._session.execute(
+                    block_stmt,
+                    {"low_id": low_id, "high_id": high_id},
+                )
+            ).first()
+            if blocked is not None:
+                return None
+
+        recipients = await self.get_active_member_ids_for_conversation(
+            conversation_id=conversation_id
+        )
+        return display_name, recipients

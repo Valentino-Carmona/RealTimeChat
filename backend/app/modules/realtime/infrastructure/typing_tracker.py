@@ -57,8 +57,14 @@ class InMemoryTypingTracker:
         )
 
     def _cancel_task(self, entry: _TypingEntry) -> None:
-        if entry.expiry_task is not None and not entry.expiry_task.done():
-            entry.expiry_task.cancel()
+        task = entry.expiry_task
+        if task is not None and not task.done():
+            try:
+                current = asyncio.current_task()
+            except RuntimeError:
+                current = None
+            if task is not current:
+                task.cancel()
         entry.expiry_task = None
 
     def _schedule_expiry(self, entry: _TypingEntry) -> None:

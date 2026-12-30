@@ -55,7 +55,7 @@ from app.modules.realtime.domain.events import (
     QuotedMessagePayload,
     build_event_envelope,
 )
-from app.modules.realtime.domain.ports import RealtimeBroker
+from app.modules.realtime.domain.ports import RealtimeBroker, RealtimeLifecycleHandler
 
 logger = logging.getLogger(__name__)
 
@@ -69,9 +69,11 @@ class MessagingService:
         repo: MessagingRepository | None = None,
         conversations_service: ConversationsService | None = None,
         realtime_broker: RealtimeBroker | None = None,
+        realtime_lifecycle_handler: RealtimeLifecycleHandler | None = None,
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
+        self._realtime_lifecycle_handler = realtime_lifecycle_handler
         self._repo = (
             repo
             if repo is not None
@@ -157,6 +159,22 @@ class MessagingService:
                 "seq": record.seq,
             },
         )
+        if self._realtime_lifecycle_handler is not None and not outcome.isolated_to_sender:
+            try:
+                await self._realtime_lifecycle_handler.on_typing_signal(
+                    user_id=current_user_id,
+                    conversation_id=conversation_id,
+                    is_typing=False,
+                )
+            except Exception:
+                logger.warning(
+                    "Post-commit typing clear failed for message_sent",
+                    extra={
+                        "event": "typing_clear_failed",
+                        "conversation_id": str(conversation_id),
+                        "message_id": str(record.id),
+                    },
+                )
         if self._realtime_broker is not None:
             try:
                 participant_summaries = (

@@ -16,6 +16,7 @@ export interface ConversationPanelProps {
   isGroupDetailsOpen?: boolean;
   onOpenGroupDetails?: () => void;
   profilePopover?: ReactNode;
+  typingLabel?: string | null;
   backButton?: ReactNode;
   searchToggleButton?: ReactNode;
   searchBar?: ReactNode;
@@ -57,6 +58,7 @@ export function ConversationPanel({
   isGroupDetailsOpen = false,
   onOpenGroupDetails,
   profilePopover,
+  typingLabel = null,
   backButton,
   searchToggleButton,
   searchBar,
@@ -186,23 +188,32 @@ export function ConversationPanel({
           </h1>
           {!isDepartedGroup &&
           conversation.type === "group" &&
-          conversation.activeMemberCount !== undefined &&
-          conversation.activeMemberCount !== null ? (
-            <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
-              {conversation.activeMemberCount} member{conversation.activeMemberCount === 1 ? "" : "s"}
+          (typingLabel ||
+            (conversation.activeMemberCount !== undefined &&
+              conversation.activeMemberCount !== null)) ? (
+            <span
+              aria-live={typingLabel ? "polite" : undefined}
+              className={
+                typingLabel
+                  ? "min-w-0 truncate text-xs font-medium leading-snug text-primary"
+                  : "min-w-0 truncate text-xs leading-snug text-muted-foreground"
+              }
+            >
+              {typingLabel ??
+                `${conversation.activeMemberCount} member${conversation.activeMemberCount === 1 ? "" : "s"}`}
             </span>
           ) : conversation.type !== "group" ? (
             <>
-              {dmPresenceLabel && (
+              {(typingLabel || dmPresenceLabel) && (
                 <span
                   aria-live="polite"
                   className={
-                    isDmPartnerOnline
+                    typingLabel || isDmPartnerOnline
                       ? "min-w-0 truncate text-xs font-medium leading-snug text-primary"
                       : "min-w-0 truncate text-xs leading-snug text-muted-foreground"
                   }
                 >
-                  {dmPresenceLabel}
+                  {typingLabel ?? dmPresenceLabel}
                 </span>
               )}
               {conversation.partnerUsername && (

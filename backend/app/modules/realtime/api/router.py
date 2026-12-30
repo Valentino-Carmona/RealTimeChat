@@ -6,6 +6,7 @@ import time
 from collections import deque
 from datetime import UTC, datetime
 from typing import Annotated, cast
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel
@@ -13,7 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.errors import RateLimitedError
-from app.core.rate_limit import WS_TICKET_USER_RULE, RateLimiter
+from app.core.rate_limit import (
+    TYPING_SIGNAL_USER_RULE,
+    WS_TICKET_USER_RULE,
+    RateLimiter,
+)
 from app.modules.accounts.api.dependencies import (
     get_current_session,
     get_current_user,
@@ -44,7 +49,7 @@ WS_CLOSE_ORIGIN_NOT_ALLOWED = 4403
 WS_CLOSE_POLICY_VIOLATION = 1008
 WS_CLOSE_MESSAGE_TOO_BIG = 1009
 MAX_CLIENT_FRAME_BYTES = 4096
-MAX_CLIENT_FRAMES_PER_WINDOW = 20
+MAX_CLIENT_FRAMES_PER_WINDOW = 40
 CLIENT_FRAME_WINDOW_SECONDS = 10.0
 
 realtime_router = APIRouter(prefix="/api/v1", tags=["realtime"])
@@ -203,13 +208,35 @@ async def websocket_endpoint(
                 frame = json.loads(raw_text)
             except ValueError:
                 continue
-            if (
-                isinstance(frame, dict)
-                and frame.get("v") == EVENT_PROTOCOL_VERSION
-                and frame.get("type") == "ping"
-            ):
+            if not isinstance(frame, dict) or frame.get("v") != EVENT_PROTOCOL_VERSION:
+                continue
+            frame_type = frame.get("type")
+            if frame_type == "ping":
                 pong_event = build_event_envelope("pong", PongPayload())
                 await broker.send_to_connection(connection_id, pong_event.to_dict())
+            elif frame_type in {"typing_start", "typing_stop"}:
+                payload = frame.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                raw_conv_id = payload.get("conversation_id")
+                if not isinstance(raw_conv_id, str):
+                    continue
+                try:
+                    conv_id = UUID(raw_conv_id)
+                except ValueError:
+                    continue
+                rate_limiter = cast(RateLimiter, websocket.app.state.rate_limiter)
+                decision = rate_limiter.check(
+                    f"typing:user:{record.user_id}",
+                    TYPING_SIGNAL_USER_RULE,
+                )
+                if not decision.allowed:
+                    continue
+                await lifecycle_handler.on_typing_signal(
+                    user_id=record.user_id,
+                    conversation_id=conv_id,
+                    is_typing=frame_type == "typing_start",
+                )
     except WebSocketDisconnect:
         pass
     except Exception:

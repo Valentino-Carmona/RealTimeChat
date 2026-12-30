@@ -32,6 +32,7 @@ from app.modules.realtime.api.router import realtime_router
 from app.modules.realtime.domain.ports import RealtimeBroker
 from app.modules.realtime.infrastructure.in_memory_broker import InMemoryRealtimeBroker
 from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
+from app.modules.realtime.infrastructure.typing_tracker import InMemoryTypingTracker
 
 logger = logging.getLogger(__name__)
 
@@ -199,10 +200,13 @@ def create_app(
     app.state.rate_limiter = rate_limiter or InMemoryRateLimiter()
     app.state.realtime_broker = realtime_broker or InMemoryRealtimeBroker()
     app.state.ws_ticket_store = ws_ticket_store or InMemoryWsTicketStore()
+    app.state.typing_tracker = InMemoryTypingTracker()
     lifecycle_service = RealtimeLifecycleService(
         session_factory=app.state.session_factory,
         realtime_broker=app.state.realtime_broker,
+        typing_tracker=app.state.typing_tracker,
     )
+    app.state.typing_tracker.set_expiry_callback(lifecycle_service.on_typing_expiry)
     app.state.realtime_lifecycle_handler = lifecycle_service
     app.state.conversation_receipt_hook = lifecycle_service
     app.state.block_presence_notifier = lifecycle_service
