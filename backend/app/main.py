@@ -26,6 +26,7 @@ from app.modules.blocking.api.router import blocking_router
 from app.modules.conversations.api.router import conversations_router, search_router
 from app.modules.messaging.api.router import messaging_router
 from app.modules.messaging.api.test_router import test_messaging_router
+from app.modules.messaging.application.realtime_lifecycle import RealtimeLifecycleService
 from app.modules.realtime.api.router import realtime_router
 from app.modules.realtime.domain.ports import RealtimeBroker
 from app.modules.realtime.infrastructure.in_memory_broker import InMemoryRealtimeBroker
@@ -197,6 +198,12 @@ def create_app(
     app.state.rate_limiter = rate_limiter or InMemoryRateLimiter()
     app.state.realtime_broker = realtime_broker or InMemoryRealtimeBroker()
     app.state.ws_ticket_store = ws_ticket_store or InMemoryWsTicketStore()
+    lifecycle_service = RealtimeLifecycleService(
+        session_factory=app.state.session_factory,
+        realtime_broker=app.state.realtime_broker,
+    )
+    app.state.realtime_lifecycle_handler = lifecycle_service
+    app.state.conversation_receipt_hook = lifecycle_service
 
     register_exception_handlers(app)
 

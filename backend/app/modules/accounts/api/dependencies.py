@@ -18,7 +18,8 @@ from app.modules.accounts.infrastructure.repository import AccountsRepository
 from app.modules.accounts.infrastructure.security import decode_access_token
 
 if TYPE_CHECKING:
-    from app.modules.realtime.domain.ports import RealtimeBroker
+    from app.modules.conversations.domain.ports import ConversationReceiptHook
+    from app.modules.realtime.domain.ports import RealtimeBroker, RealtimeLifecycleHandler
     from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
 
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -42,6 +43,14 @@ def get_session_disconnector(request: Request) -> SessionDisconnector:
 
 def get_realtime_broker(connection: HTTPConnection) -> RealtimeBroker:
     return cast("RealtimeBroker", connection.app.state.realtime_broker)
+
+
+def get_realtime_lifecycle_handler(connection: HTTPConnection) -> RealtimeLifecycleHandler:
+    return cast("RealtimeLifecycleHandler", connection.app.state.realtime_lifecycle_handler)
+
+
+def get_conversation_receipt_hook(request: Request) -> ConversationReceiptHook:
+    return cast("ConversationReceiptHook", request.app.state.conversation_receipt_hook)
 
 
 def get_ws_ticket_store(connection: HTTPConnection) -> InMemoryWsTicketStore:

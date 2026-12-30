@@ -14,6 +14,7 @@ from app.modules.messaging.domain.entities import (
     MessageSearchMatch,
     MessageSearchResult,
     QuotedMessageRecord,
+    ReceiptStatus,
 )
 
 MAX_MESSAGE_BODY_RAW_LENGTH = 8000
@@ -78,6 +79,7 @@ class MessageItemResponse(BaseModel):
     is_deleted: bool = False
     deleted_at: datetime | None = None
     quoted_message: QuotedMessageResponse | None = None
+    receipt_status: ReceiptStatus | None = None
 
     @classmethod
     def from_entity(cls, entity: MessageRecord) -> MessageItemResponse:
@@ -98,6 +100,11 @@ class MessageItemResponse(BaseModel):
                 None
                 if entity.quoted_message is None
                 else QuotedMessageResponse.from_entity(entity.quoted_message)
+            ),
+            receipt_status=(
+                None
+                if entity.is_deleted or entity.kind == "system_notice"
+                else entity.receipt_status
             ),
         )
 

@@ -33,6 +33,15 @@ class QuotedMessageRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class ReceiptTransition:
+    conversation_id: UUID
+    sender_id: UUID
+    message_id: UUID
+    seq: int
+    receipt_status: ReceiptStatus
+
+
+@dataclass(frozen=True, slots=True)
 class MessageRecord:
     id: UUID
     seq: int
@@ -46,6 +55,7 @@ class MessageRecord:
     quoted_message: QuotedMessageRecord | None = None
     kind: Literal["user_message", "system_notice"] = "user_message"
     system_notice_type: str | None = None
+    receipt_status: ReceiptStatus | None = None
 
     @property
     def is_deleted(self) -> bool:

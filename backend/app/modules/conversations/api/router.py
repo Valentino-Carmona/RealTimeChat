@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import RateLimiter
 from app.modules.accounts.api.dependencies import (
+    get_conversation_receipt_hook,
     get_current_user,
     get_db_session,
     get_rate_limiter,
@@ -38,6 +39,7 @@ from app.modules.conversations.api.schemas import (
 )
 from app.modules.conversations.application.service import ConversationsService
 from app.modules.conversations.domain.entities import SidebarFilter
+from app.modules.conversations.domain.ports import ConversationReceiptHook
 from app.modules.conversations.infrastructure.repository import (
     DEFAULT_SIDEBAR_PAGE_SIZE,
     MAX_VISIBLE_DMS_LIMIT,
@@ -335,11 +337,13 @@ async def mark_conversation_read(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     realtime_broker: Annotated[RealtimeBroker, Depends(get_realtime_broker)],
+    receipt_hook: Annotated[ConversationReceiptHook, Depends(get_conversation_receipt_hook)],
 ) -> MarkReadResponse:
     service = ConversationsService(
         session=session,
         rate_limiter=rate_limiter,
         realtime_broker=realtime_broker,
+        receipt_hook=receipt_hook,
     )
     result = await service.mark_conversation_read(
         current_user_id=current_user.id,

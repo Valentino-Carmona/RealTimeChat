@@ -19,6 +19,7 @@ from app.modules.accounts.api.dependencies import (
     get_current_user,
     get_rate_limiter,
     get_realtime_broker,
+    get_realtime_lifecycle_handler,
     get_ws_ticket_store,
 )
 from app.modules.accounts.domain.entities import DeviceSession, UserAccount
@@ -137,6 +138,14 @@ async def websocket_endpoint(
         return
 
     await websocket.accept()
+    was_online = broker.is_user_online(record.user_id)
+    lifecycle_handler = get_realtime_lifecycle_handler(websocket)
+    # Run delivery catch-up and online lifecycle before emitting `connected` so any
+    # DB connection used by catch-up is released before the client observes `connected`.
+    await lifecycle_handler.on_user_connected(
+        user_id=record.user_id,
+        became_online=not was_online,
+    )
     connected_event = build_event_envelope(
         "connected",
         ConnectedPayload(server_time=datetime.now(UTC)),
