@@ -145,22 +145,6 @@ async def websocket_endpoint(
         return
 
     await websocket.accept()
-    connected_event = build_event_envelope(
-        "connected",
-        ConnectedPayload(server_time=datetime.now(UTC)),
-    )
-    try:
-        # Send handshake before registering so no broker event can precede `connected`.
-        await websocket.send_json(connected_event.to_dict())
-    except WebSocketDisconnect:
-        return
-    except Exception:
-        logger.debug(
-            "WebSocket failed while sending connected handshake",
-            extra={"event": "ws_connected_send_error"},
-        )
-        return
-
     was_online = broker.is_user_online(record.user_id)
     try:
         connection_id = await broker.register_connection(
@@ -179,12 +163,18 @@ async def websocket_endpoint(
     lifecycle_handler = get_realtime_lifecycle_handler(websocket)
     frame_timestamps: deque[float] = deque()
     try:
-        # Run delivery catch-up and online lifecycle only after handshake and registration
-        # so any failure pairs cleanly with `finally: unregister_connection`.
+        # Run delivery catch-up and online lifecycle after registration (so `finally`
+        # always pairs with `unregister_connection`) and before emitting `connected`
+        # (so clients observe persisted catch-up as soon as `connected` arrives).
         await lifecycle_handler.on_user_connected(
             user_id=record.user_id,
             became_online=not was_online,
         )
+        connected_event = build_event_envelope(
+            "connected",
+            ConnectedPayload(server_time=datetime.now(UTC)),
+        )
+        await websocket.send_json(connected_event.to_dict())
         while True:
             raw_text = await websocket.receive_text()
             if len(raw_text.encode("utf-8")) > MAX_CLIENT_FRAME_BYTES:
