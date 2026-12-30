@@ -23,8 +23,8 @@ describe("MessageReceiptIndicator", () => {
     render(<MessageReceiptIndicator status="sent" />);
 
     const indicator = screen.getByRole("img", { name: "Sent" });
-    expect(indicator).toHaveAttribute("title", "Sent");
-    expect(indicator).toHaveAttribute("data-receipt-status", "sent");
+    expect(indicator.getAttribute("title")).toBe("Sent");
+    expect(indicator.getAttribute("data-receipt-status")).toBe("sent");
     expect(indicator.className).toContain("text-bubble-own-meta");
 
     const svg = indicator.querySelector("svg");
@@ -37,8 +37,8 @@ describe("MessageReceiptIndicator", () => {
     render(<MessageReceiptIndicator status="delivered" />);
 
     const indicator = screen.getByRole("img", { name: "Delivered" });
-    expect(indicator).toHaveAttribute("title", "Delivered");
-    expect(indicator).toHaveAttribute("data-receipt-status", "delivered");
+    expect(indicator.getAttribute("title")).toBe("Delivered");
+    expect(indicator.getAttribute("data-receipt-status")).toBe("delivered");
     expect(indicator.className).toContain("text-bubble-own-meta");
 
     const svg = indicator.querySelector("svg");
@@ -50,8 +50,8 @@ describe("MessageReceiptIndicator", () => {
     render(<MessageReceiptIndicator status="read" />);
 
     const indicator = screen.getByRole("img", { name: "Read" });
-    expect(indicator).toHaveAttribute("title", "Read");
-    expect(indicator).toHaveAttribute("data-receipt-status", "read");
+    expect(indicator.getAttribute("title")).toBe("Read");
+    expect(indicator.getAttribute("data-receipt-status")).toBe("read");
     expect(indicator.className).toContain("text-receipt-read");
 
     const svg = indicator.querySelector("svg");
@@ -71,7 +71,7 @@ describe("MessageBubble receipt integration", () => {
       />,
     );
 
-    expect(screen.getByRole("img", { name: "Read" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Read" })).toBeTruthy();
   });
 
   it("suppresses receipt indicator on other participants' bubbles", () => {
@@ -83,9 +83,9 @@ describe("MessageBubble receipt integration", () => {
       />,
     );
 
-    expect(screen.queryByRole("img", { name: "Sent" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Delivered" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Read" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Sent" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Delivered" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Read" })).toBeNull();
   });
 
   it("suppresses receipt indicator on own deleted bubbles", () => {
@@ -101,9 +101,9 @@ describe("MessageBubble receipt integration", () => {
       />,
     );
 
-    expect(screen.queryByRole("img", { name: "Sent" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Delivered" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Read" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Sent" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Delivered" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Read" })).toBeNull();
   });
 
   it("suppresses receipt indicator when receiptStatus is null or undefined", () => {
@@ -115,8 +115,8 @@ describe("MessageBubble receipt integration", () => {
       />,
     );
 
-    expect(screen.queryByRole("img", { name: "Sent" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Delivered" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Read" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Sent" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Delivered" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Read" })).toBeNull();
   });
 });

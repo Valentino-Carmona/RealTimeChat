@@ -13,6 +13,7 @@ import {
   MessageActionMenu,
   type MessageActionMenuHandle,
 } from "@/features/messaging/components/MessageActionMenu";
+import { MessageReceiptIndicator } from "@/features/messaging/components/MessageReceiptIndicator";
 import { QuotedMessagePreview } from "@/features/messaging/components/QuotedMessagePreview";
 import { formatBubbleTime, formatFullDateTime } from "@/features/messaging/date-format";
 import { linkifyPlainText } from "@/features/messaging/linkify";
@@ -364,6 +365,10 @@ export function MessageBubble({
           >
             <time dateTime={item.createdAt}>{shortTime}</time>
           </button>
+
+          {isOwn && !isDeleted && item.receiptStatus != null && (
+            <MessageReceiptIndicator status={item.receiptStatus} />
+          )}
 
           {showTooltip && (
             <span
