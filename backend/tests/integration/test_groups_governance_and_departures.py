@@ -11,13 +11,13 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import get_realtime_broker
 from app.core.rate_limit import (
     GROUP_LEAVE_USER_RULE,
     GROUP_MEMBER_REMOVE_USER_RULE,
     GROUP_MEMBER_ROLE_USER_RULE,
     GROUP_SIDEBAR_REMOVE_USER_RULE,
 )
-from app.modules.accounts.api.dependencies import get_realtime_broker
 from app.modules.accounts.domain.entities import normalize_directory_query
 from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.conversations.infrastructure.repository import ConversationsRepository
@@ -420,6 +420,9 @@ class _SpyRealtimeBroker:
 
     async def publish_to_user(self, user_id: UUID, event: dict[str, Any]) -> None:
         self.events.append((user_id, event))
+
+    def is_user_online(self, user_id: UUID) -> bool:
+        return False
 
     def clear(self) -> None:
         self.events.clear()

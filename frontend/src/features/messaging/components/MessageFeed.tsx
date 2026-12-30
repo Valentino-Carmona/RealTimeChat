@@ -4,9 +4,11 @@ import { DaySeparator } from "@/features/messaging/components/DaySeparator";
 import { JumpToLatestButton } from "@/features/messaging/components/JumpToLatestButton";
 import { MessageBubble } from "@/features/messaging/components/MessageBubble";
 import { SystemNotice } from "@/features/messaging/components/SystemNotice";
+import { TypingIndicatorBubble } from "@/features/messaging/components/TypingIndicatorBubble";
 import { UnreadDivider } from "@/features/messaging/components/UnreadDivider";
 import { formatDaySeparatorLabel, getLocalDayKey } from "@/features/messaging/date-format";
 import type { ConversationKind, FeedItem, UserMessageFeedItem } from "@/features/messaging/types";
+import type { TypingUser } from "@/features/realtime/presence-typing-store";
 
 const TOP_SCROLL_THRESHOLD_PX = 40;
 const BOTTOM_STICK_THRESHOLD_PX = 120;
@@ -37,8 +39,13 @@ export interface MessageFeedProps {
   readonly onSaveEdit?: (messageId: string, body: string) => Promise<void>;
   readonly onCancelEdit?: () => void;
   readonly onRequestDelete?: (messageId: string, triggerEl: HTMLElement | null) => void;
+  readonly onOpenMessageDetails?: (
+    item: UserMessageFeedItem,
+    triggerEl: HTMLElement | null,
+  ) => void;
   readonly onMediaRejected?: () => void;
   readonly onActionMenuOpenChange?: (open: boolean) => void;
+  readonly typers?: readonly TypingUser[];
 }
 
 function prefersReducedMotion(): boolean {
@@ -82,8 +89,10 @@ export function MessageFeed({
   onSaveEdit,
   onCancelEdit,
   onRequestDelete,
+  onOpenMessageDetails,
   onMediaRejected,
   onActionMenuOpenChange,
+  typers = [],
 }: MessageFeedProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const didInitialScrollRef = useRef(false);
@@ -464,6 +473,11 @@ export function MessageFeed({
         {emptyPrompt && (
           <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">{emptyPrompt}</p>
         )}
+        {typers.length > 0 && (
+          <div className="mt-4 flex w-full justify-start">
+            <TypingIndicatorBubble conversationType={conversationType} typers={typers} />
+          </div>
+        )}
       </div>
     );
   }
@@ -507,6 +521,9 @@ export function MessageFeed({
           onSaveEdit={onSaveEdit}
           onCancelEdit={onCancelEdit}
           onRequestDelete={onRequestDelete}
+          onOpenMessageDetails={
+            conversationType === "group" && canModifyMessages ? onOpenMessageDetails : undefined
+          }
           onMediaRejected={onMediaRejected}
           onActionMenuOpenChange={onActionMenuOpenChange}
         />,
@@ -545,6 +562,9 @@ export function MessageFeed({
           className="flex min-w-0 flex-col gap-2"
         >
           {renderedEntries}
+          {!isScrolledUp && typers.length > 0 && (
+            <TypingIndicatorBubble conversationType={conversationType} typers={typers} />
+          )}
         </div>
       </div>
 

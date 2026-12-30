@@ -19,6 +19,34 @@ export interface PingClientFrame {
   type: "ping";
 }
 
+export interface TypingStartClientFrame {
+  v: 1;
+  type: "typing_start";
+  payload: {
+    conversation_id: string;
+  };
+}
+
+export interface TypingStopClientFrame {
+  v: 1;
+  type: "typing_stop";
+  payload: {
+    conversation_id: string;
+  };
+}
+
+export type RealtimeClientFrame =
+  | PingClientFrame
+  | TypingStartClientFrame
+  | TypingStopClientFrame;
+
+export type ReceiptStatusPayload = "sent" | "delivered" | "read";
+
+export interface PartnerPresencePayload {
+  is_online: boolean;
+  last_seen_at: string | null;
+}
+
 export interface RealtimeConversationSummary {
   id: string;
   type: "dm" | "group";
@@ -41,6 +69,7 @@ export interface RealtimeConversationSummary {
   active_member_count?: number | null;
   viewer_role?: GroupRole | null;
   membership_status?: MembershipStatus | null;
+  partner_presence?: PartnerPresencePayload | null;
 }
 
 export interface RealtimeQuotedMessage {
@@ -67,6 +96,7 @@ export interface RealtimeMessagePayload {
   is_deleted?: boolean;
   deleted_at?: string | null;
   quoted_message?: RealtimeQuotedMessage | null;
+  receipt_status?: ReceiptStatusPayload | null;
 }
 
 export interface ConnectedPayload {
@@ -182,6 +212,32 @@ export interface GroupMembersAddedPayload {
   effective_activity_at: string;
 }
 
+export interface PresenceUpdatedPayload {
+  user_id: string;
+  presence: PartnerPresencePayload | null;
+}
+
+export interface TypingUserPayload {
+  user_id: string;
+  display_name: string;
+}
+
+export interface TypingUpdatedPayload {
+  conversation_id: string;
+  typers: TypingUserPayload[];
+}
+
+export interface MessageReceiptUpdateItemPayload {
+  message_id: string;
+  seq: number;
+  receipt_status: ReceiptStatusPayload;
+}
+
+export interface MessageReceiptUpdatedPayload {
+  conversation_id: string;
+  updates: MessageReceiptUpdateItemPayload[];
+}
+
 export type ConnectedEvent = EventEnvelope<"connected", ConnectedPayload>;
 export type PongEvent = EventEnvelope<"pong", PongPayload>;
 export type MessageCreatedEvent = EventEnvelope<"message_created", MessageCreatedPayload>;
@@ -197,6 +253,12 @@ export type GroupCreatedEvent = EventEnvelope<"group_created", GroupCreatedPaylo
 export type GroupUpdatedEvent = EventEnvelope<"group_updated", GroupUpdatedPayload>;
 export type GroupMembersAddedEvent = EventEnvelope<"group_members_added", GroupMembersAddedPayload>;
 export type GroupSidebarRemovedEvent = EventEnvelope<"group_sidebar_removed", GroupSidebarRemovedPayload>;
+export type PresenceUpdatedEvent = EventEnvelope<"presence_updated", PresenceUpdatedPayload>;
+export type TypingUpdatedEvent = EventEnvelope<"typing_updated", TypingUpdatedPayload>;
+export type MessageReceiptUpdatedEvent = EventEnvelope<
+  "message_receipt_updated",
+  MessageReceiptUpdatedPayload
+>;
 
 export type ActiveRealtimeServerEvent =
   | ConnectedEvent
@@ -211,7 +273,10 @@ export type ActiveRealtimeServerEvent =
   | GroupCreatedEvent
   | GroupUpdatedEvent
   | GroupMembersAddedEvent
-  | GroupSidebarRemovedEvent;
+  | GroupSidebarRemovedEvent
+  | PresenceUpdatedEvent
+  | TypingUpdatedEvent
+  | MessageReceiptUpdatedEvent;
 
 export type SeamRealtimeServerEvent = MessageEditedEvent | MessageDeletedEvent;
 

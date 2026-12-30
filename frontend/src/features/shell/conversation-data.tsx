@@ -1,4 +1,5 @@
 import { createContext, useContext, type JSX, type ReactNode } from "react";
+import type { PartnerPresence } from "@/features/conversations/types";
 
 export interface ConversationSummary {
   readonly id: string;
@@ -21,6 +22,7 @@ export interface ConversationSummary {
   readonly activeMemberCount?: number | null;
   readonly viewerRole?: "admin" | "member" | null;
   readonly membershipStatus?: "active" | "left" | "removed" | null;
+  readonly partnerPresence?: PartnerPresence | null;
 }
 
 export interface ConversationDataProviderProps {

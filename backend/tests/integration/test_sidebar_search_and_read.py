@@ -340,9 +340,9 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
     broker = app.state.realtime_broker
     original_publish = broker.publish_to_user
 
-    async def _spy_publish(user_id: UUID, event: dict[str, Any]) -> None:
+    async def _spy_publish(user_id: UUID, event: dict[str, Any]) -> int:
         published.append((user_id, event))
-        await original_publish(user_id, event)
+        return int(await original_publish(user_id, event))
 
     broker.publish_to_user = _spy_publish
 
@@ -372,6 +372,7 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
 
     # Alice sends 3 messages.
     seqs: list[int] = []
+    msg_ids: list[str] = []
     for i in range(3):
         msg_resp = await client.post(
             f"/api/v1/conversations/{conv_id}/messages",
@@ -380,6 +381,7 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
         )
         assert msg_resp.status_code == 201
         seqs.append(msg_resp.json()["seq"])
+        msg_ids.append(msg_resp.json()["id"])
 
     published.clear()
 
@@ -422,7 +424,8 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
     assert zero_read.json()["last_read_at"] is None
     assert published == []
 
-    # Bob advances to first message -> unread drops 3 -> 2, emits read_state_updated to Bob only.
+    # Bob advances to first message -> unread drops 3 -> 2, emits read_state_updated to Bob
+    # and message_receipt_updated ("read") to Alice (010 US-37).
     first_read = await client.post(
         f"/api/v1/conversations/{conv_id}/read",
         json={"last_read_seq": seqs[0]},
@@ -434,10 +437,20 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
     assert first_body["unread_count"] == 2
     assert first_body["first_unread_seq"] == seqs[1]
     assert first_body["last_read_at"] is not None
-    assert len(published) == 1
-    assert published[0][0] == UUID(_user_id(bob))
-    assert published[0][1]["type"] == "read_state_updated"
-    assert published[0][1]["payload"]["unread_count"] == 2
+    read_state_events = [e for e in published if e[1]["type"] == "read_state_updated"]
+    receipt_events = [e for e in published if e[1]["type"] == "message_receipt_updated"]
+    assert len(read_state_events) == 1
+    assert read_state_events[0][0] == UUID(_user_id(bob))
+    assert read_state_events[0][1]["payload"]["unread_count"] == 2
+    assert len(receipt_events) == 1
+    assert receipt_events[0][0] == UUID(_user_id(alice))
+    assert receipt_events[0][1]["payload"]["updates"] == [
+        {
+            "message_id": msg_ids[0],
+            "seq": seqs[0],
+            "receipt_status": "read",
+        }
+    ]
 
     published.clear()
 
@@ -464,10 +477,13 @@ async def test_mark_conversation_read_monotonic_clamp_noop_and_event_publish(
     assert clamp_body["unread_count"] == 0
     assert clamp_body["first_unread_seq"] is None
     assert clamp_body["last_read_at"] is not None
-    assert len(published) == 1
-    assert published[0][1]["type"] == "read_state_updated"
-    assert published[0][1]["payload"]["last_read_seq"] == seqs[2]
-    assert published[0][1]["payload"]["unread_count"] == 0
+    clamp_read_state_events = [e for e in published if e[1]["type"] == "read_state_updated"]
+    clamp_receipt_events = [e for e in published if e[1]["type"] == "message_receipt_updated"]
+    assert len(clamp_read_state_events) == 1
+    assert clamp_read_state_events[0][1]["payload"]["last_read_seq"] == seqs[2]
+    assert clamp_read_state_events[0][1]["payload"]["unread_count"] == 0
+    assert len(clamp_receipt_events) == 1
+    assert clamp_receipt_events[0][0] == UUID(_user_id(alice))
 
 
 async def test_mark_conversation_read_enforces_rate_limit(

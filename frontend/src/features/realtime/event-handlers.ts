@@ -20,7 +20,9 @@ import type {
 import { MESSAGE_SEARCH_QUERY_KEY, getMessagesQueryKey } from "@/features/messaging/api";
 import { useDraftStore } from "@/features/messaging/draft-store";
 import type { MessageItemResponse, MessagePageResponse } from "@/features/messaging/types";
+import { maxReceiptStatus } from "@/features/messaging/types";
 import { useRealtimeControlStore } from "@/features/realtime/control-store";
+import { usePresenceTypingStore } from "@/features/realtime/presence-typing-store";
 import type {
   GroupCreatedEvent,
   GroupMembersAddedEvent,
@@ -30,11 +32,15 @@ import type {
   MessageCreatedEvent,
   MessageDeletedEvent,
   MessageEditedEvent,
+  MessageReceiptUpdatedEvent,
+  PresenceUpdatedEvent,
   ReadStateUpdatedEvent,
   RealtimeConversationSummary,
   RealtimeMessagePayload,
   RealtimeServerEvent,
+  TypingUpdatedEvent,
 } from "@/features/realtime/types";
+import { useAuthStore } from "@/lib/auth-store";
 
 const KNOWN_EVENT_TYPES = new Set<string>([
   "connected",
@@ -52,6 +58,9 @@ const KNOWN_EVENT_TYPES = new Set<string>([
   "group_updated",
   "group_members_added",
   "group_sidebar_removed",
+  "presence_updated",
+  "typing_updated",
+  "message_receipt_updated",
 ]);
 
 type ExtendedConversationItem = ConversationSummaryResponse & {
@@ -172,6 +181,16 @@ function hasValidPayload(type: string, payload: unknown): boolean {
     }
     case "group_sidebar_removed":
       return isNonEmptyString(payload.conversation_id);
+    case "presence_updated":
+      return (
+        isNonEmptyString(payload.user_id) &&
+        (payload.presence === null ||
+          (isRecord(payload.presence) && typeof payload.presence.is_online === "boolean"))
+      );
+    case "typing_updated":
+      return isNonEmptyString(payload.conversation_id) && Array.isArray(payload.typers);
+    case "message_receipt_updated":
+      return isNonEmptyString(payload.conversation_id) && Array.isArray(payload.updates);
     default:
       return false;
   }
@@ -265,6 +284,21 @@ function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversatio
     active_member_count: conv.active_member_count ?? null,
     viewer_role: conv.viewer_role ?? null,
     membership_status: conv.membership_status ?? null,
+    ...(conv.partner_presence !== undefined ? { partner_presence: conv.partner_presence } : {}),
+  };
+}
+
+function mergeSnapshotWithExistingPresence(
+  existing: ExtendedConversationItem | undefined,
+  incoming: ExtendedConversationItem,
+  hasExplicitPresence: boolean,
+): ExtendedConversationItem {
+  if (hasExplicitPresence || !existing || existing.partner_presence === undefined) {
+    return incoming;
+  }
+  return {
+    ...incoming,
+    partner_presence: existing.partner_presence,
   };
 }
 
@@ -276,6 +310,7 @@ function upsertConversationSnapshotInCache(
   if (!cachedItem) {
     return;
   }
+  const hasExplicitPresence = incoming.partner_presence !== undefined;
 
   const queries = queryClient.getQueriesData<CachedConversationList>({
     queryKey: CONVERSATIONS_QUERY_KEY,
@@ -288,7 +323,11 @@ function upsertConversationSnapshotInCache(
     const keySecond = queryKey[1];
     if (keySecond === "detail") {
       if (queryKey[2] === incoming.id) {
-        queryClient.setQueryData(queryKey, cachedItem);
+        const existing = data as unknown as ExtendedConversationItem;
+        queryClient.setQueryData(
+          queryKey,
+          mergeSnapshotWithExistingPresence(existing, cachedItem, hasExplicitPresence),
+        );
       }
       continue;
     }
@@ -296,6 +335,21 @@ function upsertConversationSnapshotInCache(
     const shouldInclude = matchesFilter(filter, incoming);
 
     if (isInfiniteData(data)) {
+      let existingItem: ExtendedConversationItem | undefined;
+      for (const page of data.pages) {
+        const found = (page.items as ExtendedConversationItem[]).find(
+          (item) => item.id === incoming.id,
+        );
+        if (found) {
+          existingItem = found;
+          break;
+        }
+      }
+      const mergedItem = mergeSnapshotWithExistingPresence(
+        existingItem,
+        cachedItem,
+        hasExplicitPresence,
+      );
       const updatedPages = data.pages.map((page, pageIndex) => {
         const withoutTarget = (page.items as ExtendedConversationItem[]).filter(
           (item) => item.id !== incoming.id,
@@ -303,7 +357,7 @@ function upsertConversationSnapshotInCache(
         if (pageIndex === 0 && shouldInclude) {
           return {
             ...page,
-            items: sortByEffectiveActivity([cachedItem, ...withoutTarget]),
+            items: sortByEffectiveActivity([mergedItem, ...withoutTarget]),
           };
         }
         return {
@@ -316,11 +370,16 @@ function upsertConversationSnapshotInCache(
         pages: updatedPages,
       });
     } else if ("items" in data && Array.isArray(data.items)) {
-      const withoutTarget = (data.items as ExtendedConversationItem[]).filter(
-        (item) => item.id !== incoming.id,
+      const items = data.items as ExtendedConversationItem[];
+      const existingItem = items.find((item) => item.id === incoming.id);
+      const mergedItem = mergeSnapshotWithExistingPresence(
+        existingItem,
+        cachedItem,
+        hasExplicitPresence,
       );
+      const withoutTarget = items.filter((item) => item.id !== incoming.id);
       const nextItems = shouldInclude
-        ? sortByEffectiveActivity([cachedItem, ...withoutTarget])
+        ? sortByEffectiveActivity([mergedItem, ...withoutTarget])
         : withoutTarget;
       queryClient.setQueryData(queryKey, {
         ...data,
@@ -364,6 +423,7 @@ function applyMessageCreatedToMessagesCache(
     is_deleted: msg.is_deleted ?? false,
     deleted_at: msg.deleted_at ?? null,
     quoted_message: msg.quoted_message ?? null,
+    ...(msg.receipt_status !== undefined ? { receipt_status: msg.receipt_status } : {}),
   };
 
   const firstPage = current.pages[0]!;
@@ -575,6 +635,7 @@ function applyMessageDeletedToCaches(
               is_deleted: true,
               deleted_at: event.occurred_at,
               edited_at: null,
+              receipt_status: null,
             };
           }
           if (
@@ -608,6 +669,111 @@ function applyMessageDeletedToCaches(
   void queryClient.invalidateQueries({
     queryKey: [...MESSAGE_SEARCH_QUERY_KEY, conversation_id],
   });
+  useRealtimeControlStore.getState().notifyMessageDetailsDeleted(conversation_id, message_id);
+}
+
+function applyPresenceUpdatedToCaches(
+  queryClient: QueryClient,
+  event: PresenceUpdatedEvent,
+): void {
+  const { user_id, presence } = event.payload;
+  usePresenceTypingStore.getState().setPresence(
+    user_id,
+    presence
+      ? {
+          isOnline: presence.is_online,
+          lastSeenAt: presence.last_seen_at,
+        }
+      : null,
+  );
+
+  const queries = queryClient.getQueriesData<CachedConversationList>({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+  });
+  for (const [queryKey, data] of queries) {
+    if (!data) {
+      continue;
+    }
+    if (queryKey[1] === "detail") {
+      const item = data as unknown as ExtendedConversationItem;
+      if (item.type === "dm" && item.partner?.id === user_id) {
+        queryClient.setQueryData(queryKey, {
+          ...item,
+          partner_presence: presence,
+        });
+      }
+      continue;
+    }
+    const updateItem = (item: ExtendedConversationItem): ExtendedConversationItem =>
+      item.type === "dm" && item.partner?.id === user_id
+        ? { ...item, partner_presence: presence }
+        : item;
+    if (isInfiniteData(data)) {
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          items: (page.items as ExtendedConversationItem[]).map(updateItem),
+        })),
+      });
+    } else if ("items" in data && Array.isArray(data.items)) {
+      queryClient.setQueryData(queryKey, {
+        ...data,
+        items: (data.items as ExtendedConversationItem[]).map(updateItem),
+      });
+    }
+  }
+}
+
+function applyTypingUpdatedToStore(event: TypingUpdatedEvent): void {
+  const currentUserId = useAuthStore.getState().user?.id;
+  const filtered = event.payload.typers
+    .filter((typer) => typer.user_id !== currentUserId)
+    .map((typer) => ({
+      userId: typer.user_id,
+      displayName: typer.display_name,
+    }));
+  usePresenceTypingStore.getState().setTypers(event.payload.conversation_id, filtered);
+}
+
+function applyMessageReceiptUpdatedToCaches(
+  queryClient: QueryClient,
+  event: MessageReceiptUpdatedEvent,
+): void {
+  const { conversation_id, updates } = event.payload;
+  if (updates.length === 0) {
+    return;
+  }
+  const updateMap = new Map(updates.map((item) => [item.message_id, item.receipt_status]));
+  const messagesKey = getMessagesQueryKey(conversation_id);
+  const currentMessages = queryClient.getQueryData<
+    InfiniteData<MessagePageResponse, string | undefined>
+  >(messagesKey);
+
+  if (currentMessages) {
+    queryClient.setQueryData<InfiniteData<MessagePageResponse, string | undefined>>(messagesKey, {
+      ...currentMessages,
+      pages: currentMessages.pages.map((page) => ({
+        ...page,
+        items: page.items.map((item) => {
+          const candidate = updateMap.get(item.id);
+          if (!candidate || item.is_deleted || item.kind === "system_notice") {
+            return item;
+          }
+          return {
+            ...item,
+            receipt_status: maxReceiptStatus(item.receipt_status, candidate),
+          };
+        }),
+      })),
+    });
+  }
+
+  for (const update of updates) {
+    void queryClient.invalidateQueries({
+      queryKey: ["message-details", conversation_id, update.message_id],
+    });
+  }
 }
 
 function sortGroupMembers(members: readonly GroupMemberResponse[]): GroupMemberResponse[] {
@@ -816,8 +982,10 @@ function applyGroupUpdatedToCaches(
   if (read_only_for_viewer) {
     useDraftStore.getState().clearDraft(conversation_id);
     useDraftStore.getState().clearReplyTarget(conversation_id);
+    usePresenceTypingStore.getState().clearTypingForConversation(conversation_id);
     queryClient.removeQueries({ queryKey: detailKey, exact: true });
     useRealtimeControlStore.getState().notifyGroupDrawerClose(conversation_id);
+    useRealtimeControlStore.getState().notifyMessageDetailsClose(conversation_id);
   } else {
     const currentDetail = queryClient.getQueryData<GroupDetailResponse>(detailKey);
     if (currentDetail) {
@@ -836,6 +1004,9 @@ function applyGroupUpdatedToCaches(
       action === "role_demoted"
     ) {
       void queryClient.invalidateQueries({ queryKey: detailKey });
+    }
+    if (action === "member_removed" || action === "member_left") {
+      void queryClient.invalidateQueries({ queryKey: ["message-details", conversation_id] });
     }
   }
 
@@ -929,6 +1100,9 @@ export function applyRealtimeServerEvent(
 ): void {
   switch (event.type) {
     case "message_created":
+      usePresenceTypingStore
+        .getState()
+        .removeTyper(event.payload.conversation.id, event.payload.message.sender_id);
       upsertConversationSnapshotInCache(queryClient, event.payload.conversation);
       applyMessageCreatedToMessagesCache(queryClient, event);
       void queryClient.invalidateQueries({
@@ -970,6 +1144,15 @@ export function applyRealtimeServerEvent(
       return;
     case "group_sidebar_removed":
       applyGroupSidebarRemovedToCaches(queryClient, event);
+      return;
+    case "presence_updated":
+      applyPresenceUpdatedToCaches(queryClient, event);
+      return;
+    case "typing_updated":
+      applyTypingUpdatedToStore(event);
+      return;
+    case "message_receipt_updated":
+      applyMessageReceiptUpdatedToCaches(queryClient, event);
       return;
     case "connected":
     case "pong":

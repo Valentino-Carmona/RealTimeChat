@@ -85,6 +85,15 @@ class MessageModel(Base):
             "AND char_length(system_new_group_name) BETWEEN 1 AND 100)",
             name="ck_messages_system_notice_rename",
         ),
+        CheckConstraint(
+            "receipt_status IN ('sent', 'delivered', 'read')",
+            name="ck_messages_receipt_status_valid",
+        ),
+        CheckConstraint(
+            "(kind = 'user_message' AND visible_only_to_user_id IS NULL) "
+            "OR receipt_status = 'sent'",
+            name="ck_messages_receipt_status_inv4",
+        ),
         Index(
             "idx_messages_conversation_created_seq",
             "conversation_id",
@@ -118,6 +127,17 @@ class MessageModel(Base):
             text("lower(body) gin_trgm_ops"),
             postgresql_using="gin",
             postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "idx_messages_conv_pending_receipts",
+            "conversation_id",
+            "seq",
+            postgresql_where=text(
+                "kind = 'user_message' "
+                "AND deleted_at IS NULL "
+                "AND visible_only_to_user_id IS NULL "
+                "AND receipt_status <> 'read'"
+            ),
         ),
     )
 
@@ -180,5 +200,45 @@ class MessageModel(Base):
     )
     system_new_group_name: Mapped[str | None] = mapped_column(
         String(100),
+        nullable=True,
+    )
+    receipt_status: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        server_default=text("'sent'"),
+    )
+
+
+class MessageReceiptModel(Base):
+    __tablename__ = "message_receipts"
+    __table_args__ = (
+        CheckConstraint(
+            "read_at IS NULL OR read_at >= delivered_at",
+            name="ck_message_receipts_read_after_delivered",
+        ),
+        Index(
+            "idx_message_receipts_recipient_msg",
+            "recipient_user_id",
+            "message_id",
+        ),
+    )
+
+    message_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("messages.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    recipient_user_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    delivered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )
+    read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
         nullable=True,
     )

@@ -62,3 +62,37 @@ def test_infrastructure_does_not_import_application() -> None:
                 if ".application." in imported or imported.endswith(".application"):
                     violations.append(f"{py_file.relative_to(MODULES_ROOT)}: imports {imported}")
     assert not violations, f"Infrastructure->Application violations: {violations}"
+
+
+def test_module_dependency_graph_is_acyclic() -> None:
+    module_names = {d.name for d in MODULES_ROOT.iterdir() if d.is_dir()}
+    graph: dict[str, set[str]] = {name: set() for name in module_names}
+    prefix = "app.modules."
+    for mod in module_names:
+        for py_file in (MODULES_ROOT / mod).rglob("*.py"):
+            for imported in _imported_modules(py_file):
+                if imported.startswith(prefix):
+                    target = imported[len(prefix) :].split(".", 1)[0]
+                    if target in module_names and target != mod:
+                        graph[mod].add(target)
+
+    visited: set[str] = set()
+    in_stack: set[str] = set()
+    cycles: list[list[str]] = []
+
+    def _dfs(node: str, path: list[str]) -> None:
+        visited.add(node)
+        in_stack.add(node)
+        for neighbor in sorted(graph[node]):
+            if neighbor in in_stack:
+                cycle_start = path.index(neighbor)
+                cycles.append([*path[cycle_start:], neighbor])
+            elif neighbor not in visited:
+                _dfs(neighbor, [*path, neighbor])
+        in_stack.remove(node)
+
+    for mod in sorted(module_names):
+        if mod not in visited:
+            _dfs(mod, [mod])
+
+    assert not cycles, f"Module dependency cycles detected: {cycles}"

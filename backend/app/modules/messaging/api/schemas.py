@@ -9,11 +9,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.modules.messaging.domain.entities import (
     DELETED_MESSAGE_PLACEHOLDER,
     DeleteMessageOutcome,
+    MessageDetailsResult,
     MessagePage,
+    MessageReaderEntry,
     MessageRecord,
     MessageSearchMatch,
     MessageSearchResult,
+    MessageUnreadMemberEntry,
     QuotedMessageRecord,
+    ReceiptStatus,
 )
 
 MAX_MESSAGE_BODY_RAW_LENGTH = 8000
@@ -78,6 +82,7 @@ class MessageItemResponse(BaseModel):
     is_deleted: bool = False
     deleted_at: datetime | None = None
     quoted_message: QuotedMessageResponse | None = None
+    receipt_status: ReceiptStatus | None = None
 
     @classmethod
     def from_entity(cls, entity: MessageRecord) -> MessageItemResponse:
@@ -98,6 +103,11 @@ class MessageItemResponse(BaseModel):
                 None
                 if entity.quoted_message is None
                 else QuotedMessageResponse.from_entity(entity.quoted_message)
+            ),
+            receipt_status=(
+                None
+                if entity.is_deleted or entity.kind == "system_notice"
+                else entity.receipt_status
             ),
         )
 
@@ -163,4 +173,54 @@ class MessageSearchResponse(BaseModel):
             total_matches=result.total_matches,
             matches=[MessageSearchMatchResponse.from_entity(m) for m in result.matches],
             truncated=result.truncated,
+        )
+
+
+class MessageReaderResponse(BaseModel):
+    user_id: UUID
+    display_name: str
+    username: str
+    read_at: datetime
+
+    @classmethod
+    def from_entity(cls, entity: MessageReaderEntry) -> MessageReaderResponse:
+        return cls(
+            user_id=entity.user_id,
+            display_name=entity.display_name,
+            username=entity.username,
+            read_at=entity.read_at,
+        )
+
+
+class MessageUnreadMemberResponse(BaseModel):
+    user_id: UUID
+    display_name: str
+    username: str
+
+    @classmethod
+    def from_entity(cls, entity: MessageUnreadMemberEntry) -> MessageUnreadMemberResponse:
+        return cls(
+            user_id=entity.user_id,
+            display_name=entity.display_name,
+            username=entity.username,
+        )
+
+
+class MessageDetailsResponse(BaseModel):
+    message_id: UUID
+    conversation_id: UUID
+    receipt_status: ReceiptStatus
+    read_by: list[MessageReaderResponse]
+    unread_by: list[MessageUnreadMemberResponse]
+
+    @classmethod
+    def from_result(cls, result: MessageDetailsResult) -> MessageDetailsResponse:
+        return cls(
+            message_id=result.message_id,
+            conversation_id=result.conversation_id,
+            receipt_status=result.receipt_status,
+            read_by=[MessageReaderResponse.from_entity(entry) for entry in result.read_by],
+            unread_by=[
+                MessageUnreadMemberResponse.from_entity(entry) for entry in result.unread_by
+            ],
         )

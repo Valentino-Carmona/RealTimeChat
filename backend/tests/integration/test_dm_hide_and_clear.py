@@ -23,6 +23,16 @@ from app.modules.accounts.infrastructure.fake_email import FakeEmailSender
 from app.modules.realtime.infrastructure.ticket_store import InMemoryWsTicketStore
 
 ALLOWED_ORIGIN = "http://localhost:5173"
+_ADDITIVE_010_EVENTS = frozenset({"presence_updated", "message_receipt_updated"})
+
+
+def _receive_event(ws: Any) -> dict[str, Any]:
+    while True:
+        event: dict[str, Any] = ws.receive_json()
+        if event.get("type") not in _ADDITIVE_010_EVENTS:
+            return event
+
+
 TRUNCATE_SQL = (
     "TRUNCATE TABLE messages, conversation_members, conversations, "
     "password_reset_tokens, device_sessions, users "
@@ -499,7 +509,7 @@ def test_clear_dm_broadcasts_dm_cleared_only_to_acting_user(
         clear_resp = tc.post(f"/api/v1/conversations/{conv_id}/clear", headers=alice_h)
         assert clear_resp.status_code == 200, clear_resp.text
 
-        alice_evt = alice_ws.receive_json()
+        alice_evt = _receive_event(alice_ws)
         assert alice_evt["v"] == 1
         assert alice_evt["type"] == "dm_cleared"
         assert alice_evt["payload"]["conversation_id"] == conv_id
@@ -509,7 +519,7 @@ def test_clear_dm_broadcasts_dm_cleared_only_to_acting_user(
 
         # Send ping on Bob's socket; pong arrives first confirming no dm_cleared leaked to Bob.
         bob_ws.send_json({"v": 1, "type": "ping"})
-        bob_evt = bob_ws.receive_json()
+        bob_evt = _receive_event(bob_ws)
         assert bob_evt["type"] == "pong"
 
 
@@ -928,13 +938,13 @@ def test_hide_and_unhide_ws_events_isolated_and_incoming_message_unhides(
         # 1. Hide emits dm_hidden strictly to Alice.
         hide_resp = tc.post(f"/api/v1/conversations/{conv_id}/hide", headers=alice_h)
         assert hide_resp.status_code == 200, hide_resp.text
-        alice_hidden = alice_ws.receive_json()
+        alice_hidden = _receive_event(alice_ws)
         assert alice_hidden["v"] == 1
         assert alice_hidden["type"] == "dm_hidden"
         assert alice_hidden["payload"] == {"conversation_id": conv_id}
 
         bob_ws.send_json({"v": 1, "type": "ping"})
-        assert bob_ws.receive_json()["type"] == "pong"
+        assert _receive_event(bob_ws)["type"] == "pong"
 
         # 2. Reopening via POST /api/v1/conversations/dm emits dm_unhidden strictly to Alice.
         reopen_resp = tc.post(
@@ -943,19 +953,19 @@ def test_hide_and_unhide_ws_events_isolated_and_incoming_message_unhides(
             headers=alice_h,
         )
         assert reopen_resp.status_code == 200, reopen_resp.text
-        alice_unhidden = alice_ws.receive_json()
+        alice_unhidden = _receive_event(alice_ws)
         assert alice_unhidden["v"] == 1
         assert alice_unhidden["type"] == "dm_unhidden"
         assert alice_unhidden["payload"]["conversation"]["id"] == conv_id
         assert alice_unhidden["payload"]["conversation"]["unread_count"] == 1
 
         bob_ws.send_json({"v": 1, "type": "ping"})
-        assert bob_ws.receive_json()["type"] == "pong"
+        assert _receive_event(bob_ws)["type"] == "pong"
 
         # 3. Hide again, then Bob sends a message -> Alice gets message_created with unread 2.
         hide_resp2 = tc.post(f"/api/v1/conversations/{conv_id}/hide", headers=alice_h)
         assert hide_resp2.status_code == 200
-        assert alice_ws.receive_json()["type"] == "dm_hidden"
+        assert _receive_event(alice_ws)["type"] == "dm_hidden"
 
         msg2_resp = tc.post(
             f"/api/v1/conversations/{conv_id}/messages",
@@ -963,7 +973,7 @@ def test_hide_and_unhide_ws_events_isolated_and_incoming_message_unhides(
             headers=bob_h,
         )
         assert msg2_resp.status_code == 201
-        alice_msg_evt = alice_ws.receive_json()
+        alice_msg_evt = _receive_event(alice_ws)
         assert alice_msg_evt["type"] == "message_created"
         assert alice_msg_evt["payload"]["conversation"]["id"] == conv_id
         assert alice_msg_evt["payload"]["conversation"]["unread_count"] == 2

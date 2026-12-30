@@ -6,20 +6,28 @@ import time
 from collections import deque
 from datetime import UTC, datetime
 from typing import Annotated, cast
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.core.dependencies import (
+    get_realtime_broker,
+    get_realtime_lifecycle_handler,
+    get_ws_ticket_store,
+)
 from app.core.errors import RateLimitedError
-from app.core.rate_limit import WS_TICKET_USER_RULE, RateLimiter
+from app.core.rate_limit import (
+    TYPING_SIGNAL_USER_RULE,
+    WS_TICKET_USER_RULE,
+    RateLimiter,
+)
 from app.modules.accounts.api.dependencies import (
     get_current_session,
     get_current_user,
     get_rate_limiter,
-    get_realtime_broker,
-    get_ws_ticket_store,
 )
 from app.modules.accounts.domain.entities import DeviceSession, UserAccount
 from app.modules.accounts.infrastructure.repository import AccountsRepository
@@ -43,7 +51,7 @@ WS_CLOSE_ORIGIN_NOT_ALLOWED = 4403
 WS_CLOSE_POLICY_VIOLATION = 1008
 WS_CLOSE_MESSAGE_TOO_BIG = 1009
 MAX_CLIENT_FRAME_BYTES = 4096
-MAX_CLIENT_FRAMES_PER_WINDOW = 20
+MAX_CLIENT_FRAMES_PER_WINDOW = 40
 CLIENT_FRAME_WINDOW_SECONDS = 10.0
 
 realtime_router = APIRouter(prefix="/api/v1", tags=["realtime"])
@@ -137,22 +145,7 @@ async def websocket_endpoint(
         return
 
     await websocket.accept()
-    connected_event = build_event_envelope(
-        "connected",
-        ConnectedPayload(server_time=datetime.now(UTC)),
-    )
-    try:
-        # Send handshake before registering so no broker event can precede `connected`.
-        await websocket.send_json(connected_event.to_dict())
-    except WebSocketDisconnect:
-        return
-    except Exception:
-        logger.debug(
-            "WebSocket failed while sending connected handshake",
-            extra={"event": "ws_connected_send_error"},
-        )
-        return
-
+    was_online = broker.is_user_online(record.user_id)
     try:
         connection_id = await broker.register_connection(
             websocket=websocket,
@@ -167,8 +160,21 @@ async def websocket_endpoint(
         )
         return
 
+    lifecycle_handler = get_realtime_lifecycle_handler(websocket)
     frame_timestamps: deque[float] = deque()
     try:
+        # Run delivery catch-up and online lifecycle after registration (so `finally`
+        # always pairs with `unregister_connection`) and before emitting `connected`
+        # (so clients observe persisted catch-up as soon as `connected` arrives).
+        await lifecycle_handler.on_user_connected(
+            user_id=record.user_id,
+            became_online=not was_online,
+        )
+        connected_event = build_event_envelope(
+            "connected",
+            ConnectedPayload(server_time=datetime.now(UTC)),
+        )
+        await websocket.send_json(connected_event.to_dict())
         while True:
             raw_text = await websocket.receive_text()
             if len(raw_text.encode("utf-8")) > MAX_CLIENT_FRAME_BYTES:
@@ -194,13 +200,35 @@ async def websocket_endpoint(
                 frame = json.loads(raw_text)
             except ValueError:
                 continue
-            if (
-                isinstance(frame, dict)
-                and frame.get("v") == EVENT_PROTOCOL_VERSION
-                and frame.get("type") == "ping"
-            ):
+            if not isinstance(frame, dict) or frame.get("v") != EVENT_PROTOCOL_VERSION:
+                continue
+            frame_type = frame.get("type")
+            if frame_type == "ping":
                 pong_event = build_event_envelope("pong", PongPayload())
                 await broker.send_to_connection(connection_id, pong_event.to_dict())
+            elif frame_type in {"typing_start", "typing_stop"}:
+                payload = frame.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                raw_conv_id = payload.get("conversation_id")
+                if not isinstance(raw_conv_id, str):
+                    continue
+                try:
+                    conv_id = UUID(raw_conv_id)
+                except ValueError:
+                    continue
+                rate_limiter = cast(RateLimiter, websocket.app.state.rate_limiter)
+                decision = rate_limiter.check(
+                    f"typing:user:{record.user_id}",
+                    TYPING_SIGNAL_USER_RULE,
+                )
+                if not decision.allowed:
+                    continue
+                await lifecycle_handler.on_typing_signal(
+                    user_id=record.user_id,
+                    conversation_id=conv_id,
+                    is_typing=frame_type == "typing_start",
+                )
     except WebSocketDisconnect:
         pass
     except Exception:

@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type ReactNode, type Ref, useEffect, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { formatLastSeenLabel } from "@/features/messaging/date-format";
 import type { ConversationSummary } from "@/features/shell/conversation-data";
 
 const MEDIA_REJECTED_MESSAGE = "Only text messages are supported.";
@@ -15,6 +16,7 @@ export interface ConversationPanelProps {
   isGroupDetailsOpen?: boolean;
   onOpenGroupDetails?: () => void;
   profilePopover?: ReactNode;
+  typingLabel?: string | null;
   backButton?: ReactNode;
   searchToggleButton?: ReactNode;
   searchBar?: ReactNode;
@@ -56,6 +58,7 @@ export function ConversationPanel({
   isGroupDetailsOpen = false,
   onOpenGroupDetails,
   profilePopover,
+  typingLabel = null,
   backButton,
   searchToggleButton,
   searchBar,
@@ -125,6 +128,17 @@ export function ConversationPanel({
     conversation.type === "group" &&
     (conversation.membershipStatus === "left" || conversation.membershipStatus === "removed");
 
+  const dmPresenceLabel =
+    conversation.type === "group" || !conversation.partnerPresence
+      ? null
+      : conversation.partnerPresence.isOnline
+        ? "Online"
+        : conversation.partnerPresence.lastSeenAt
+          ? formatLastSeenLabel(conversation.partnerPresence.lastSeenAt)
+          : null;
+  const isDmPartnerOnline =
+    conversation.type !== "group" && conversation.partnerPresence?.isOnline === true;
+
   return (
     <main
       aria-label="Active conversation"
@@ -174,18 +188,41 @@ export function ConversationPanel({
           </h1>
           {!isDepartedGroup &&
           conversation.type === "group" &&
-          conversation.activeMemberCount !== undefined &&
-          conversation.activeMemberCount !== null ? (
-            <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
-              {conversation.activeMemberCount} member{conversation.activeMemberCount === 1 ? "" : "s"}
+          (typingLabel ||
+            (conversation.activeMemberCount !== undefined &&
+              conversation.activeMemberCount !== null)) ? (
+            <span
+              aria-live={typingLabel ? "polite" : undefined}
+              className={
+                typingLabel
+                  ? "min-w-0 truncate text-xs font-medium leading-snug text-primary"
+                  : "min-w-0 truncate text-xs leading-snug text-muted-foreground"
+              }
+            >
+              {typingLabel ??
+                `${conversation.activeMemberCount} member${conversation.activeMemberCount === 1 ? "" : "s"}`}
             </span>
-          ) : (
-            conversation.partnerUsername && (
-              <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
-                @{conversation.partnerUsername}
-              </span>
-            )
-          )}
+          ) : conversation.type !== "group" ? (
+            <>
+              {(typingLabel || dmPresenceLabel) && (
+                <span
+                  aria-live="polite"
+                  className={
+                    typingLabel || isDmPartnerOnline
+                      ? "min-w-0 truncate text-xs font-medium leading-snug text-primary"
+                      : "min-w-0 truncate text-xs leading-snug text-muted-foreground"
+                  }
+                >
+                  {typingLabel ?? dmPresenceLabel}
+                </span>
+              )}
+              {conversation.partnerUsername && (
+                <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
+                  @{conversation.partnerUsername}
+                </span>
+              )}
+            </>
+          ) : null}
         </div>
         {searchToggleButton}
         {actionsMenu}

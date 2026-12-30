@@ -1,4 +1,4 @@
-import { MoreVertical, Pencil, Reply, Trash2 } from "lucide-react";
+import { Info, MoreVertical, Pencil, Reply, Trash2 } from "lucide-react";
 import {
   type KeyboardEvent,
   type RefObject,
@@ -26,6 +26,7 @@ export interface MessageActionMenuProps {
   readonly showTrigger?: boolean;
   readonly revealOnGroupHover?: boolean;
   readonly onReply?: () => void;
+  readonly onDetails?: () => void;
   readonly onEdit?: () => void;
   readonly onDelete?: () => void;
   readonly onOpenChange?: (open: boolean) => void;
@@ -50,6 +51,7 @@ export function MessageActionMenu({
   showTrigger = true,
   revealOnGroupHover = false,
   onReply,
+  onDetails,
   onEdit,
   onDelete,
   onOpenChange,
@@ -73,6 +75,9 @@ export function MessageActionMenu({
       if (canReply && onReply) {
         entries.push({ id: "reply", label: "Reply", icon: Reply, onSelect: onReply });
       }
+      if (isOwn && canModifyMessages && onDetails) {
+        entries.push({ id: "details", label: "Message details", icon: Info, onSelect: onDetails });
+      }
       const canEditOrDelete =
         isOwn && canModifyMessages && isWithinEditDeleteWindow(createdAt, nowMs);
       if (canEditOrDelete && onEdit) {
@@ -89,7 +94,17 @@ export function MessageActionMenu({
       }
       return entries;
     },
-    [canModifyMessages, canReply, createdAt, isDeleted, isOwn, onDelete, onEdit, onReply],
+    [
+      canModifyMessages,
+      canReply,
+      createdAt,
+      isDeleted,
+      isOwn,
+      onDelete,
+      onDetails,
+      onEdit,
+      onReply,
+    ],
   );
 
   const closeMenu = useCallback(

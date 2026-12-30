@@ -254,4 +254,27 @@ describe("MessageComposer", () => {
       }),
     ).not.toBeInTheDocument();
   });
+
+  it("handles IME composition without prematurely sending and truncates oversized paste", () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    render(<MessageComposer conversationId="dm-ime" onSend={onSend} />);
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.compositionStart(textarea);
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+
+    fireEvent.compositionEnd(textarea, { currentTarget: { value: "こんにちは" }, target: { value: "こんにちは" } });
+    expect(textarea).toHaveValue("こんにちは");
+
+    // Oversized paste is truncated to the 4000-code-point limit.
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        files: [],
+        items: [{ kind: "string", type: "text/plain" }],
+        getData: (type: string) => (type === "text/plain" ? "a".repeat(4050) : ""),
+      },
+    });
+    expect((textarea as HTMLTextAreaElement).value.length).toBeLessThanOrEqual(4000);
+  });
 });

@@ -23,6 +23,7 @@ from app.modules.blocking.domain.errors import (
     SelfBlockNotAllowedError,
     UserUnavailableError,
 )
+from app.modules.blocking.domain.ports import BlockPresenceNotifier
 from app.modules.blocking.infrastructure.repository import BlockingRepository
 from app.modules.realtime.domain.events import (
     BlockedUserPayload,
@@ -50,11 +51,13 @@ class BlockingService:
         rate_limiter: RateLimiter | None = None,
         repo: BlockingRepository | None = None,
         realtime_broker: RealtimeBroker | None = None,
+        presence_notifier: BlockPresenceNotifier | None = None,
     ) -> None:
         self._session = session
         self._rate_limiter = rate_limiter
         self._repo = repo if repo is not None else BlockingRepository(session)
         self._realtime_broker = realtime_broker
+        self._presence_notifier = presence_notifier
 
     async def block_user(
         self,
@@ -107,6 +110,18 @@ class BlockingService:
                         "event_type": "user_blocked",
                     },
                 )
+        if result.changed and self._presence_notifier is not None:
+            try:
+                await self._presence_notifier.on_block_state_changed(
+                    user_a_id=current_user_id,
+                    user_b_id=target_user_id,
+                    is_blocked=True,
+                )
+            except Exception:
+                logger.warning(
+                    "Post-commit presence notification failed for block_user",
+                    extra={"event": "block_presence_notify_failed"},
+                )
 
         return result
 
@@ -145,6 +160,18 @@ class BlockingService:
                         "event": "realtime_publish_failed",
                         "event_type": "user_unblocked",
                     },
+                )
+        if result.changed and self._presence_notifier is not None:
+            try:
+                await self._presence_notifier.on_block_state_changed(
+                    user_a_id=current_user_id,
+                    user_b_id=result.unblocked_user_id,
+                    is_blocked=False,
+                )
+            except Exception:
+                logger.warning(
+                    "Post-commit presence notification failed for unblock_user",
+                    extra={"event": "unblock_presence_notify_failed"},
                 )
 
         return result
