@@ -186,4 +186,4 @@
 **GitHub Issue**: [#172](https://github.com/Valentino-Carmona/RealTimeChat/issues/172)
 
 - [X] T036 Populate live `partner_presence` on `ConversationSnapshotPayload` in `MessagingService.send_message` (and preserve cached presence when omitted in `frontend/src/features/realtime/event-handlers.ts`) with regression tests so sending or receiving a DM does not clear DM header presence or suppress typing indicators per FR-014, FR-015, FR-018, contracts/websocket-protocol.md §1 (partial)
-- [ ] T037 Exclude blocked DMs (`is_blocked_between`) from DM delivery catch-up (`record_delivery_catchup_for_user`) and DM read receipt updates (`record_read_for_conversation`) in `backend/app/modules/messaging/infrastructure/repository.py` with integration tests per data-model.md §2.1, contracts/rest-api.md §2 (partial)
+- [X] T037 Exclude blocked DMs (`is_blocked_between`) from DM delivery catch-up (`record_delivery_catchup_for_user`) and DM read receipt updates (`record_read_for_conversation`) in `backend/app/modules/messaging/infrastructure/repository.py` with integration tests per data-model.md §2.1, contracts/rest-api.md §2 (partial)
