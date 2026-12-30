@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type ReactNode, type Ref, useEffect, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { formatLastSeenLabel } from "@/features/messaging/date-format";
 import type { ConversationSummary } from "@/features/shell/conversation-data";
 
 const MEDIA_REJECTED_MESSAGE = "Only text messages are supported.";
@@ -125,6 +126,17 @@ export function ConversationPanel({
     conversation.type === "group" &&
     (conversation.membershipStatus === "left" || conversation.membershipStatus === "removed");
 
+  const dmPresenceLabel =
+    conversation.type === "group" || !conversation.partnerPresence
+      ? null
+      : conversation.partnerPresence.isOnline
+        ? "Online"
+        : conversation.partnerPresence.lastSeenAt
+          ? formatLastSeenLabel(conversation.partnerPresence.lastSeenAt)
+          : null;
+  const isDmPartnerOnline =
+    conversation.type !== "group" && conversation.partnerPresence?.isOnline === true;
+
   return (
     <main
       aria-label="Active conversation"
@@ -179,13 +191,27 @@ export function ConversationPanel({
             <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
               {conversation.activeMemberCount} member{conversation.activeMemberCount === 1 ? "" : "s"}
             </span>
-          ) : (
-            conversation.partnerUsername && (
-              <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
-                @{conversation.partnerUsername}
-              </span>
-            )
-          )}
+          ) : conversation.type !== "group" ? (
+            <>
+              {dmPresenceLabel && (
+                <span
+                  aria-live="polite"
+                  className={
+                    isDmPartnerOnline
+                      ? "min-w-0 truncate text-xs font-medium leading-snug text-primary"
+                      : "min-w-0 truncate text-xs leading-snug text-muted-foreground"
+                  }
+                >
+                  {dmPresenceLabel}
+                </span>
+              )}
+              {conversation.partnerUsername && (
+                <span className="min-w-0 truncate text-xs leading-snug text-muted-foreground">
+                  @{conversation.partnerUsername}
+                </span>
+              )}
+            </>
+          ) : null}
         </div>
         {searchToggleButton}
         {actionsMenu}
