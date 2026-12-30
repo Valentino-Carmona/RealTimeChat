@@ -146,6 +146,23 @@ async def websocket_endpoint(
 
     await websocket.accept()
     was_online = broker.is_user_online(record.user_id)
+    lifecycle_handler = get_realtime_lifecycle_handler(websocket)
+    # Run delivery catch-up and online lifecycle before registering the socket
+    # and before emitting `connected` so:
+    # 1. `connected` is always the very first frame on the new WebSocket (no
+    #    concurrent `presence_updated` or `message_receipt_updated` can arrive
+    #    ahead of `connected`), and
+    # 2. persisted catch-up finishes and releases its DB session before the
+    #    client receives `connected`.
+    await lifecycle_handler.on_user_connected(
+        user_id=record.user_id,
+        became_online=not was_online,
+    )
+    connected_event = build_event_envelope(
+        "connected",
+        ConnectedPayload(server_time=datetime.now(UTC)),
+    )
+    await websocket.send_json(connected_event.to_dict())
     try:
         connection_id = await broker.register_connection(
             websocket=websocket,
@@ -160,21 +177,8 @@ async def websocket_endpoint(
         )
         return
 
-    lifecycle_handler = get_realtime_lifecycle_handler(websocket)
     frame_timestamps: deque[float] = deque()
     try:
-        # Run delivery catch-up and online lifecycle after registration (so `finally`
-        # always pairs with `unregister_connection`) and before emitting `connected`
-        # (so clients observe persisted catch-up as soon as `connected` arrives).
-        await lifecycle_handler.on_user_connected(
-            user_id=record.user_id,
-            became_online=not was_online,
-        )
-        connected_event = build_event_envelope(
-            "connected",
-            ConnectedPayload(server_time=datetime.now(UTC)),
-        )
-        await websocket.send_json(connected_event.to_dict())
         while True:
             raw_text = await websocket.receive_text()
             if len(raw_text.encode("utf-8")) > MAX_CLIENT_FRAME_BYTES:

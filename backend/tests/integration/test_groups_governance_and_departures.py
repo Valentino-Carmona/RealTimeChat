@@ -418,8 +418,9 @@ class _SpyRealtimeBroker:
     def __init__(self) -> None:
         self.events: list[tuple[UUID, dict[str, Any]]] = []
 
-    async def publish_to_user(self, user_id: UUID, event: dict[str, Any]) -> None:
+    async def publish_to_user(self, user_id: UUID, event: dict[str, Any]) -> int:
         self.events.append((user_id, event))
+        return 1
 
     def is_user_online(self, user_id: UUID) -> bool:
         return False
