@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
-from sqlalchemy import CheckConstraint, Index, PrimaryKeyConstraint
+from sqlalchemy import CheckConstraint, DefaultClause, Index, PrimaryKeyConstraint, Table
 
 from app.modules.accounts.infrastructure.models import UserModel
 from app.modules.messaging.domain import entities as messaging_entities
@@ -10,37 +12,33 @@ from app.modules.messaging.infrastructure import models as messaging_models
 
 class TestUserModelLastSeen:
     def test_user_model_defines_nullable_last_seen_at_column(self) -> None:
-        col = UserModel.__table__.c.get("last_seen_at")
+        table = cast(Table, UserModel.__table__)
+        col = table.c.get("last_seen_at")
         assert col is not None
         assert col.nullable is True
         assert col.type.python_type.__name__ == "datetime"
 
     def test_user_model_has_last_seen_after_created_check_constraint(self) -> None:
-        constraint_names = {
-            c.name for c in UserModel.__table__.constraints if isinstance(c, CheckConstraint)
-        }
+        table = cast(Table, UserModel.__table__)
+        constraint_names = {c.name for c in table.constraints if isinstance(c, CheckConstraint)}
         assert "ck_users_last_seen_after_created" in constraint_names
 
 
 class TestMessageModelReceiptStatus:
     def test_message_model_defines_non_null_receipt_status_default_sent(self) -> None:
-        col = messaging_models.MessageModel.__table__.c.get("receipt_status")
+        table = cast(Table, messaging_models.MessageModel.__table__)
+        col = table.c.get("receipt_status")
         assert col is not None
         assert col.nullable is False
-        assert col.server_default is not None
+        assert isinstance(col.server_default, DefaultClause)
         assert "'sent'" in str(col.server_default.arg)
 
     def test_message_model_has_receipt_status_check_constraint_and_partial_index(self) -> None:
-        constraint_names = {
-            c.name
-            for c in messaging_models.MessageModel.__table__.constraints
-            if isinstance(c, CheckConstraint)
-        }
+        table = cast(Table, messaging_models.MessageModel.__table__)
+        constraint_names = {c.name for c in table.constraints if isinstance(c, CheckConstraint)}
         assert "ck_messages_receipt_status_valid" in constraint_names
 
-        index_names = {
-            idx.name for idx in messaging_models.MessageModel.__table__.indexes if isinstance(idx, Index)
-        }
+        index_names = {idx.name for idx in table.indexes if isinstance(idx, Index)}
         assert "idx_messages_conv_pending_receipts" in index_names
 
 
@@ -67,9 +65,7 @@ class TestMessageReceiptModel:
         ]
         assert pk_cols == ["message_id", "recipient_user_id"]
 
-        constraint_names = {
-            c.name for c in table.constraints if isinstance(c, CheckConstraint)
-        }
+        constraint_names = {c.name for c in table.constraints if isinstance(c, CheckConstraint)}
         assert "ck_message_receipts_read_after_delivered" in constraint_names
 
         index_names = {idx.name for idx in table.indexes if isinstance(idx, Index)}
