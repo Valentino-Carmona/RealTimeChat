@@ -115,4 +115,38 @@ describe("MessageActionMenu — Message details (US-38)", () => {
 
     expect(screen.queryByRole("button", { name: "Message actions" })).toBeNull();
   });
+
+  it("supports ArrowDown/ArrowUp/Escape keyboard navigation and closes on outside click", () => {
+    render(
+      <MessageActionMenu
+        isOwn={true}
+        isDeleted={false}
+        canModifyMessages={true}
+        canReply={true}
+        createdAt={RECENT_TIMESTAMP}
+        onReply={vi.fn()}
+        onDetails={vi.fn()}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Message actions" });
+    fireEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Message actions" });
+    const reply = screen.getByRole("menuitem", { name: "Reply" });
+    const details = screen.getByRole("menuitem", { name: "Message details" });
+
+    expect(document.activeElement).toBe(reply);
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(details);
+    fireEvent.keyDown(menu, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(reply);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menu")).not.toBeNull();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
 });
