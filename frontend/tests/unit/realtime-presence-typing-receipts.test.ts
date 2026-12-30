@@ -22,6 +22,7 @@ describe("realtime presence, typing, and receipt events", () => {
         username: "self_user",
         email: "self@example.com",
         created_at: "2026-12-30T10:00:00Z",
+        updated_at: "2026-12-30T10:00:00Z",
       },
       accessToken: "token",
     });
