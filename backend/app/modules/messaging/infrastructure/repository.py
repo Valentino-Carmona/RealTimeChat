@@ -1245,134 +1245,6 @@ class MessagingRepository:
         )
         if total == 0:
             return False, effective_current
-
-    async def _recalculate_group_messages_status_batch(
-        self,
-        message_ids: Sequence[UUID],
-    ) -> dict[UUID, tuple[bool, ReceiptStatus]]:
-        if not message_ids:
-            return {}
-        results: dict[UUID, tuple[bool, ReceiptStatus]] = {}
-        unique_ids = sorted(set(message_ids))
-        for start in range(0, len(unique_ids), RECEIPT_BATCH_SIZE):
-            chunk = unique_ids[start : start + RECEIPT_BATCH_SIZE]
-            locked_rows = (
-                await self._session.execute(
-                    select(MessageModel.id, MessageModel.receipt_status)
-                    .where(MessageModel.id.in_(chunk))
-                    .order_by(MessageModel.id.asc())
-                    .with_for_update()
-                )
-            ).all()
-            if not locked_rows:
-                continue
-            current_by_id: dict[UUID, ReceiptStatus] = {
-                row.id: cast(ReceiptStatus, row.receipt_status) for row in locked_rows
-            }
-            locked_ids = list(current_by_id.keys())
-
-            eligible_exists = exists(
-                select(1).where(
-                    GroupMembershipIntervalModel.conversation_id
-                    == ConversationMemberModel.conversation_id,
-                    GroupMembershipIntervalModel.user_id == ConversationMemberModel.user_id,
-                    GroupMembershipIntervalModel.is_discarded.is_(False),
-                    MessageModel.seq > GroupMembershipIntervalModel.start_seq,
-                    MessageModel.created_at >= GroupMembershipIntervalModel.start_at,
-                    or_(
-                        GroupMembershipIntervalModel.end_seq.is_(None),
-                        MessageModel.seq <= GroupMembershipIntervalModel.end_seq,
-                    ),
-                )
-            )
-            agg_rows = (
-                await self._session.execute(
-                    select(
-                        MessageModel.id.label("message_id"),
-                        func.count(ConversationMemberModel.user_id).label("total"),
-                        func.count(MessageReceiptModel.delivered_at).label("delivered"),
-                        func.count(MessageReceiptModel.read_at).label("read"),
-                    )
-                    .select_from(MessageModel)
-                    .join(
-                        ConversationMemberModel,
-                        (ConversationMemberModel.conversation_id == MessageModel.conversation_id)
-                        & (ConversationMemberModel.status == "active")
-                        & (ConversationMemberModel.user_id != MessageModel.sender_id),
-                    )
-                    .outerjoin(
-                        MessageReceiptModel,
-                        (MessageReceiptModel.message_id == MessageModel.id)
-                        & (
-                            MessageReceiptModel.recipient_user_id
-                            == ConversationMemberModel.user_id
-                        ),
-                    )
-                    .where(
-                        MessageModel.id.in_(locked_ids),
-                        eligible_exists,
-                    )
-                    .group_by(MessageModel.id)
-                )
-            ).all()
-
-            to_read: list[UUID] = []
-            to_delivered: list[UUID] = []
-            for msg_id, cur in current_by_id.items():
-                results[msg_id] = (False, cur)
-
-            for agg in agg_rows:
-                msg_id = agg.message_id
-                cur = current_by_id[msg_id]
-                total = int(agg.total)
-                delivered = int(agg.delivered)
-                read = int(agg.read)
-                if total == 0:
-                    continue
-                if read == total:
-                    candidate: ReceiptStatus = "read"
-                elif delivered == total:
-                    candidate = "delivered"
-                else:
-                    candidate = "sent"
-                new_status = max_receipt_status(cur, candidate)
-                if new_status != cur:
-                    if new_status == "read":
-                        to_read.append(msg_id)
-                    elif new_status == "delivered":
-                        to_delivered.append(msg_id)
-
-            if to_read:
-                updated_read_ids = (
-                    await self._session.execute(
-                        update(MessageModel)
-                        .where(
-                            MessageModel.id.in_(to_read),
-                            MessageModel.receipt_status != "read",
-                        )
-                        .values(receipt_status="read")
-                        .returning(MessageModel.id)
-                    )
-                ).scalars().all()
-                for msg_id in updated_read_ids:
-                    results[msg_id] = (True, "read")
-
-            if to_delivered:
-                updated_deliv_ids = (
-                    await self._session.execute(
-                        update(MessageModel)
-                        .where(
-                            MessageModel.id.in_(to_delivered),
-                            MessageModel.receipt_status == "sent",
-                        )
-                        .values(receipt_status="delivered")
-                        .returning(MessageModel.id)
-                    )
-                ).scalars().all()
-                for msg_id in updated_deliv_ids:
-                    results[msg_id] = (True, "delivered")
-
-        return results
         candidate: ReceiptStatus
         if read == total:
             candidate = "read"
@@ -1976,7 +1848,7 @@ class MessagingRepository:
             return []
 
         for start in range(0, len(pending_rows), RECEIPT_BATCH_SIZE):
-            chunk = pending_rows[start : start + RECEIPT_BATCH_SIZE]
+            pending_chunk = pending_rows[start : start + RECEIPT_BATCH_SIZE]
             insert_stmt = pg_insert(MessageReceiptModel).values(
                 [
                     {
@@ -1985,7 +1857,7 @@ class MessagingRepository:
                         "delivered_at": now_utc,
                         "read_at": now_utc,
                     }
-                    for row in chunk
+                    for row in pending_chunk
                 ]
             )
             upsert_stmt = insert_stmt.on_conflict_do_update(
