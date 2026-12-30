@@ -1345,3 +1345,50 @@ def test_typing_ttl_auto_expiry_clears_indicator(
         # Without sending typing_stop, TTL expires and broadcasts typers: [].
         expired_evt = _receive_until_type(ws_bob, "typing_updated", timeout_seconds=2.0)
         assert expired_evt["payload"] == {"conversation_id": conv_id, "typers": []}
+
+
+def test_message_created_snapshot_populates_live_partner_presence(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="snap_a", email="snapa@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="snap_b", email="snapb@ex.com")
+    dm = _open_dm(tc, alice, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        _send_message(tc, alice, conv_id, "hello live presence")
+        alice_evt = _receive_until_type(ws_alice, "message_created")
+        bob_evt = _receive_until_type(ws_bob, "message_created")
+
+        assert alice_evt["payload"]["conversation"]["partner_presence"] == {
+            "is_online": True,
+            "last_seen_at": None,
+        }
+        assert bob_evt["payload"]["conversation"]["partner_presence"] == {
+            "is_online": True,
+            "last_seen_at": None,
+        }
+
+        # Block bob -> isolated send must emit partner_presence: null.
+        block_resp = tc.put(
+            f"/api/v1/blocks/{_user_id(bob)}",
+            headers=_auth_headers(alice),
+        )
+        assert block_resp.status_code in (200, 204), block_resp.text
+
+        _send_message(tc, bob, conv_id, "blocked send")
+        blocked_evt = _receive_until_type(ws_bob, "message_created")
+        assert blocked_evt["payload"]["conversation"]["partner_presence"] is None
