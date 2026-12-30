@@ -89,6 +89,11 @@ class MessageModel(Base):
             "receipt_status IN ('sent', 'delivered', 'read')",
             name="ck_messages_receipt_status_valid",
         ),
+        CheckConstraint(
+            "(kind = 'user_message' AND visible_only_to_user_id IS NULL) "
+            "OR receipt_status = 'sent'",
+            name="ck_messages_receipt_status_inv4",
+        ),
         Index(
             "idx_messages_conversation_created_seq",
             "conversation_id",
