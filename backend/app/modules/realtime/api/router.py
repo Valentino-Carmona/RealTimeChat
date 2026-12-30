@@ -13,6 +13,11 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.core.dependencies import (
+    get_realtime_broker,
+    get_realtime_lifecycle_handler,
+    get_ws_ticket_store,
+)
 from app.core.errors import RateLimitedError
 from app.core.rate_limit import (
     TYPING_SIGNAL_USER_RULE,
@@ -23,9 +28,6 @@ from app.modules.accounts.api.dependencies import (
     get_current_session,
     get_current_user,
     get_rate_limiter,
-    get_realtime_broker,
-    get_realtime_lifecycle_handler,
-    get_ws_ticket_store,
 )
 from app.modules.accounts.domain.entities import DeviceSession, UserAccount
 from app.modules.accounts.infrastructure.repository import AccountsRepository

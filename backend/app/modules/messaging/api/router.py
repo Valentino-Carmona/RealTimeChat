@@ -5,12 +5,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.dependencies import (
+    get_realtime_broker,
+    get_realtime_lifecycle_handler,
+)
 from app.core.rate_limit import RateLimiter
 from app.modules.accounts.api.dependencies import (
     get_current_user,
     get_db_session,
-    get_realtime_broker,
-    get_realtime_lifecycle_handler,
 )
 from app.modules.accounts.domain.entities import UserAccount
 from app.modules.messaging.api.schemas import (
