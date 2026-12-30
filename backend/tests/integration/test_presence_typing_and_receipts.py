@@ -1345,3 +1345,111 @@ def test_typing_ttl_auto_expiry_clears_indicator(
         # Without sending typing_stop, TTL expires and broadcasts typers: [].
         expired_evt = _receive_until_type(ws_bob, "typing_updated", timeout_seconds=2.0)
         assert expired_evt["payload"] == {"conversation_id": conv_id, "typers": []}
+
+
+def test_message_created_snapshot_populates_live_partner_presence(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="snap_a", email="snapa@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="snap_b", email="snapb@ex.com")
+    dm = _open_dm(tc, alice, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    alice_t = _issue_ticket(tc, alice)
+    bob_t = _issue_ticket(tc, bob)
+    with (
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={alice_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_alice,
+        tc.websocket_connect(
+            f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+        ) as ws_bob,
+    ):
+        assert ws_alice.receive_json()["type"] == "connected"
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        _send_message(tc, alice, conv_id, "hello live presence")
+        alice_evt = _receive_until_type(ws_alice, "message_created")
+        bob_evt = _receive_until_type(ws_bob, "message_created")
+
+        assert alice_evt["payload"]["conversation"]["partner_presence"] == {
+            "is_online": True,
+            "last_seen_at": None,
+        }
+        assert bob_evt["payload"]["conversation"]["partner_presence"] == {
+            "is_online": True,
+            "last_seen_at": None,
+        }
+
+        # Block bob -> isolated send must emit partner_presence: null.
+        block_resp = tc.put(
+            f"/api/v1/blocks/{_user_id(bob)}",
+            headers=_auth_headers(alice),
+        )
+        assert block_resp.status_code in (200, 204), block_resp.text
+
+        _send_message(tc, bob, conv_id, "blocked send")
+        blocked_evt = _receive_until_type(ws_bob, "message_created")
+        assert blocked_evt["payload"]["conversation"]["partner_presence"] is None
+
+
+def test_blocked_dm_excluded_from_delivery_catchup_and_read_receipts(
+    env: tuple[FastAPI, TestClient, InMemoryRateLimiter],
+) -> None:
+    _, tc, _ = env
+    alice = _register_user(tc, display_name="Alice", username="blkr_a", email="blkra@ex.com")
+    bob = _register_user(tc, display_name="Bob", username="blkr_b", email="blkrb@ex.com")
+    dm = _open_dm(tc, alice, _user_id(bob))
+    conv_id = str(dm["id"])
+
+    # Send while bob is offline -> stays at "sent".
+    sent_msg = _send_message(tc, alice, conv_id, "pre-block offline msg")
+    msg_id = str(sent_msg["id"])
+    msg_seq = int(sent_msg["seq"])
+    assert sent_msg["receipt_status"] == "sent"
+
+    # Alice blocks bob before bob connects or reads.
+    block_resp = tc.put(f"/api/v1/blocks/{_user_id(bob)}", headers=_auth_headers(alice))
+    assert block_resp.status_code in (200, 204), block_resp.text
+
+    # Bob connects WS -> delivery catch-up must NOT advance the blocked DM message.
+    bob_t = _issue_ticket(tc, bob)
+    with tc.websocket_connect(
+        f"/api/v1/ws?ticket={bob_t}", headers={"origin": ALLOWED_ORIGIN}
+    ) as ws_bob:
+        assert ws_bob.receive_json()["type"] == "connected"
+
+        # Mark conversation read while blocked -> must NOT advance receipt_status.
+        read_resp = tc.post(
+            f"/api/v1/conversations/{conv_id}/read",
+            json={"last_read_seq": msg_seq},
+            headers=_auth_headers(bob),
+        )
+        assert read_resp.status_code == 200, read_resp.text
+
+    msgs_while_blocked = tc.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(alice),
+    )
+    assert msgs_while_blocked.status_code == 200
+    target = next(m for m in msgs_while_blocked.json()["items"] if m["id"] == msg_id)
+    assert target["receipt_status"] == "sent"
+
+    # Unblock -> bob reconnects -> pre-block message advances to "delivered".
+    unblock_resp = tc.delete(f"/api/v1/blocks/{_user_id(bob)}", headers=_auth_headers(alice))
+    assert unblock_resp.status_code in (200, 204), unblock_resp.text
+
+    bob_t2 = _issue_ticket(tc, bob)
+    with tc.websocket_connect(
+        f"/api/v1/ws?ticket={bob_t2}", headers={"origin": ALLOWED_ORIGIN}
+    ) as ws_bob2:
+        assert ws_bob2.receive_json()["type"] == "connected"
+
+    msgs_after_unblock = tc.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=_auth_headers(alice),
+    )
+    assert msgs_after_unblock.status_code == 200
+    target_after = next(m for m in msgs_after_unblock.json()["items"] if m["id"] == msg_id)
+    assert target_after["receipt_status"] == "delivered"

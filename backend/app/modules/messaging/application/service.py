@@ -52,6 +52,7 @@ from app.modules.realtime.domain.events import (
     MessageEditedPayload,
     MessageItemPayload,
     PartnerPayload,
+    PartnerPresencePayload,
     QuotedMessagePayload,
     build_event_envelope,
 )
@@ -263,6 +264,19 @@ class MessagingService:
                         quoted_message=quoted_payload,
                         receipt_status=record.receipt_status,
                     )
+                    partner_presence_payload: PartnerPresencePayload | None = None
+                    if (
+                        summary.type == "dm"
+                        and summary.partner is not None
+                        and summary.partner_presence is not None
+                    ):
+                        partner_is_online = self._realtime_broker.is_user_online(summary.partner.id)
+                        partner_presence_payload = PartnerPresencePayload(
+                            is_online=partner_is_online,
+                            last_seen_at=(
+                                None if partner_is_online else summary.partner_presence.last_seen_at
+                            ),
+                        )
                     event = build_event_envelope(
                         "message_created",
                         MessageCreatedPayload(
@@ -296,6 +310,7 @@ class MessagingService:
                                 active_member_count=summary.active_member_count,
                                 viewer_role=summary.viewer_role,
                                 membership_status=summary.membership_status,
+                                partner_presence=partner_presence_payload,
                             ),
                             message=message_payload,
                         ),

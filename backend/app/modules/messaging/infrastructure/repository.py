@@ -1443,6 +1443,21 @@ class MessagingRepository:
             )
         ).all()
 
+        if dm_rows and self._blocking_queries is not None:
+            blocked_cache: dict[UUID, bool] = {}
+            unblocked_dm_rows = []
+            for dm_row in dm_rows:
+                partner_id = dm_row.sender_id
+                is_blocked = blocked_cache.get(partner_id)
+                if is_blocked is None:
+                    is_blocked = await self._blocking_queries.is_blocked_between(
+                        user_a_id=user_id, user_b_id=partner_id
+                    )
+                    blocked_cache[partner_id] = is_blocked
+                if not is_blocked:
+                    unblocked_dm_rows.append(dm_row)
+            dm_rows = unblocked_dm_rows
+
         all_insert_rows = [*dm_rows, *group_rows]
         if not all_insert_rows:
             return []
@@ -1531,12 +1546,28 @@ class MessagingRepository:
         last_read_seq: int,
         now_utc: datetime,
     ) -> list[ReceiptTransition]:
-        conv_type = (
+        conv_row = (
             await self._session.execute(
-                select(ConversationModel.type).where(ConversationModel.id == conversation_id)
+                select(
+                    ConversationModel.type,
+                    ConversationModel.dm_user_low_id,
+                    ConversationModel.dm_user_high_id,
+                ).where(ConversationModel.id == conversation_id)
             )
-        ).scalar_one_or_none()
-        if conv_type not in ("dm", "group"):
+        ).one_or_none()
+        if conv_row is None or conv_row.type not in ("dm", "group"):
+            return []
+        conv_type = conv_row.type
+
+        if (
+            conv_type == "dm"
+            and self._blocking_queries is not None
+            and conv_row.dm_user_low_id is not None
+            and conv_row.dm_user_high_id is not None
+            and await self._blocking_queries.is_blocked_between(
+                user_a_id=conv_row.dm_user_low_id, user_b_id=conv_row.dm_user_high_id
+            )
+        ):
             return []
 
         if conv_type == "group":

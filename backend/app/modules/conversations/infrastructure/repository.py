@@ -771,6 +771,14 @@ class ConversationsRepository:
                 ),
                 viewer_role=None if is_dm else row.viewer_role,
                 membership_status=None if is_dm else row.membership_status,
+                partner_presence=(
+                    PartnerPresence(
+                        is_online=False,
+                        last_seen_at=row.partner_last_seen_at,
+                    )
+                    if is_dm and bool(row.can_modify_messages)
+                    else None
+                ),
             )
             results.append((row.viewer_id, summary))
         return results

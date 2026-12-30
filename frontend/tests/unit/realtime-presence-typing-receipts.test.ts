@@ -401,4 +401,119 @@ describe("realtime presence, typing, and receipt events", () => {
     store.getState().clearAllTyping();
     expect(store.getState().typingByConversationId).toEqual({});
   });
+
+  it("preserves cached partner_presence when message_created omits it and clears when explicitly null", () => {
+    const queryClient = new QueryClient();
+    const initialPresence = { is_online: true, last_seen_at: null };
+    const dmSummary = {
+      id: "dm-1",
+      type: "dm" as const,
+      title: "Alex",
+      partner: { id: "user-b", display_name: "Alex", username: "alex" },
+      created_at: "2026-12-30T10:00:00Z",
+      last_message_at: "2026-12-30T14:00:00Z",
+      partner_presence: initialPresence,
+    };
+    queryClient.setQueryData<ConversationListResponse>([...CONVERSATIONS_QUERY_KEY, "all"], {
+      items: [dmSummary],
+    });
+    queryClient.setQueryData([...CONVERSATIONS_QUERY_KEY, "detail", "dm-1"], dmSummary);
+
+    const omittedPresenceEvent = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "message_created",
+        event_id: "m-omit",
+        occurred_at: "2026-12-30T14:05:05Z",
+        payload: {
+          conversation: {
+            id: "dm-1",
+            type: "dm",
+            title: "Alex",
+            partner: { id: "user-b", display_name: "Alex", username: "alex" },
+            created_at: "2026-12-30T10:00:00Z",
+            last_message_at: "2026-12-30T14:05:05Z",
+            effective_activity_at: "2026-12-30T14:05:05Z",
+            last_message_preview: "Ping",
+            last_message_sender_id: "user-b",
+            unread_count: 1,
+            first_unread_seq: 1,
+            last_read_seq: 0,
+          },
+          message: {
+            id: "msg-omit",
+            seq: 1,
+            conversation_id: "dm-1",
+            sender_id: "user-b",
+            sender_display_name: "Alex",
+            body: "Ping",
+            created_at: "2026-12-30T14:05:05Z",
+          },
+        },
+      }),
+    )!;
+    applyRealtimeServerEvent(queryClient, omittedPresenceEvent);
+
+    const listAfterOmit = queryClient.getQueryData<ConversationListResponse>([
+      ...CONVERSATIONS_QUERY_KEY,
+      "all",
+    ]);
+    expect(listAfterOmit?.items[0]?.partner_presence).toEqual(initialPresence);
+    expect(
+      queryClient.getQueryData<{ partner_presence?: unknown }>([
+        ...CONVERSATIONS_QUERY_KEY,
+        "detail",
+        "dm-1",
+      ])?.partner_presence,
+    ).toEqual(initialPresence);
+
+    const nullPresenceEvent = parseRealtimeServerEvent(
+      JSON.stringify({
+        v: 1,
+        type: "message_created",
+        event_id: "m-null",
+        occurred_at: "2026-12-30T14:06:05Z",
+        payload: {
+          conversation: {
+            id: "dm-1",
+            type: "dm",
+            title: "Alex",
+            partner: { id: "user-b", display_name: "Alex", username: "alex" },
+            created_at: "2026-12-30T10:00:00Z",
+            last_message_at: "2026-12-30T14:06:05Z",
+            effective_activity_at: "2026-12-30T14:06:05Z",
+            last_message_preview: "Blocked",
+            last_message_sender_id: "user-self",
+            unread_count: 0,
+            first_unread_seq: null,
+            last_read_seq: 1,
+            partner_presence: null,
+          },
+          message: {
+            id: "msg-null",
+            seq: 2,
+            conversation_id: "dm-1",
+            sender_id: "user-self",
+            sender_display_name: "Self User",
+            body: "Blocked",
+            created_at: "2026-12-30T14:06:05Z",
+          },
+        },
+      }),
+    )!;
+    applyRealtimeServerEvent(queryClient, nullPresenceEvent);
+
+    const listAfterNull = queryClient.getQueryData<ConversationListResponse>([
+      ...CONVERSATIONS_QUERY_KEY,
+      "all",
+    ]);
+    expect(listAfterNull?.items[0]?.partner_presence).toBeNull();
+    expect(
+      queryClient.getQueryData<{ partner_presence?: unknown }>([
+        ...CONVERSATIONS_QUERY_KEY,
+        "detail",
+        "dm-1",
+      ])?.partner_presence,
+    ).toBeNull();
+  });
 });

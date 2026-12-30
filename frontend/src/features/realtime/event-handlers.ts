@@ -288,6 +288,20 @@ function toCachedSummary(conv: RealtimeConversationSummary): ExtendedConversatio
   };
 }
 
+function mergeSnapshotWithExistingPresence(
+  existing: ExtendedConversationItem | undefined,
+  incoming: ExtendedConversationItem,
+  hasExplicitPresence: boolean,
+): ExtendedConversationItem {
+  if (hasExplicitPresence || !existing || existing.partner_presence === undefined) {
+    return incoming;
+  }
+  return {
+    ...incoming,
+    partner_presence: existing.partner_presence,
+  };
+}
+
 function upsertConversationSnapshotInCache(
   queryClient: QueryClient,
   incoming: RealtimeConversationSummary,
@@ -296,6 +310,7 @@ function upsertConversationSnapshotInCache(
   if (!cachedItem) {
     return;
   }
+  const hasExplicitPresence = incoming.partner_presence !== undefined;
 
   const queries = queryClient.getQueriesData<CachedConversationList>({
     queryKey: CONVERSATIONS_QUERY_KEY,
@@ -308,7 +323,11 @@ function upsertConversationSnapshotInCache(
     const keySecond = queryKey[1];
     if (keySecond === "detail") {
       if (queryKey[2] === incoming.id) {
-        queryClient.setQueryData(queryKey, cachedItem);
+        const existing = data as unknown as ExtendedConversationItem;
+        queryClient.setQueryData(
+          queryKey,
+          mergeSnapshotWithExistingPresence(existing, cachedItem, hasExplicitPresence),
+        );
       }
       continue;
     }
@@ -316,6 +335,21 @@ function upsertConversationSnapshotInCache(
     const shouldInclude = matchesFilter(filter, incoming);
 
     if (isInfiniteData(data)) {
+      let existingItem: ExtendedConversationItem | undefined;
+      for (const page of data.pages) {
+        const found = (page.items as ExtendedConversationItem[]).find(
+          (item) => item.id === incoming.id,
+        );
+        if (found) {
+          existingItem = found;
+          break;
+        }
+      }
+      const mergedItem = mergeSnapshotWithExistingPresence(
+        existingItem,
+        cachedItem,
+        hasExplicitPresence,
+      );
       const updatedPages = data.pages.map((page, pageIndex) => {
         const withoutTarget = (page.items as ExtendedConversationItem[]).filter(
           (item) => item.id !== incoming.id,
@@ -323,7 +357,7 @@ function upsertConversationSnapshotInCache(
         if (pageIndex === 0 && shouldInclude) {
           return {
             ...page,
-            items: sortByEffectiveActivity([cachedItem, ...withoutTarget]),
+            items: sortByEffectiveActivity([mergedItem, ...withoutTarget]),
           };
         }
         return {
@@ -336,11 +370,16 @@ function upsertConversationSnapshotInCache(
         pages: updatedPages,
       });
     } else if ("items" in data && Array.isArray(data.items)) {
-      const withoutTarget = (data.items as ExtendedConversationItem[]).filter(
-        (item) => item.id !== incoming.id,
+      const items = data.items as ExtendedConversationItem[];
+      const existingItem = items.find((item) => item.id === incoming.id);
+      const mergedItem = mergeSnapshotWithExistingPresence(
+        existingItem,
+        cachedItem,
+        hasExplicitPresence,
       );
+      const withoutTarget = items.filter((item) => item.id !== incoming.id);
       const nextItems = shouldInclude
-        ? sortByEffectiveActivity([cachedItem, ...withoutTarget])
+        ? sortByEffectiveActivity([mergedItem, ...withoutTarget])
         : withoutTarget;
       queryClient.setQueryData(queryKey, {
         ...data,
