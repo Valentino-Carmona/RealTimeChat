@@ -273,25 +273,32 @@ class RealtimeLifecycleService:
         user_b_id: UUID,
         is_blocked: bool,
     ) -> None:
+        try:
+            async with self._session_factory() as session:
+                conv_repo = ConversationsRepository(session)
+                dm_id = await conv_repo.get_dm_conversation_id_between(
+                    user_a_id=user_a_id,
+                    user_b_id=user_b_id,
+                )
+        except Exception:
+            logger.warning(
+                "Failed to resolve DM conversation on block state change",
+                extra={"event": "block_presence_dm_lookup_failed"},
+            )
+            return
+
+        if dm_id is None:
+            return
+
         if is_blocked:
             if self._typing_tracker is not None:
-                try:
-                    async with self._session_factory() as session:
-                        conv_repo = ConversationsRepository(session)
-                        dm_id = await conv_repo.get_dm_conversation_id_between(
-                            user_a_id=user_a_id,
-                            user_b_id=user_b_id,
-                        )
-                except Exception:
-                    dm_id = None
-                if dm_id is not None:
-                    changed, _ = self._typing_tracker.clear_conversation(dm_id)
-                    if changed:
-                        await self._publish_typing(
-                            conversation_id=dm_id,
-                            typers=(),
-                            recipient_ids=[user_a_id, user_b_id],
-                        )
+                changed, _ = self._typing_tracker.clear_conversation(dm_id)
+                if changed:
+                    await self._publish_typing(
+                        conversation_id=dm_id,
+                        typers=(),
+                        recipient_ids=[user_a_id, user_b_id],
+                    )
             await self._publish_presence(
                 recipient_ids=[user_a_id],
                 subject_user_id=user_b_id,
