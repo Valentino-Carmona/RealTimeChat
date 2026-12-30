@@ -7,7 +7,8 @@ import {
   applyRealtimeServerEvent,
   parseRealtimeServerEvent,
 } from "@/features/realtime/event-handlers";
-import type { PingClientFrame } from "@/features/realtime/types";
+import { usePresenceTypingStore } from "@/features/realtime/presence-typing-store";
+import type { PingClientFrame, RealtimeClientFrame } from "@/features/realtime/types";
 import { ApiError, apiRequest, refreshSessionSingleFlight } from "@/lib/api-client";
 import { clearAuthSession, useAuthStore } from "@/lib/auth-store";
 
@@ -151,6 +152,13 @@ export function useRealtimeSync({
         if (stopped || currentSocket !== socket) {
           return;
         }
+        usePresenceTypingStore.getState().setWsFrameSender((frame: RealtimeClientFrame) => {
+          if (currentSocket !== socket || socket.readyState !== WebSocket.OPEN) {
+            return false;
+          }
+          socket.send(JSON.stringify(frame));
+          return true;
+        });
         clearHeartbeat();
         heartbeatTimer = setInterval(() => {
           if (socket.readyState === WebSocket.OPEN) {
@@ -172,9 +180,11 @@ export function useRealtimeSync({
           reconnectAttempt = 0;
           handledUnauthorizedOnce = false;
           if (hasConnectedOnce) {
+            usePresenceTypingStore.getState().clearAllTyping();
             void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
             void queryClient.invalidateQueries({ queryKey: GROUP_DETAIL_QUERY_KEY });
             void queryClient.invalidateQueries({ queryKey: BLOCKS_QUERY_KEY });
+            void queryClient.invalidateQueries({ queryKey: ["message-details"] });
             const activeId = activeConversationIdRef.current;
             if (activeId) {
               void queryClient.invalidateQueries({ queryKey: getMessagesQueryKey(activeId) });
@@ -195,6 +205,8 @@ export function useRealtimeSync({
         clearHeartbeat();
         if (currentSocket === socket) {
           currentSocket = null;
+          usePresenceTypingStore.getState().setWsFrameSender(null);
+          usePresenceTypingStore.getState().clearAllTyping();
         }
         if (stopped) {
           return;
@@ -221,6 +233,8 @@ export function useRealtimeSync({
       stopped = true;
       clearHeartbeat();
       clearReconnectTimer();
+      usePresenceTypingStore.getState().setWsFrameSender(null);
+      usePresenceTypingStore.getState().clearAllTyping();
       if (currentSocket) {
         const socketToClose = currentSocket;
         currentSocket = null;
